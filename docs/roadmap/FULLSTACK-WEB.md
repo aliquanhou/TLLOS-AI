@@ -415,3 +415,39 @@ the HTTP request path is percent-decoded in `host/c`, not through these
 functions. Wiring the server to the language-level decoders is the next step and
 will be measured by the existing four HTTP integration suites before it is
 called done.
+**6. The request target was capped at 1024 bytes by accident.** Three fixed
+arrays (`rawPath[1024]`, `path[1024]`, `query[1024]`) and a `path_len >=
+sizeof(rawPath)` test meant a legal but long query was answered **400 Bad
+Request**, as if the request line were malformed; anything that did fit was
+silently truncated by `strncpy`. Measured before the fix: a 1500-byte query
+returned 400. Measured after: 1500 and 8183 bytes are delivered to the handler
+intact (`alen=1500`, `alen=8183`), and the bound is now explicit -
+`HTTP_MAX_TARGET_BYTES` = 8 KiB - with **414 URI Too Long** beyond it (8191
+accepted, 8192 rejected, 9000 rejected). Path and query are subslices of the
+already-validated target, so nothing is clamped any more.
+
+This is a boundary, not a feature: 8 KiB is a defensible default, not a
+requirement anyone stated. It lives in one macro, and the ledger says so.
+
+**7. The integration suites never ran under CI.** Four real-socket suites
+(`http-request`, `http-response`, `http-static`, `http-crud`) had existed since
+v0.1.x with no script and no workflow step invoking them, so every HTTP
+behaviour above could regress while CI stayed green - the third instance of a
+gate that cannot fail. `scripts/run-integration.ps1` now runs them all
+(plus the new `http-target`, 5 suites / 10 new assertions), aggregates results and
+exits non-zero on any failure; `ci.yml` calls it. Probe evidence: dropping
+`tests/integration/zz-probe/test.ps1` containing `exit 1` into the tree produced
+`FAIL: zz-probe` / `INTEGRATION GATE FAILED` / exit 1, and deleting it returned
+exit 0.
+
+**8. The capability ledger exists.** `docs/ledger/LANGUAGE-LEDGER.md` plus
+`docs/ledger/data/language_ledger.csv` record 25 capabilities with a three-level
+evidence grade (E1 = run-level evidence behind a failable gate, E2 = run-level
+but manual, E0 = no run-level evidence, not claimable), each with its gate
+command, known limit and next action. `scripts/verify-ledger.ps1` is wired into
+CI and fails on md/csv drift (probe: flipping one row from E0 to E1 produced
+`LEDGER GATE FAILED (1 violation(s))`, exit 1). Current split: 16 E1, 0 E2,
+9 E0 - the E0 list is the honest queue (type checker silently skipping 95 sites,
+string byte semantics undocumented, `db.tll` escaping instead of binding,
+chunked/timeout/ETag absent, `agent.*`/`workflow.*` compiling but failing at
+runtime, `tool.tll` importing a missing module).

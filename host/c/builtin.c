@@ -374,6 +374,10 @@ static int http_send_file_body(SOCKET fd, const char *path, size_t expected) {
 
 #define HTTP_MAX_HEADER_BYTES (64u * 1024u)
 #define HTTP_MAX_BODY_BYTES (1024u * 1024u)
+/* Request-target bound. It used to be 1024 by accident (three fixed arrays), and
+   anything longer was answered 400 as if the request line were malformed. The
+   limit is now explicit and reports 414 when a target really is too long. */
+#define HTTP_MAX_TARGET_BYTES (8u * 1024u)
 
 static int http_parse_content_length(const char *value, size_t *out) {
     if (!value || !*value || !out) return 0;
@@ -446,6 +450,7 @@ static void http_send_simple_error(SOCKET fd, int status) {
     const char *reason = "Bad Request";
     if (status == 413) reason = "Content Too Large";
     else if (status == 431) reason = "Request Header Fields Too Large";
+    else if (status == 414) reason = "URI Too Long";
     else if (status == 501) reason = "Not Implemented";
     else if (status == 500) reason = "Internal Server Error";
     char response[256];
@@ -583,9 +588,10 @@ static void http_process_task(HttpTask *data) {    SOCKET client_fd = (SOCKET)da
     /* Parse and validate the request line strictly: exactly METHOD SP
        request-target SP HTTP/1.0-or-1.1, with bounded token lengths. */
     char method[16] = "";
-    char rawPath[1024] = "";
+    char rawPath[HTTP_MAX_TARGET_BYTES] = "";
     char *line_end = strstr(req_buf, "\r\n");
     int request_line_valid = 1;
+    int target_too_long = 0;
     if (!line_end) request_line_valid = 0;
     if (request_line_valid) {
         *line_end = '\0';
@@ -605,10 +611,13 @@ static void http_process_task(HttpTask *data) {    SOCKET client_fd = (SOCKET)da
                 method_valid = http_header_name_valid(req_buf);
                 *first_space = saved_space;
             }
-            if (method_len >= sizeof(method) || path_len >= sizeof(rawPath) ||
-                !method_valid ||
-                (strcmp(version, "HTTP/1.1") != 0 && strcmp(version, "HTTP/1.0") != 0) ||
-                first_space[1] != '/') {
+            if (path_len >= sizeof(rawPath)) {
+                target_too_long = 1;
+                request_line_valid = 0;
+            } else if (method_len >= sizeof(method) ||
+                       !method_valid ||
+                       (strcmp(version, "HTTP/1.1") != 0 && strcmp(version, "HTTP/1.0") != 0) ||
+                       first_space[1] != '/') {
                 request_line_valid = 0;
             } else {
                 memcpy(method, req_buf, method_len);
@@ -619,27 +628,32 @@ static void http_process_task(HttpTask *data) {    SOCKET client_fd = (SOCKET)da
         }
     }
     if (!request_line_valid) {
-        http_send_simple_error(client_fd, 400);
+        http_send_simple_error(client_fd, target_too_long ? 414 : 400);
         free(req_buf);
         closesocket(client_fd);
         return;
     }
-    /* Parse path and query */
-    char path[1024] = "/";
-    char query[1024] = "";
+    /* Parse path and query. Neither is truncated: the target already fits
+       HTTP_MAX_TARGET_BYTES, and both parts are subslices of it. */
+    char path[HTTP_MAX_TARGET_BYTES] = "/";
+    char query[HTTP_MAX_TARGET_BYTES] = "";
     char *qmark = strchr(rawPath, '?');
     if (qmark) {
         int plen = (int)(qmark - rawPath);
-        if (plen > 1023) plen = 1023;
-        strncpy(path, rawPath, plen); path[plen] = '\0';
-        strncpy(query, qmark + 1, 1023); query[1023] = '\0';
+        memcpy(path, rawPath, (size_t)plen);
+        path[plen] = '\0';
+        size_t qlen = strlen(qmark + 1);
+        memcpy(query, qmark + 1, qlen);
+        query[qlen] = '\0';
     } else {
-        strncpy(path, rawPath, 1023); path[1023] = '\0';
+        size_t plen = strlen(rawPath);
+        memcpy(path, rawPath, plen);
+        path[plen] = '\0';
     }
     /* Percent-decode the path now, so routing and static serving only ever see
        the decoded form. The raw target remains available as req["rawPath"]. */
     {
-        char decoded[1024];
+        char decoded[HTTP_MAX_TARGET_BYTES];
         if (!http_decode_url_path(path, decoded, sizeof(decoded))) {
             http_send_simple_error(client_fd, 400);
             free(req_buf);
@@ -670,12 +684,23 @@ static void http_process_task(HttpTask *data) {    SOCKET client_fd = (SOCKET)da
         }
     }
     /* Decode application/x-www-form-urlencoded query components. Keep the
-       original query string intact in req["query"]; only queryMap is decoded. */
+       original query string intact in req["query"]; only queryMap is decoded.
+       Every buffer here is sized from the component it holds, not from a fixed
+       1024: with fixed buffers any longer query answered 400, which is a
+       protocol limit invisible to the client and to every existing test. */
     TLLValue queryMap = tll_map();
-    char query_parse[1024];
-    strncpy(query_parse, query, sizeof(query_parse) - 1);
-    query_parse[sizeof(query_parse) - 1] = '\0';
-    if (strlen(query_parse) > 0) {
+    {
+        size_t query_len = strlen(query);
+        char *query_parse = (char *)malloc(query_len + 1);
+        if (!query_parse) {
+            tll_value_free(queryMap);
+            tll_value_free(headersMap);
+            http_send_simple_error(client_fd, 500);
+            free(req_buf);
+            closesocket(client_fd);
+            return;
+        }
+        memcpy(query_parse, query, query_len + 1);
         char *q = query_parse;
         while (*q) {
             char *amp = strchr(q, '&');
@@ -684,10 +709,15 @@ static void http_process_task(HttpTask *data) {    SOCKET client_fd = (SOCKET)da
             size_t key_len = eq ? (size_t)(eq - q) : strlen(q);
             const char *raw_value = eq ? eq + 1 : "";
             size_t value_len = strlen(raw_value);
-            char decoded_key[1024];
-            char decoded_value[1024];
-            if (!http_decode_query_component(q, key_len, decoded_key, sizeof(decoded_key)) ||
-                !http_decode_query_component(raw_value, value_len, decoded_value, sizeof(decoded_value))) {
+            char *decoded_key = (char *)malloc(key_len + 1);
+            char *decoded_value = (char *)malloc(value_len + 1);
+            int decoded_ok = decoded_key && decoded_value &&
+                             http_decode_query_component(q, key_len, decoded_key, key_len + 1) &&
+                             http_decode_query_component(raw_value, value_len, decoded_value, value_len + 1);
+            if (!decoded_ok) {
+                free(decoded_key);
+                free(decoded_value);
+                free(query_parse);
                 tll_value_free(queryMap);
                 tll_value_free(headersMap);
                 http_send_simple_error(client_fd, 400);
@@ -696,9 +726,12 @@ static void http_process_task(HttpTask *data) {    SOCKET client_fd = (SOCKET)da
                 return;
             }
             map_set(queryMap.as.map, decoded_key, tll_string(decoded_value));
+            free(decoded_key);
+            free(decoded_value);
             if (!amp) break;
             q = amp + 1;
         }
+        free(query_parse);
     }    /* Build request map */
     TLLValue reqMap = tll_map();
     map_set(reqMap.as.map, "method", tll_string(method));

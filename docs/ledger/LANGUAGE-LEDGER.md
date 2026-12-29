@@ -1,0 +1,114 @@
+# TLL 语言能力台账（LANGUAGE LEDGER）
+
+本台账是**语言本体**的唯一能力清单：编译器、类型系统、内置函数、标准库、宿主 ABI、协议层。
+它不替代 `docs/templates/STATUS.md`（模板能力状态），两者交叉引用。
+
+## 1. 读法：证据等级
+
+只有能给出**可复跑命令 + 可失败门禁**的条目，才算"已实现"。等级定义：
+
+| 等级 | 含义 | 允许的说法 |
+|---|---|---|
+| **E1** | 有运行级证据，且挂在**能失败**的门禁上（脚本退出码 / CI 作业） | "已实现" |
+| **E2** | 有运行级证据，但只靠手跑或只有部分平台、非门禁 | "可用，未门禁" |
+| **E0** | 无运行级证据：只有编译通过、只有代码存在、只有文档声称 | "未实现"，禁止写成可用 |
+
+硬规则（源自 `docs/templates/STATUS.md`，本台账继承）：
+
+1. 编译通过 ≠ 可用。任何能力必须**跑到**并给出断言级结论。
+2. 门禁必须能失败。仓库已出现过三次"假门禁"（详见 §7），新增门禁必须实测注入缺陷后变红。
+3. 状态变更必须与证据同提交：改本台账 = 同时改 `docs/ledger/data/language_ledger.csv`。
+4. 不确定就写 E0 并写清"缺哪一条证据"，不许留空。
+
+机读副本：`docs/ledger/data/language_ledger.csv`（同一提交内必须与本文一致，
+`scripts/verify-ledger.ps1` 校验 id 集合与等级字段）。
+
+## 2. 复跑条件（本台账所有 E1 数字的取证环境）
+
+| 项 | 值 |
+|---|---|
+| 平台 | Windows 10/11 + PowerShell 7.x；Linux 构建路径见 `scripts/build.sh` |
+| 编译器 | MinGW-w64 gcc（本机 `D:\Tools\mingw64`，需先加入 PATH） |
+| 入口 | `tllvm.exe tools\TLLC\tllc.tllbc compile <src> -o <out>` → `tllvm.exe <out>` |
+| 门禁顺序 | `scripts\build.bat` → `scripts\bootstrap-tllc.bat` → `scripts\compile-tests.bat` → `scripts\run-tests.bat` → `pwsh -File scripts\verify-builtin-spec-conformance.ps1` → `pwsh -File scripts\run-integration.ps1` |
+| CI | `.github/workflows/ci.yml` 逐条调用上述脚本，退出码裁决 |
+
+## 3. 编译器与语言核心
+
+| id | 能力 | 等级 | 门禁/证据 | 已知边界 | 下一步 |
+|---|---|---|---|---|---|
+| CORE-001 | `fn main` 执行 + 返回值即退出码 | E1 | `run-tests.bat`（含 `exitN.tll` 约定） | 无 | — |
+| CORE-002 | 保留字体系（`match` 等不可作标识符） | E1 | `tests/acceptance/*` + 编译期 E002 | 错误信息只给行列与 token | 错误信息补"这里是保留字" |
+| CORE-003 | 自举确定性（编译器编译自身同哈希） | E1 | `bootstrap-tllc.bat` | 只 windows/linux 双跑过 | 把自举哈希写进 CI 日志断言 |
+| CORE-004 | 内置函数三向一致性（spec ↔ 编译器 ↔ 宿主） | E1 | `verify-builtin-spec-conformance.ps1`（191/191/191，22 条 deferred） | deferred 项只登记不校验 | deferred 清单逐条落地或降级为 E0 |
+| CORE-005 | 类型检查器 | **E0** | 打印 `[TypeChecker] N site(s) with an uninferable type (not errors, not checked)` 后静默继续 | 数量随编译单元变化（自举自编译 1075 处、单个 HTTP fixture 69 处），全部不推断即跳过，等于没有类型系统 | 未推断站点必须可枚举、可按文件白名单豁免 |
+| CORE-006 | 字节索引语义统一（`strings.length` 返回字节数） | **E0** | 已实测：CJK 字符 `length`=3、`charCodeAt` 返回首字节 | 文档未声明，调用方极易误判 | 在 `spec/` 明示"string = UTF-8 字节序列"，或提供 `strings.byteLength`/`charLength` 双口径 |
+
+## 4. 标准库（TLL 侧，无新增 C）
+
+| id | 能力 | 等级 | 门禁/证据 | 已知边界 | 下一步 |
+|---|---|---|---|---|---|
+| STD-001 | 字节/rune 层（`string_byteAt` / `utf8Decode` / `runeAt` / `runes` / `utf8Valid` …） | E1 | `tests/acceptance/17_string_utf8_web.tll` 22 条断言 + `.expected.txt` 字节比对 | 仅经 `strings.charCodeAt/fromCharCode`，逐字节；长串性能未测 | 压测 10 万 rune 串 |
+| STD-002 | Web 编解码三件套（`string_urlEncode` / `string_pctDecode` / `string_htmlEscape`） | E1 | 同上 | 非法转义透传、`%00` 保留字面文本、`+`→空格 | 与宿主 query 解码口径统一（见 HTTP-004） |
+| STD-003 | `strings.fromCharCode`（内置 225） | E1 | 三向一致性 + 验收 17 | 只收 0–0x10FFFF 之外的拒绝策略已定 | — |
+| STD-004 | `stdlib/string.tll` 可编译 | E1 | `compile-tests.bat` 的 stdlib 阶段（此前从未编译过，见 §7.2） | 曾因 `let match = true` 编译不过 | — |
+| STD-005 | `stdlib/events.tll` 可编译 | E1 | 同上 | 曾带 UTF-8 BOM，词法第 1 行即报错 | — |
+| STD-006 | `stdlib/tool.tll` | **E0** | 显式 `SKIP`：import `stdlib/capability.tll` 但该文件不存在 | 无法编译，任何模板都不会用到 | 先定 capability 契约再实现 |
+| STD-007 | `stdlib/httpd.tll` 路由/静态/JSON | E1 | `tests/integration/http-{static,crud,response,request}` | 静态服务无缓存头、无 `Range` | 见 §5 |
+
+## 5. HTTP 宿主与协议（`host/c/builtin.c`）
+
+| id | 能力 | 等级 | 门禁/证据 | 已知边界 | 下一步 |
+|---|---|---|---|---|---|
+| HTTP-001 | 请求行严格解析（限定方法 token、版本、单空格） | E1 | `tests/integration/http-request` | — | — |
+| HTTP-002 | 请求头上限 64 KiB → 431；请求体上限 1 MiB → 413 | E1 | `http-request` | 常量硬编码在 C | 常量进配置 |
+| HTTP-003 | 请求目标上限 8 KiB，超出 → **414 URI Too Long** | E1 | `tests/integration/http-target`（8191 接受 / 8192 拒绝 / 9000 拒绝） | 上限 8 KiB 是本次自定值，未与用户确认 | 若需更大，改 `HTTP_MAX_TARGET_BYTES` 一处 |
+| HTTP-004 | 长查询串不再被截断（1500 / 8183 字节实测原样到达 handler） | E1 | `http-target`：`alen=1500`、`alen=8183` | C 侧 query 解码严格：非法转义 → 400；而 TLL 侧 `string_pctDecode` 透传 → **两处口径不一致** | 按路线图"协议策略留在 TLL"，把 query 解码迁到 `stdlib`，C 只做切分 |
+| HTTP-005 | `req` 映射字段（`method`/`path`/`rawPath`/`query`/`queryMap`/`headers`/`body`） | E1 | `http-target` 读 `path`/`query`/`rawPath`；`httpd_queryParam` 读 `queryMap` | `path` 已百分号解码，`rawPath` 保留原文；未文档化 | 写进 `docs/` 的宿主 ABI 页 |
+| HTTP-006 | 集成套件**挂在 CI 上** | E1 | `scripts/run-integration.ps1` + `ci.yml` 新步骤；注入 `exit 1` 探针实测 `INTEGRATION GATE FAILED` / 退出 1 | 套件依赖本地端口 18191/18193/18195/18197/18199 | 端口从环境变量取，便于并行 |
+| HTTP-007 | chunked 传输编码 | **E0** | 501 Not Implemented（`http-request` 断言） | 无 chunked 即无法接大流量代理 | 实现或明确不支持 |
+| HTTP-008 | 连接超时 / 每连接生命周期控制 | **E0** | 无实现，无测试 | 慢连接会占线程 | 先加读超时 |
+| HTTP-009 | `ETag` / `HEAD` 响应体抑制 / 缓存头 | **E0** | 无实现，无测试 | 静态资源每次都全量传 | 静态服务补 `HEAD` 抑制 |
+
+## 6. 数据与扩展
+
+| id | 能力 | 等级 | 门禁/证据 | 已知边界 | 下一步 |
+|---|---|---|---|---|---|
+| DATA-001 | `stdlib/db.tll` SQL 访问 | **E0** | 无集成套件；实现为转义拼串 | **不是参数绑定**，注入面靠转义 | 绑定参数 + sqlite 套件 |
+| DATA-002 | 事务 | **E0** | 无 | — | 依赖 DATA-001 |
+| EXT-001 | `agent.*`（98–111）/ `workflow.*`（112–119）内置 | **E0** | 编译可发，**运行必失败** | 只登记在 spec 的 deferred | 要么实现，要么从 spec 移除 |
+
+## 7. 门禁史：三次"假门禁"（本台账存在的理由）
+
+一条门禁的价值等于它**能变红**的程度。本仓库已踩三次：
+
+1. `spec/BUILTINS.json` 声明了一个不存在的 conformance 脚本 → 声明即"通过"。
+   现状：脚本已存在并三向比对（CORE-004）。
+2. `scripts/compile-tests.bat/.sh` 打印 FAIL 后仍退出 0（`.sh` 连目录阶段都不计失败）
+   → 编译不过的测试继续用旧 `.tllbc` 跑着"过"，CI 全绿。
+   现状：汇总失败数并 `exit 1`；探针实测 `COMPILE GATE FAILED`。
+   同时暴露 Windows 8.3 短名坑：`for %%F in ("dir\*.tll")` 会匹配到 `*.tllbc`，须加扩展名守卫。
+3. `tests/integration/**` 四套真实套接字测试**从未被任何脚本或 CI 调用**
+   → HTTP 行为可以整体坏掉而 CI 仍绿。
+   现状：`scripts/run-integration.ps1` 汇总 5 套并 `exit 1`；`ci.yml` 已调用；
+   注入 `tests/integration/zz-probe/test.ps1`（`exit 1`）实测 `runner_exit=1`，删除后恢复 0。
+
+结论口径：**"测试存在" 与 "测试在门禁里" 是两件事**，台账只认后者。
+
+## 8. 变更记录
+
+| 日期 | 提交 | 内容 | 证据 |
+|---|---|---|---|
+| 2026-12-29 | （本提交） | 请求目标上限改为显式 8 KiB，超出回 414；path/query 不再静默截断；新增 `tests/integration/http-target`（10 条断言）；新增 `scripts/run-integration.ps1` 并接入 CI；建立本台账 | `http-target` 全绿、5 套集成全绿、注入探针退出 1 |
+| 2026-12-29 | `8a27392` | stdlib rune 层 17 函数 + 三个 Web 编解码；stdlib 进入编译门禁；`string.tll` 保留字缺陷、`events.tll` BOM 缺陷 | 验收 17（548 字节逐字节一致）、CI #10 绿、templates #13 三平台绿、Release v0.2.1 |
+| 2026-12-29 | `70bd190` | Linux 构建补 `stdint.h`、fixture 末尾换行 | templates 作业绿 |
+| 2026-12-29 | `6568b30` | `strings.fromCharCode` + 三向一致性门禁 | 191/191/191 |
+
+## 9. 下一批（按依赖排序，不做无证据的"计划中"）
+
+1. **HTTP-004 收口**：query 解码下沉到 `stdlib/httpd.tll`，C 侧只切分；口径统一后 `http-target` 扩到非法转义透传。
+2. **CORE-005 收口**：未推断类型站点必须可枚举（`--print-uninferred`），按文件白名单，避免"静默跳过"继续掩盖错误。
+3. **CORE-006**：明确 string 的字节语义并在 spec 落字，配套 `byteLength`/`charLength`。
+4. **DATA-001**：参数绑定 + sqlite 集成套件（当前转义拼串不能作为"数据库能力"对外声称）。
+5. **HTTP-007/008**：chunked 与读超时，二者都是"能不能上生产"的门槛。
+6. **EXT-001**：`agent.*` / `workflow.*` 要么实现要么从 spec 撤下，不能长期停在"编译过、运行崩"。

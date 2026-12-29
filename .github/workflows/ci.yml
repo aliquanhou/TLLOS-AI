@@ -68,6 +68,18 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-builtin-spec-conformance.ps1
 
+      - name: Language ledger consistency (md <-> csv)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-ledger.ps1
+
       - name: Run test suites
         shell: cmd
         run: scripts\run-tests.bat
+
+      # The real-socket integration suites existed since v0.1.x but nothing
+      # invoked them, so CI stayed green while they could be broken. This step
+      # makes them a gate: scripts/run-integration.ps1 exits non-zero if any
+      # suite fails.
+      - name: Integration suites (real sockets)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/run-integration.ps1
