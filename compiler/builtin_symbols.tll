@@ -79,6 +79,7 @@ export fn builtinReturnTypeName(mod: string, name: string) -> string {
         if name == "padEnd" { return "str" }
         if name == "charAt" { return "str" }
         if name == "charCodeAt" { return "int" }
+        if name == "fromCharCode" { return "str" }
         if name == "indexOf" { return "int" }
         if name == "lastIndexOf" { return "int" }
         if name == "isEmpty" { return "bool" }

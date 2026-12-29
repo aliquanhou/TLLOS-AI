@@ -299,3 +299,51 @@ substituting them into the statement, so it is not a true prepared-statement
 binding; the escape path is now tested against one injection shape, not proven
 against all of them. There is still no transaction test over HTTP, no concurrent
 write test, and no request timeout.
+
+## 2026-12-29 - the first language-level gap closed, and a gate that did not exist
+
+The previous entries hardened the host and the HTTP layer. This one changes the
+language surface, which is what TLL is supposed to own instead of delegating to C.
+
+**1. `strings.fromCharCode(int) -> string` (builtin index 225).** `strings.charCodeAt`
+existed but nothing could build a character from a code point, so percent-decoding,
+HTML escaping and template rendering had no way back into TLL and stayed in C. The
+builtin now encodes one code point to UTF-8 (1/2/3/4 byte forms) and rejects
+negative values, values above U+10FFFF and the surrogate range D800-DFFF by
+returning an empty string. Registered in four places that must agree:
+`host/c/builtin.c` (dispatch `idx == 225`), `compiler/codegen.tll` (name -> index),
+`compiler/builtin_symbols.tll` (return type) and `spec/BUILTINS.json`.
+
+Evidence (`tests/acceptance/16_fromcharcode.tll` + `.expected.txt`, byte-exact
+stdout comparison through `scripts/run-tests.bat`): ASCII 65 -> `A` (1 byte),
+20320 -> 3 bytes, 128512 -> 4 bytes, 1114111 -> 4 bytes, and -1 / 55296 / 1114112
+-> 0 bytes. `run-tests` is 48/48, `compile-tests` 0 failures, scope 95/95.
+
+Honest limit, recorded in the spec note as well: TLL strings remain **byte**
+indexed. `strings.length` returns a byte count (a CJK character counts 3) and
+`strings.charCodeAt` returns the first byte of a character, so
+`charCodeAt(fromCharCode(x)) == x` holds only for ASCII. Rune-level indexing is
+not implemented and is not claimed anywhere.
+
+**2. `spec/BUILTINS.json` named a gate that did not exist.** Its note said the
+registry is "guarded by scripts/verify-builtin-spec-conformance.ps1 (CI,
+bidirectional)". No such file existed and no CI job ran it, so the claim was
+unbacked - exactly the pattern this repository is not supposed to ship. The gate
+now exists and runs as a step in `.github/workflows/ci.yml`, asserting three
+relations: spec -> compiler (every registered name resolves to its index),
+compiler -> spec (every emittable index is registered), spec -> host (every
+registered index is dispatched in `host/c`, except indices the spec explicitly
+declares uncovered).
+
+Writing the gate immediately found two undocumented sets, and both are now
+registered instead of being left implicit:
+- `agent` 98-111 and `workflow` 112-119 are emittable by the compiler but
+  implemented nowhere in `host/c`. They are registered with module
+  `status=deferred` and are exempt from the host relation; a call still fails at
+  runtime, which the status says out loud.
+- `process.argv` (121) and `process.env` (122) are emitted from a member
+  expression (`compiler/codegen.tll:1611-1626`) rather than `cg_getBuiltinIndex`,
+  so a naive parser reports them as missing. The gate now parses that form too.
+
+Registry total went 169 -> 191 entries, 22 of them deferred. Current gate output:
+spec 191 / compiler 191 / host 191 indices, 0 violations on all three relations.

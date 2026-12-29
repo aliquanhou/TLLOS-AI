@@ -1,0 +1,9 @@
+ascii=A
+digit=0
+cjk_len=3
+emoji_len=4
+max_len=4
+neg_len=0
+surrogate_len=0
+too_big_len=0
+roundtrip_ascii=122

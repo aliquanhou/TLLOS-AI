@@ -64,6 +64,10 @@ jobs:
         shell: cmd
         run: scripts\compile-tests.bat
 
+      - name: Builtin spec conformance (spec <-> compiler <-> host)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-builtin-spec-conformance.ps1
+
       - name: Run test suites
         shell: cmd
         run: scripts\run-tests.bat

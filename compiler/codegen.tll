@@ -2388,6 +2388,7 @@ fn cg_getBuiltinIndex(modName: string, fnName: string) -> int {
         if fnName == "padEnd" { return 40 }
         if fnName == "charAt" { return 41 }
         if fnName == "charCodeAt" { return 42 }
+        if fnName == "fromCharCode" { return 225 }
         if fnName == "indexOf" { return 43 }
         if fnName == "lastIndexOf" { return 44 }
         if fnName == "isEmpty" { return 45 }

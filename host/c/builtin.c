@@ -2465,6 +2465,33 @@ TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
         }
         return tll_int(-1);
     }
+    if (idx == 225) { /* strings.fromCharCode(codePoint) -> str (UTF-8) */
+        /* The symmetric half of charCodeAt. Without it a program cannot build a
+           character from a code point, so percent-decoding, HTML escaping and
+           template rendering all have to leave the language. */
+        if (argCount < 1 || args[0].type != TLL_INT) return tll_string("");
+        long cp = (long)args[0].as.integer;
+        if (cp < 0 || cp > 0x10FFFFL || (cp >= 0xD800 && cp <= 0xDFFF)) return tll_string("");
+        char buf[5];
+        int n = 0;
+        if (cp < 0x80) {
+            buf[n++] = (char)cp;
+        } else if (cp < 0x800) {
+            buf[n++] = (char)(0xC0 | (cp >> 6));
+            buf[n++] = (char)(0x80 | (cp & 0x3F));
+        } else if (cp < 0x10000) {
+            buf[n++] = (char)(0xE0 | (cp >> 12));
+            buf[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            buf[n++] = (char)(0x80 | (cp & 0x3F));
+        } else {
+            buf[n++] = (char)(0xF0 | (cp >> 18));
+            buf[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+            buf[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+            buf[n++] = (char)(0x80 | (cp & 0x3F));
+        }
+        buf[n] = '\0';
+        return tll_string(buf);
+    }
     if (idx == 221) { /* tcp.connectNonBlocking(host, port) -> fd (non-blocking connect in progress) */
         const char *host = (argCount > 0 && args[0].type == TLL_STRING) ? args[0].as.string : "127.0.0.1";
         int port = (argCount > 1 && args[1].type == TLL_INT) ? (int)args[1].as.integer : 9000;

@@ -1,0 +1,16 @@
+// Acceptance Test 1.16: strings.fromCharCode (UTF-8 encoder)
+// Scope: ASCII (1 byte), CJK (3 bytes), astral (4 bytes), max code point,
+// and the three rejected inputs (negative, surrogate, > U+10FFFF) which must
+// return an empty string instead of inventing a character.
+// Note: TLL strings are BYTE indexed, so length() reports byte counts.
+fn main() -> void {
+    io.println("ascii=" + strings.fromCharCode(65))
+    io.println("digit=" + strings.fromCharCode(48))
+    io.println("cjk_len=" + convert.toString(strings.length(strings.fromCharCode(20320))))
+    io.println("emoji_len=" + convert.toString(strings.length(strings.fromCharCode(128512))))
+    io.println("max_len=" + convert.toString(strings.length(strings.fromCharCode(1114111))))
+    io.println("neg_len=" + convert.toString(strings.length(strings.fromCharCode(-1))))
+    io.println("surrogate_len=" + convert.toString(strings.length(strings.fromCharCode(55296))))
+    io.println("too_big_len=" + convert.toString(strings.length(strings.fromCharCode(1114112))))
+    io.println("roundtrip_ascii=" + convert.toString(strings.charCodeAt(strings.fromCharCode(122), 0)))
+}
