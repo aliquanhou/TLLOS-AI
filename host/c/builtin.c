@@ -282,6 +282,47 @@ static void enqueue_task(HttpTask *task) {
 #endif
 
 /* === HTTP task processor - cross-platform (used by both Windows and Linux) === */
+static int http_header_name_valid(const char *name) {
+    if (!name || !*name) return 0;
+    for (const unsigned char *p = (const unsigned char *)name; *p; p++) {
+        unsigned char c = *p;
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+              (c >= '0' && c <= '9') || c == '!' || c == '#' ||
+              c == '$' || c == '%' || c == '&' || c == 39 ||
+              c == '*' || c == '+' || c == '-' || c == '.' ||
+              c == '^' || c == '_' || c == 96 || c == '|' || c == '~')) return 0;
+    }
+    return 1;
+}
+
+static int http_ascii_case_equal(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+static int http_header_value_valid(const char *value) {
+    if (!value) return 0;
+    for (const unsigned char *p = (const unsigned char *)value; *p; p++) {
+        if (*p == '\r' || *p == '\n' || (*p < 0x20 && *p != '\t') || *p == 0x7f) return 0;
+    }
+    return 1;
+}
+
+static int http_send_all(SOCKET fd, const char *data, size_t length) {
+    size_t sent = 0;
+    while (sent < length) {
+        size_t remaining = length - sent;
+        int chunk = remaining > 1048576u ? 1048576 : (int)remaining;
+        int n = send(fd, data + sent, chunk, 0);
+        if (n <= 0) return 0;
+        sent += (size_t)n;
+    }
+    return 1;
+}
 static void http_process_task(HttpTask *data) {
     SOCKET client_fd = (SOCKET)data->client_fd;
     TLLVM *vm = data->vm;
@@ -399,9 +440,9 @@ static void http_process_task(HttpTask *data) {
     pthread_mutex_unlock(&g_vm_lock);
 #endif
 
-    /* Build response */
-    char resp_buf[65536];
-    int resp_len = 0;
+    /* Build response using a bounded dynamic buffer. Never send beyond an
+       allocated buffer and never allow application headers to inject lines
+       or override HTTP message framing. */
     int status = 200;
     const char *body = "";
     const char *content_type = "text/html; charset=utf-8";
@@ -418,45 +459,90 @@ static void http_process_task(HttpTask *data) {
     } else if (resp.type == TLL_STRING) {
         body = resp.as.string;
     }
+    if (status < 100 || status > 599) status = 500;
+    if (!http_header_value_valid(content_type)) content_type = "text/plain; charset=utf-8";
     const char *reason = "OK";
     if (status == 201) reason = "Created";
+    else if (status == 202) reason = "Accepted";
     else if (status == 204) reason = "No Content";
     else if (status == 301) reason = "Moved Permanently";
     else if (status == 302) reason = "Found";
+    else if (status == 304) reason = "Not Modified";
     else if (status == 400) reason = "Bad Request";
     else if (status == 401) reason = "Unauthorized";
     else if (status == 403) reason = "Forbidden";
     else if (status == 404) reason = "Not Found";
     else if (status == 405) reason = "Method Not Allowed";
+    else if (status == 409) reason = "Conflict";
+    else if (status == 413) reason = "Content Too Large";
+    else if (status == 415) reason = "Unsupported Media Type";
+    else if (status == 422) reason = "Unprocessable Content";
+    else if (status == 429) reason = "Too Many Requests";
     else if (status == 500) reason = "Internal Server Error";
     else if (status == 502) reason = "Bad Gateway";
     else if (status == 503) reason = "Service Unavailable";
-    int hdr_len = snprintf(resp_buf, sizeof(resp_buf),
-        "HTTP/1.1 %d %s\r\n"
-        "Content-Type: %s\r\n"
-        "Content-Length: %d\r\n"
-        "Connection: close\r\n",
-        status, reason, content_type, (int)strlen(body));
+
+    size_t body_len = strlen(body);
+    size_t capacity = body_len + strlen(content_type) + 512;
     if (respHeaders.type == TLL_MAP) {
         for (int b = 0; b < respHeaders.as.map->bucketCount; b++) {
             TLLMapEntry *e = respHeaders.as.map->buckets[b];
             while (e) {
-                if (e->value.type == TLL_STRING && hdr_len < (int)sizeof(resp_buf) - 4) {
-                    int remaining = (int)sizeof(resp_buf) - hdr_len - 1;
-                    int w = snprintf(resp_buf + hdr_len, remaining, "%s: %s\r\n", e->key, e->value.as.string);
-                    if (w > 0 && w < remaining) hdr_len += w;
-                    else hdr_len = (int)sizeof(resp_buf) - 1;
+                if (e->value.type == TLL_STRING && e->key && http_header_name_valid(e->key) &&
+                    http_header_value_valid(e->value.as.string)) {
+                    size_t add = strlen(e->key) + strlen(e->value.as.string) + 4;
+                    if (capacity > SIZE_MAX - add) { capacity = 0; break; }
+                    capacity += add;
                 }
                 e = e->next;
             }
+            if (capacity == 0) break;
         }
     }
-    hdr_len += snprintf(resp_buf + hdr_len, sizeof(resp_buf) - hdr_len, "\r\n");
-    resp_len = hdr_len + (int)strlen(body);
-    if (hdr_len + (int)strlen(body) < (int)sizeof(resp_buf) - 1) {
-        memcpy(resp_buf + hdr_len, body, strlen(body));
+    if (capacity == 0 || capacity > 268435456u) {
+        const char *fallback = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        http_send_all(client_fd, fallback, strlen(fallback));
+    } else {
+        char *resp_buf = (char *)malloc(capacity);
+        if (resp_buf) {
+            int hdr_len = snprintf(resp_buf, capacity,
+                "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n",
+                status, reason, content_type, body_len);
+            int valid = hdr_len > 0 && (size_t)hdr_len < capacity;
+            if (valid && respHeaders.type == TLL_MAP) {
+                for (int b = 0; b < respHeaders.as.map->bucketCount && valid; b++) {
+                    TLLMapEntry *e = respHeaders.as.map->buckets[b];
+                    while (e) {
+                        if (e->value.type == TLL_STRING && e->key &&
+                            http_header_name_valid(e->key) && http_header_value_valid(e->value.as.string) &&
+                            http_ascii_case_equal(e->key, "Content-Length") != 0 &&
+                            http_ascii_case_equal(e->key, "Transfer-Encoding") != 0 &&
+                            http_ascii_case_equal(e->key, "Connection") != 0 &&
+                            http_ascii_case_equal(e->key, "Content-Type") != 0) {
+                            int w = snprintf(resp_buf + hdr_len, capacity - (size_t)hdr_len,
+                                             "%s: %s\r\n", e->key, e->value.as.string);
+                            if (w < 0 || (size_t)w >= capacity - (size_t)hdr_len) { valid = 0; break; }
+                            hdr_len += w;
+                        }
+                        e = e->next;
+                    }
+                }
+            }
+            if (valid) {
+                int w = snprintf(resp_buf + hdr_len, capacity - (size_t)hdr_len, "\r\n");
+                if (w < 0 || (size_t)w >= capacity - (size_t)hdr_len) valid = 0;
+                else hdr_len += w;
+            }
+            if (valid && body_len <= capacity - (size_t)hdr_len) {
+                memcpy(resp_buf + hdr_len, body, body_len);
+                http_send_all(client_fd, resp_buf, (size_t)hdr_len + body_len);
+            } else {
+                const char *fallback = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                http_send_all(client_fd, fallback, strlen(fallback));
+            }
+            free(resp_buf);
+        }
     }
-    send(client_fd, resp_buf, resp_len, 0);
     closesocket(client_fd);
 }
 

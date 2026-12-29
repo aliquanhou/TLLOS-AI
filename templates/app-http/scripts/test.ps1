@@ -31,7 +31,7 @@ for ($i = 0; $i -lt 6; $i++) {
 
 $Root = Find-TllRoot -Candidates $cands
 if (-not $Root) { Write-Host 'ERROR: TLL OS toolchain not found.'; exit 3 }
-$Vm     = Join-Path $Root 'host/c/tllvm.exe'
+$Vm     = if ($env:TLL_VM) { $env:TLL_VM } else { Join-Path $Root 'host/c/tllvm.exe' }
 $Driver = Join-Path $Root 'tools/TLLC/tllc.tllbc'
 
 $tests = @(Get-ChildItem -Path (Join-Path $ProjectRoot 'tests/unit') -Filter '*.test.tll' -ErrorAction SilentlyContinue | Sort-Object Name)

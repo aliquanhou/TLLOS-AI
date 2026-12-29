@@ -114,3 +114,29 @@ The first reference app may use standards-based HTML/CSS assets while the browse
 - Preserve the independent TLLos product boundary; CAD remains only one possible consumer.
 - Work on a dedicated local feature branch, commit small verified steps, and do not push, merge to main, tag or release without explicit approval.
 - Every change must retain current kernel and scope hard gates (47/47 and 95/95) unless the baseline has deliberately and transparently changed.
+
+
+## Progress log — 2026-12-29: HTTP response foundation
+
+Implemented in the local feature branch:
+- Replaced the fixed 64 KiB response stack buffer with a dynamically sized response buffer, bounded to 256 MiB.
+- Added a send-all loop so a successful response is not truncated by a partial socket send.
+- Validated response header names and values; CR/LF and control characters are rejected.
+- Prevented application headers from overriding Content-Length, Transfer-Encoding, Connection and Content-Type.
+- Added a real-socket integration fixture that returns 70,000 bytes and attempts CRLF header injection.
+- Added a repeatable live-socket test for the app-http template (health, greeting, 400 and 404).
+
+Evidence:
+- Windows MinGW GCC build of the modified host sources succeeded as `host/c/tllvm-webtest.exe` (1,135,391 bytes). The normal `tllvm.exe` path could not be overwritten during this run because the linker received Windows `Permission denied`; the alternate output was used to test the changed source.
+- HTTP response integration: 5/5 assertions passed, including the 70,000-byte body and CRLF rejection.
+- app-http live integration: 4/4 routes passed (200 health, 200 greeting, 400 missing name, 404 unknown route).
+- app-http unit test: 10 assertions passed.
+- Kernel/scope regression run using the alternate VM: 46/46 tests passed and 95/95 scope assertions passed, excluding the cyclic-import fixture `a2-circular-dependency`. That fixture is marked `expectError: true`, but the current compile/run flow produces a bytecode file that recursively calls `aFn` and `bFn`; executing it does not terminate promptly. It was stopped rather than falsely counted as passing. This pre-existing test-fixture/runner issue remains open and must be resolved before claiming the complete 47/47 gate.
+- The modified normal VM executable was not overwritten, and no public push, merge, tag or release was made.
+
+Remaining W1 work:
+- Harden request parsing and body-size limits; current 64 KiB request buffer and simplified Content-Length handling remain.
+- Parse headers case-insensitively and validate malformed/duplicate Content-Length and Transfer-Encoding.
+- Decode query/path components safely.
+- Add static-file serving with canonical-path containment and MIME/cache handling.
+- Add integration coverage for malformed requests, oversized request bodies, response edge cases and concurrent clients.

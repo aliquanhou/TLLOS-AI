@@ -49,6 +49,22 @@ Invoke-WebRequest http://127.0.0.1:18080/health -UseBasicParsing
 Invoke-WebRequest 'http://127.0.0.1:18080/hello?name=Ada' -UseBasicParsing
 ```
 
+## Live socket integration test
+
+The unit test above exercises request-independent route logic. The live
+integration test compiles and launches the application, then sends real TCP
+requests to verify the HTTP status and JSON response:
+
+~~~powershell
+$env:TLL_HOME = "C:\path\to\TLLOS-AI"
+# Optional: select a particular VM executable
+# $env:TLL_VM = "C:\path\to\tllvm.exe"
+powershell -ExecutionPolicy Bypass -File tests\integration\server.ps1
+~~~
+
+The script checks /health, /hello?name=Ada, the missing-name 400, and
+unknown-route 404 response. It starts a temporary test server process and
+cleans it up after the assertions.
 ## How this template is verified
 
 `tests/cases.json` declares a `kind: "http"` case. The verifier starts the
