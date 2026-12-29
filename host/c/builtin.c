@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <errno.h>
 #include <ctype.h>
+#include <stdint.h>  /* SIZE_MAX: glibc does not pull it in transitively the way MinGW does */
 #ifndef _WIN32
 #include <fcntl.h>  /* F_GETFL/F_SETFL/O_NONBLOCK for non-blocking connect */
 #endif
