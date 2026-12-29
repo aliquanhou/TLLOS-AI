@@ -4,10 +4,17 @@
 # build, their unit tests assert, and their behavioural cases pass — with no
 # state carried over from a developer machine.
 #
-# Honest status: all three jobs are green on GitHub-hosted runners for this tree
-# (5/5 templates PASS on each), and none of them runs under continue-on-error.
+# Honest status: windows-x64 and linux-x64 are green on GitHub-hosted runners for
+# this tree (5/5 templates PASS on each), and neither runs under continue-on-error.
 # A platform that stops passing turns the workflow red instead of being reported
 # as informational.
+#
+# macOS: GitHub's macos-latest pool repeatedly leaves this job queued for many
+# minutes and then cancels it with zero steps executed (observed on v0.2.0, run
+# #12 and run #14). That is a capacity failure, not a code failure, and a gate
+# that goes red because GitHub had no machine is noise. So macOS runs where it is
+# evidence - on a tag and on manual dispatch - and is skipped on ordinary branch
+# pushes. It is never continue-on-error: when it runs, it must pass.
 name: templates
 
 on:
@@ -117,6 +124,9 @@ jobs:
   macos:
     name: macos-arm64
     runs-on: macos-latest
+    # See the header: macOS is a release/dispatch gate, not a per-commit gate,
+    # because the runner pool cancels queued macOS jobs with zero steps.
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     steps:
       - uses: actions/checkout@v4
 
