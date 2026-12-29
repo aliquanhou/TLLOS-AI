@@ -85,8 +85,9 @@ templates/<id>/ ─────────┘                                  
 
 | 平台 | 构建 | 验证 | 当前 |
 |---|---|---|---|
-| Windows | `scripts/build.ps1` | 可跑 | ✅ 有实测 |
-| Linux | `scripts/build.sh` | 可跑（需 gcc/make） | 🟡 脚本静态审查，未实测 |
-| macOS | `scripts/build.sh` | 可跑（需 clang/make） | 🟡 未实测 |
+| Windows | `scripts/build.bat` | 可跑 | ✅ CI 实测（windows-latest）5/5 |
+| Linux | `scripts/build.sh` | 可跑（gcc） | ✅ CI 实测（ubuntu-latest）5/5 |
+| macOS | `scripts/build.sh` | 可跑（clang） | ✅ CI 实测（macos-latest, arm64）5/5 |
 
+三个平台都是门禁任务（无 `continue-on-error`），任一平台失败即 workflow 变红。
 未实测平台在报告中写 `SKIP`，不计入通过率，也不允许写 `PASS`。

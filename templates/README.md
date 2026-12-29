@@ -155,11 +155,11 @@ claiming otherwise is.
 
 - Only `bytecode` is a supported build target. Native codegen exists in the
   kernel but is not reproduced by any template, so no template claims it.
-- Linux and macOS have never been executed. `scripts/build.sh` and
-  `scripts/test.sh` are written and wired into CI, but no green run exists, and
-  no report claims those platforms.
-- CI (`.github/workflows/templates.yml`) has been written and not yet observed
-  green on GitHub-hosted runners.
+- Windows, Linux (Ubuntu 26.04) and macOS (arm64) each pass the full G1–G8 run
+  in CI. No other platform is claimed, and the `.sh` scripts were only ever run
+  on those two runners.
+- CI (`.github/workflows/templates.yml`) runs all three platform jobs as gates:
+  a platform that stops passing turns the workflow red.
 - `dependencies` is `[]` everywhere: the manifest reserves the field, and the
   toolchain has no dependency resolver, so a non-empty list must be rejected
   until one exists.

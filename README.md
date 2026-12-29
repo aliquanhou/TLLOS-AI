@@ -31,8 +31,8 @@ application logic are TLL.
 | `fn main` as the entry point | works | the VM calls it exactly once; its return value becomes the exit code |
 | Official templates | 5 READY | G1–G8 verifier, 5/5 PASS |
 | Project generator | works | `tools/tll.ps1 new`, `templates list`, `templates info`, `templates verify` |
-| CI on a clean checkout | green on Windows | `CI` and `templates` workflows both pass on `windows-latest` |
-| Linux / macOS | **unverified** | build and test scripts exist; the `linux-x64` CI job fails, and no green run is recorded |
+| CI on a clean checkout | green on all three platforms | `templates` passes on `windows-latest`, `ubuntu-latest` and `macos-latest` |
+| Linux / macOS | **verified** | same two-stage bootstrap and 5/5 template verification as Windows, on GitHub-hosted runners |
 
 The full per-capability ledger is
 [docs/templates/STATUS.md](docs/templates/STATUS.md). Read it before trusting any
@@ -196,7 +196,10 @@ Specification is the authority: [`spec/LANGUAGE.md`](spec/LANGUAGE.md),
 
 Recorded rather than hidden — these are observed behaviours, not guesses:
 
-- **Linux and macOS are unverified.** Scripts exist; no green run has been recorded.
+- **Platform coverage is CI-verified, not yet broad.** Windows, Linux (Ubuntu
+  26.04) and macOS (arm64) each pass the full build, bootstrap and template
+  verification on GitHub-hosted runners. No other architecture, distro or
+  compiler is covered.
 - **`convert.toInt("x")` returns `0`** instead of reporting an error. `core-cli`
   round-trips through `convert.toString` to reject garbage input.
 - **`json.stringify` sorts object keys**, so any comparison must be structural.

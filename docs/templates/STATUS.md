@@ -80,7 +80,7 @@ fn main() {
 
 ### e-app-http
 
-`examples/http_server.tll` → `tllc check` exit 0。**仅证明可编译**，未起服务、未发请求、未验证响应。因此 `app-http` 只能是 `PREVIEW`。
+`examples/http_server.tll` 当年只有 `tllc check` exit 0（编译级）。运行级证据由 `templates/app-http` 提供：验证器启动真实 HTTP 服务、发真实请求并断言状态码与 JSON 体（G6），因此 `app-http` = `READY`。旧结论"只能 PREVIEW"已被模板级运行证据取代。
 
 ### e-data-database
 
@@ -122,7 +122,7 @@ fn main() {
 | BLK-004 | 无扩展/插件机制规范 | extension-plugin | 扩展注册与生命周期规范成文 |
 | BLK-005 | AI/Agent 工具协议未定 | ai-app、ai-agent、ai-multi-agent | 协议定稿 + 官方运行时 |
 | BLK-006 | ~~远端仓库不可达（匿名 404）~~ 已解除：仓库已重建并可公开克隆 | — | 已解决（2026-12-29） |
-| BLK-007 | POSIX/macOS 未实测 | G7 跨平台 | 在 Linux/macOS 跑通 build + verify |
+| BLK-007 | ~~POSIX/macOS 未实测~~ 已解除：Linux (ubuntu-latest) 与 macOS (macos-latest, arm64) 在 CI 上各自完成 build + 两阶段自举 + G1–G8 5/5，均为门禁任务 | G7 跨平台 | 已解决（2026-12-29，commit 59d478d） |
 
 ---
 

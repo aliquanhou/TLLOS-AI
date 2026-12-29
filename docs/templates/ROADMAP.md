@@ -12,7 +12,7 @@
 | **P2** | 另两个基础模板 | `templates/core-cli/`、`templates/core-library/` | 三个模板全部 READY，报告三行，`evidence_hash` 可重算 |
 | **P3** | 生成器与 CLI | `tools/tllos/`（`new`/`templates list|info|verify`） | 生成→自检闭环；坏输入四种退出码正确 |
 | **P4** | PREVIEW 转正 | `app-http`、`data-database`、`network-service`、`runtime-concurrent` | 每个有请求级/CRUD 级真实断言，不再是"能编译" |
-| **P5** | 平台与 CI | Linux/macOS 实测、CI 接入验证器 | 三平台报告；CI 只跑不改报告 |
+| **P5（本轮已完成）** | 平台与 CI | Linux/macOS 实测、CI 接入验证器 | 已达：三平台各自 build + 自举 + G1–G8 5/5，均为门禁任务（commit 59d478d） |
 
 ## P1 具体任务（A/B 分工）
 

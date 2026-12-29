@@ -4,11 +4,10 @@
 # build, their unit tests assert, and their behavioural cases pass — with no
 # state carried over from a developer machine.
 #
-# Honest status: windows-x64 and linux-x64 are green on GitHub-hosted runners
-# for this tree (5/5 templates PASS on both) and both are gating. macOS is new:
-# scripts/build.sh carries a Darwin branch that no run had ever executed, so the
-# macos job is the first evidence for it. No document claims a platform the
-# workflow has not produced a report for.
+# Honest status: all three jobs are green on GitHub-hosted runners for this tree
+# (5/5 templates PASS on each), and none of them runs under continue-on-error.
+# A platform that stops passing turns the workflow red instead of being reported
+# as informational.
 name: templates
 
 on:
@@ -118,11 +117,6 @@ jobs:
   macos:
     name: macos-arm64
     runs-on: macos-latest
-    # First run on macOS. scripts/build.sh has a Darwin branch and
-    # http_client_builtin.c has an __APPLE__ branch, but neither has ever been
-    # executed. Until a run produces a report, macOS is unverified; this job
-    # exists to produce that evidence, and it is allowed to fail while it does.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
 

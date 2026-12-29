@@ -68,9 +68,9 @@ A suite that runs but asserts nothing is also caught: the summary line reports
 
 ## What this record does NOT prove
 
-- **Linux and macOS.** The `linux-x64 (informational)` CI job fails today;
-  `scripts/build.sh` and `scripts/bootstrap-tllc.sh` exist but have never produced
-  a green run. No report claims those platforms.
+- **Other platforms.** Windows, Ubuntu 26.04 and macOS arm64 pass in CI. No other
+  architecture, distro or compiler was tried, and `scripts/*.sh` were never run
+  outside those runners.
 - **The native target.** `native` codegen exists in the kernel but no template
   reproduces it, so every manifest declares `targets: ["bytecode"]` only.
 - **Exhaustive language coverage.** These five templates exercise what they
@@ -79,13 +79,14 @@ A suite that runs but asserts nothing is also caught: the summary line reports
 
 ## What CI proved
 
-On a GitHub-hosted `windows-latest` runner, from a clean checkout:
+On GitHub-hosted runners, from a clean checkout, on commit `59d478d`:
 
 | Workflow | Job | Result |
 | --- | --- | --- |
 | CI | `gates (windows-latest)` — build, bootstrap, compile-tests, run-tests | success |
-| templates | `windows-x64` — build, bootstrap, G1–G8 on all five | success |
-| templates | `linux-x64 (informational)` — allowed to fail | failure |
+| templates | `windows-x64` — build, bootstrap, G1–G8 on all five | success, 5/5 |
+| templates | `linux-x64` — same steps, `bash scripts/*.sh` | success, 5/5 |
+| templates | `macos-arm64` — same steps, Darwin branch of `build.sh` | success, 5/5 |
 
 ## Kernel defects found while building the templates
 
