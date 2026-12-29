@@ -293,13 +293,27 @@ function Test-Manifest {
 
 # ---------------------------------------------------------------- G4/G5
 
+# Every template ships both a PowerShell and a POSIX entry point for build and
+# test. Pick the one the host would really use, otherwise G4/G5 measure a script
+# that cannot run there and report a failure the developer would never see.
+function Get-PlatformScript {
+    param([string]$WorkDir, [string]$Stem)
+    $ext = if ($IsWindows) { '.ps1' } else { '.sh' }
+    return (Join-Path $WorkDir ($Stem + $ext))
+}
+
 function Invoke-Step {
     param([string]$ScriptPath, [string]$WorkDir)
     $all = @()
     $code = 0
     Push-Location $WorkDir
     try {
-        $all = & pwsh -NoProfile -File $ScriptPath 2>&1
+        if ($ScriptPath -like '*.sh') {
+            $all = & bash $ScriptPath 2>&1
+        }
+        else {
+            $all = & pwsh -NoProfile -File $ScriptPath 2>&1
+        }
         $code = $LASTEXITCODE
     } finally { Pop-Location }
     $text = ($all | Out-String)
@@ -314,8 +328,18 @@ function Invoke-CliCase {
     if ($Case.args) { $args += @($Case.args | ForEach-Object { [string]$_ }) }
     $outFile = Join-Path $WorkDir 'case_stdout.txt'
     $errFile = Join-Path $WorkDir 'case_stderr.txt'
-    $p = Start-Process -FilePath $Vm -ArgumentList $args -WorkingDirectory $WorkDir -PassThru -Wait `
-        -RedirectStandardOutput $outFile -RedirectStandardError $errFile -WindowStyle Hidden
+    $sp = @{
+        FilePath               = $Vm
+        ArgumentList           = $args
+        WorkingDirectory       = $WorkDir
+        PassThru               = $true
+        Wait                   = $true
+        RedirectStandardOutput = $outFile
+        RedirectStandardError  = $errFile
+    }
+    # WindowStyle exists only on Windows; passing it elsewhere is an error.
+    if ($IsWindows) { $sp.WindowStyle = 'Hidden' }
+    $p = Start-Process @sp
     $actualOut = Get-TextLines $outFile
     $actualErr = Get-TextLines $errFile
     $problems = @()
@@ -352,8 +376,16 @@ function Invoke-HttpCase {
 
     $outFile = Join-Path $WorkDir 'server_stdout.txt'
     $errFile = Join-Path $WorkDir 'server_stderr.txt'
-    $proc = Start-Process -FilePath $Vm -ArgumentList $argv -WorkingDirectory $WorkDir -PassThru `
-        -RedirectStandardOutput $outFile -RedirectStandardError $errFile -WindowStyle Hidden
+    $sp = @{
+        FilePath               = $Vm
+        ArgumentList           = $argv
+        WorkingDirectory       = $WorkDir
+        PassThru               = $true
+        RedirectStandardOutput = $outFile
+        RedirectStandardError  = $errFile
+    }
+    if ($IsWindows) { $sp.WindowStyle = 'Hidden' }
+    $proc = Start-Process @sp
 
     try {
         $deadline = (Get-Date).AddSeconds($wait)
@@ -471,7 +503,7 @@ foreach ($entry in $targets) {
     # G4 build
     $buildOk = $false
     if ($workDir -and $manifest) {
-        $buildScript = Join-Path $workDir 'scripts/build.ps1'
+        $buildScript = Get-PlatformScript -WorkDir $workDir -Stem 'scripts/build'
         $res = Invoke-Step -ScriptPath $buildScript -WorkDir $workDir
         $evidence.Add("-- build --`n" + $res.text)
         $artifactRel = @($manifest.artifacts)[0]
@@ -489,7 +521,7 @@ foreach ($entry in $targets) {
     # G5 tests
     $testOk = $false
     if ($buildOk) {
-        $testScript = Join-Path $workDir 'scripts/test.ps1'
+        $testScript = Get-PlatformScript -WorkDir $workDir -Stem 'scripts/test'
         $res = Invoke-Step -ScriptPath $testScript -WorkDir $workDir
         $evidence.Add("-- tests --`n" + $res.text)
         $m = [regex]::Match($res.text, 'TESTS:\s*(\d+)/(\d+)\s*passed')
