@@ -64,6 +64,21 @@ try {
     }
     Write-Output 'PASS: GET /hello?name=Ada -> 200 JSON'
 
+    $HelloEncoded = Send-RawHttp '/hello?name=Ada%20Lovelace'
+    if ($HelloEncoded.Status -ne 200 -or ($HelloEncoded.Body | ConvertFrom-Json).message -ne 'Hello, Ada Lovelace!') {
+        throw 'Percent-encoded query value was not decoded.'
+    }
+    Write-Output 'PASS: percent-encoded query value -> decoded text'
+
+    $HelloPlus = Send-RawHttp '/hello?name=Ada+Lovelace'
+    if ($HelloPlus.Status -ne 200 -or ($HelloPlus.Body | ConvertFrom-Json).message -ne 'Hello, Ada Lovelace!') {
+        throw 'Form-encoded plus was not decoded as a space.'
+    }
+    Write-Output 'PASS: form-encoded plus -> space'
+
+    $BadEncoding = Send-RawHttp '/hello?name=%ZZ'
+    if ($BadEncoding.Status -ne 400) { throw "Malformed percent escape expected 400; got $($BadEncoding.Status)" }
+    Write-Output 'PASS: malformed percent escape -> 400'
     $MissingName = Send-RawHttp '/hello'
     if ($MissingName.Status -ne 400) { throw "GET /hello expected 400; got $($MissingName.Status)" }
     Write-Output 'PASS: GET /hello -> 400'

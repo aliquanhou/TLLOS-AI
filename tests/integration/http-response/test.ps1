@@ -62,7 +62,7 @@ try {
     if ($Headers -notmatch '(?im)^Content-Length:\s*70000\s*$') { throw 'Content-Length must be exactly 70000.' }
     if ($Body.Length -ne 70000) { throw "Expected 70000 body bytes; received $($Body.Length)." }
     if ($Body -cne ('TLLos-Web-' * 7000)) { throw 'Response body content mismatch.' }
-    if ($Headers -notmatch '(?im)^X-TLLos-Safe:\s*ok\s*$') { throw 'Safe response header missing.' }
+    if ($Headers -notmatch '(?im)^X-TLLos-Safe:\s*ok\s*$') { throw ('Safe response header missing. Headers=[' + $Headers + ']') }
     if ($Headers -match '(?im)^X-Injected:') { throw 'CRLF header injection was accepted.' }
     if ($Headers -match '(?im)^X-TLLos-Attack:') { throw 'Header containing CRLF was accepted.' }
 

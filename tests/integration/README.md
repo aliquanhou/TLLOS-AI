@@ -14,7 +14,7 @@ powershell -ExecutionPolicy Bypass -File tests\integration\http-response\test.ps
 ~~~
 
 The request suite covers strict Content-Length framing, body limits, malformed
-requests, unsupported transfer coding and header limits. The response suite
+requests, unsupported transfer coding and header limits. The app-http live test also covers query percent decoding. The response suite
 covers responses larger than the previous fixed buffer, exact Content-Length,
 and CRLF response-header injection.
 

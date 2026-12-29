@@ -33,7 +33,7 @@ Existing building blocks:
 - `app-web` remains PLANNED in `spec/templates/TEMPLATE_REGISTRY.json`; the registry says the official web application template is not implemented.
 
 Important gaps and risks to prove:
-1. The HTTP parser remains intentionally limited: chunked transfer is unsupported; query/path percent-decoding, header normalization, Host handling, receive timeouts and broader HTTP conformance remain unproven.
+1. The HTTP parser remains intentionally limited: chunked transfer is unsupported; path percent-decoding, header normalization, Host handling, receive timeouts and broader HTTP conformance remain unproven.
 2. Initial adversarial request tests now cover duplicate/malformed Content-Length, size limits, truncated bodies, NUL bodies and malformed request lines; broader fuzzing and protocol edge cases remain.
 3. A worker queue exists, but VM handler execution is serialized by a VM lock; this is not evidence of parallel application execution.
 4. The router has simple method/path matching but no proven middleware lifecycle, route groups, robust parameter decoding, or central error boundary.
@@ -168,3 +168,45 @@ Remaining W1 work:
 - Receive timeouts on all supported platforms, graceful overload handling and concurrency tests.
 - Further response tests for status/body combinations, header-size bounds and client disconnects.
 - Chunked transfer coding remains explicitly unsupported; it must not be advertised as implemented.
+
+
+## Progress log — 2026-12-29: query decoding
+
+Implemented in the HTTP host boundary:
+- Query keys and values now use strict form-style percent decoding.
+- Plus signs decode to spaces; valid percent escapes decode to their byte values.
+- Malformed percent escapes, decoded NUL bytes and control characters are rejected with HTTP 400.
+- The raw query string remains available separately as request.query; request.queryMap contains decoded values.
+
+Evidence:
+- app-http live socket integration now verifies health, greeting, percent-encoded spaces, plus-to-space behavior, malformed escape rejection, missing-name 400 and unknown-route 404.
+- The request parser, response framing and kernel/scope suites remain covered by the preceding test records. Re-run the complete current suite after this change before the next integration milestone.
+
+Remaining URL work:
+- Path-segment decoding and explicit encoded-slash policy are not implemented.
+- Request header map lookup is still case-sensitive at the TLL helper level; normalization remains open.
+
+## Progress log — 2026-12-29: response headers were being dropped (regression fixed)
+
+Found while re-verifying the response suite on the current host binary: every
+application-supplied response header was silently discarded. The header loop
+compared `http_ascii_case_equal(...) != 0` for the four reserved names, which is
+the inverse of the intent — the helper returns 1 when the names *match*, so the
+guard excluded every ordinary header and only let framing headers through.
+`Content-Type`/`Content-Length` still looked correct because they are emitted
+before the loop, so the bug was invisible in a status-only test.
+
+Fix: compare with `== 0` so reserved names are the ones skipped.
+
+Evidence on Windows (MinGW-w64 GCC 16.2.0, `host/c/tllvm.exe` 1,136,775 bytes):
+- `tests/integration/http-response/test.ps1` — 5/5 PASS, including "valid
+  application header preserved" and "CRLF response-header injection rejected".
+- `tests/integration/http-request/test.ps1` — 11/11 PASS.
+- `scripts/compile-tests.bat` — 0 failures; `scripts/run-tests.bat` — 47/47
+  passed, scope 95/95 (the cyclic-import fixture now terminates as expected).
+- Query components are decoded (`+` and `%XX`) into `queryMap` only; the raw
+  `query` string is preserved unchanged.
+
+This is the reason query decoding, static assets and routing cannot be called
+done from a single happy-path request: a response can look correct while
+silently dropping data the application set.

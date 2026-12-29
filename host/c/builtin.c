@@ -406,6 +406,35 @@ static void http_send_simple_error(SOCKET fd, int status) {
     if (length > 0 && (size_t)length < sizeof(response))
         http_send_all(fd, response, (size_t)length);
 }
+static int http_hex_digit(unsigned char c) {
+    if (c >= '0' && c <= '9') return (int)(c - '0');
+    if (c >= 'a' && c <= 'f') return (int)(c - 'a') + 10;
+    if (c >= 'A' && c <= 'F') return (int)(c - 'A') + 10;
+    return -1;
+}
+
+static int http_decode_query_component(const char *source, size_t source_len,
+                                        char *destination, size_t destination_size) {
+    if (!source || !destination || destination_size == 0 || source_len >= destination_size) return 0;
+    size_t out = 0;
+    for (size_t i = 0; i < source_len; i++) {
+        unsigned char c = (unsigned char)source[i];
+        if (c == '+') {
+            c = ' ';
+        } else if (c == '%') {
+            if (i + 2 >= source_len) return 0;
+            int hi = http_hex_digit((unsigned char)source[i + 1]);
+            int lo = http_hex_digit((unsigned char)source[i + 2]);
+            if (hi < 0 || lo < 0) return 0;
+            c = (unsigned char)((hi << 4) | lo);
+            i += 2;
+        }
+        if (c == 0 || c < 0x20 || c == 0x7f) return 0;
+        destination[out++] = (char)c;
+    }
+    destination[out] = '\0';
+    return 1;
+}
 static void http_process_task(HttpTask *data) {
     SOCKET client_fd = (SOCKET)data->client_fd;
     TLLVM *vm = data->vm;
@@ -555,25 +584,37 @@ static void http_process_task(HttpTask *data) {
             line = next_line + 2;
         }
     }
-    /* Parse query into map */
+    /* Decode application/x-www-form-urlencoded query components. Keep the
+       original query string intact in req["query"]; only queryMap is decoded. */
     TLLValue queryMap = tll_map();
-    if (strlen(query) > 0) {
-        char *q = query;
+    char query_parse[1024];
+    strncpy(query_parse, query, sizeof(query_parse) - 1);
+    query_parse[sizeof(query_parse) - 1] = '\0';
+    if (strlen(query_parse) > 0) {
+        char *q = query_parse;
         while (*q) {
             char *amp = strchr(q, '&');
             if (amp) *amp = '\0';
             char *eq = strchr(q, '=');
-            if (eq) {
-                *eq = '\0';
-                map_set(queryMap.as.map, q, tll_string(eq + 1));
-            } else {
-                map_set(queryMap.as.map, q, tll_string(""));
+            size_t key_len = eq ? (size_t)(eq - q) : strlen(q);
+            const char *raw_value = eq ? eq + 1 : "";
+            size_t value_len = strlen(raw_value);
+            char decoded_key[1024];
+            char decoded_value[1024];
+            if (!http_decode_query_component(q, key_len, decoded_key, sizeof(decoded_key)) ||
+                !http_decode_query_component(raw_value, value_len, decoded_value, sizeof(decoded_value))) {
+                tll_value_free(queryMap);
+                tll_value_free(headersMap);
+                http_send_simple_error(client_fd, 400);
+                free(req_buf);
+                closesocket(client_fd);
+                return;
             }
+            map_set(queryMap.as.map, decoded_key, tll_string(decoded_value));
             if (!amp) break;
             q = amp + 1;
         }
-    }
-    /* Build request map */
+    }    /* Build request map */
     TLLValue reqMap = tll_map();
     map_set(reqMap.as.map, "method", tll_string(method));
     map_set(reqMap.as.map, "path", tll_string(path));
@@ -677,10 +718,10 @@ static void http_process_task(HttpTask *data) {
                     while (e) {
                         if (e->value.type == TLL_STRING && e->key &&
                             http_header_name_valid(e->key) && http_header_value_valid(e->value.as.string) &&
-                            http_ascii_case_equal(e->key, "Content-Length") != 0 &&
-                            http_ascii_case_equal(e->key, "Transfer-Encoding") != 0 &&
-                            http_ascii_case_equal(e->key, "Connection") != 0 &&
-                            http_ascii_case_equal(e->key, "Content-Type") != 0) {
+                            http_ascii_case_equal(e->key, "Content-Length") == 0 &&
+                            http_ascii_case_equal(e->key, "Transfer-Encoding") == 0 &&
+                            http_ascii_case_equal(e->key, "Connection") == 0 &&
+                            http_ascii_case_equal(e->key, "Content-Type") == 0) {
                             int w = snprintf(resp_buf + hdr_len, capacity - (size_t)hdr_len,
                                              "%s: %s\r\n", e->key, e->value.as.string);
                             if (w < 0 || (size_t)w >= capacity - (size_t)hdr_len) { valid = 0; break; }
