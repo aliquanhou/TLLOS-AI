@@ -347,3 +347,71 @@ registered instead of being left implicit:
 
 Registry total went 169 -> 191 entries, 22 of them deferred. Current gate output:
 spec 191 / compiler 191 / host 191 indices, 0 violations on all three relations.
+
+## 2026-12-29 - the stdlib had never been compiled, and compile failures did not fail anything
+
+Closing the `fromCharCode` gap exposed two holes that no gate was watching, both
+found by actually compiling `stdlib/*.tll` instead of only the files the test
+runner already knew about.
+
+**1. `stdlib/string.tll` could not be parsed at all.** Two functions declared
+`let match = true`; `match` is a reserved word in TLL, so the module failed at
+the parse stage with `TLL-E002 ... expected variable name, got 'match'`. Nothing
+noticed for as long as the file has existed, because `stdlib/string.tll` was
+never imported by any test, template or integration suite - it was dead code
+that looked alive. Renamed to `isMatch`; the module compiles now.
+
+**2. `stdlib/events.tll` started with a UTF-8 BOM** (`EF BB BF`), which the
+lexer rejects at line 1 column 1. BOM removed; the module compiles.
+
+**3. `stdlib/tool.tll` is genuinely broken**, not invisibly: it does `from
+"../stdlib/capability"`, and `stdlib/capability.tll` does not exist in this
+repository. Inventing that module would invent an API, so it stays uncompiled and
+is **registered as exempt** in both compile scripts with the reason on the line -
+`SKIP: tool.tll (registered: imports stdlib/capability.tll, which does not
+exist)`. Exempt, named, not hidden.
+
+**4. `compile-tests` printed `FAIL` and exited 0.** The Windows script counted
+failures per phase and then fell through to `endlocal`, so CI stayed green while
+the test in question kept running on its previous `.tllbc`; the POSIX script did
+not even count failures in the `test directories` phase. Both scripts now sum
+per-phase failures and exit 1. A gate that cannot fail is not a gate, and this
+repository has already shipped one of those (`spec/BUILTINS.json` naming a
+conformance script that did not exist) - twice is a pattern, so the exit code is
+now part of the phase itself, not a separate step someone can forget to run.
+
+Probe evidence, run locally: inserting one deliberately unparsable module into
+`stdlib/` turned the gate red (`Compile failures across all suites: 1`,
+`COMPILE GATE FAILED`, exit 1); deleting it returns exit 0 with
+`Acceptance 17 / Regression 6 / Directories 16 / Stdlib 16` all at zero failures.
+The probe also caught a Windows-only trap: in `for %%F in ("dir\*.tll")`, the
+pattern matches `*.tllbc` as well through 8.3 short names, so the stdlib loop
+needs an explicit `if /i "%%~xF"==".tll"` guard and writes bytecode to `%TEMP%`
+instead of next to the sources.
+
+**5. The language gained the byte/rune layer it was missing.** Still no C: every
+function below is TLL source over `strings.charCodeAt` / `strings.fromCharCode`,
+added to `stdlib/string.tll`:
+`string_byteAt`, `string_isContinuation`, `string_utf8Width`, `string_utf8Decode`,
+`string_runeAt`, `string_runeCount`, `string_runes`, `string_fromRunes`,
+`string_utf8Valid`, `string_hexVal`, `string_hexDigit`, `string_hex2`,
+`string_isUnreserved`, `string_urlEncode`, `string_pctByteAt`,
+`string_pctDecode`, `string_htmlEscape`.
+Contracts kept, deliberately: overlong forms, surrogates, truncated escapes and
+bytes above U+10FFFF are rejected rather than replaced; an invalid byte passes
+through unchanged instead of becoming U+FFFD, because a replacement character
+silently rewrites the caller's data; NUL cannot live in a TLL string, so `%00`
+stays the literal text `%00`; `string_pctDecode` treats `+` as space (form
+encoding) and leaves any escape it cannot honour as the text it found.
+
+Evidence: `tests/acceptance/17_string_utf8_web.tll` + `.expected.txt`, 22
+byte-exact assertions, byte-identical to the produced stdout (548 bytes).
+Run: `compiled` with 0 type errors, `run-tests` **49/49** on Windows, scope
+95/95, `verify-builtin-spec-conformance.ps1` still PASS (spec 191 / compiler 191
+/ host 191, 0 violations), `compile-tests` 0 failures across all suites.
+
+Not claimed: `stdlib/string.tll` is still not imported by `stdlib/httpd.tll`, so
+the HTTP request path is percent-decoded in `host/c`, not through these
+functions. Wiring the server to the language-level decoders is the next step and
+will be measured by the existing four HTTP integration suites before it is
+called done.

@@ -1,0 +1,35 @@
+// Acceptance Test 1.17: the byte/UTF-8 layer of stdlib/string, plus the three
+// escapes a web application needs (percent-decode, percent-encode, HTML escape).
+// Scope: character counting over bytes, code point extraction, UTF-8 validity,
+// and the refusal rules - overlong forms, surrogates, truncated escapes, NUL and
+// invalid bytes stay as the literal text they were instead of being invented.
+from "../../stdlib/string" import string_runeCount, string_runeAt, string_runes, string_fromRunes, string_urlEncode, string_pctDecode, string_htmlEscape, string_utf8Valid
+
+fn main() -> void {
+    io.println("runeCount_cjk=" + convert.toString(string_runeCount("中文")))
+    io.println("runeCount_mixed=" + convert.toString(string_runeCount("a中b")))
+    io.println("runeCount_empty=" + convert.toString(string_runeCount("")))
+    io.println("runeCount_byte_len=" + convert.toString(strings.length("中文")))
+    io.println("runeAt_cjk=" + convert.toString(string_runeAt("中", 0)))
+    io.println("runeAt_continuation=" + convert.toString(string_runeAt("中", 1)))
+    io.println("urlEncode_ascii=" + string_urlEncode("a b&中"))
+    io.println("urlEncode_unreserved=" + string_urlEncode("AZaz09-._~"))
+    io.println("urlEncode_cjk=" + string_urlEncode("中"))
+    io.println("pctDecode_roundtrip=" + string_pctDecode("a%20b%26%E4%B8%AD"))
+    io.println("pctDecode_plus=" + string_pctDecode("x+y"))
+    io.println("pctDecode_bad_hex=" + string_pctDecode("%zz"))
+    io.println("pctDecode_nul=" + string_pctDecode("%00"))
+    io.println("pctDecode_bad_byte=" + string_pctDecode("%FF"))
+    io.println("pctDecode_truncated=" + string_pctDecode("%E4%B8"))
+    io.println("pctDecode_overlong=" + string_pctDecode("%C0%AF"))
+    io.println("pctDecode_surrogate=" + string_pctDecode("%ED%A0%80"))
+    io.println("htmlEscape=" + string_htmlEscape("<a href=\"x\">&'</a>"))
+    io.println("htmlEscape_plain=" + string_htmlEscape("abc 中文"))
+    io.println("fromRunes=" + string_fromRunes(string_runes("a中")))
+    io.println("runes_len=" + convert.toString(arrays.length(string_runes("a中"))))
+    if string_utf8Valid("abc 中文") == true {
+        io.println("utf8_valid=yes")
+    } else {
+        io.println("utf8_valid=no")
+    }
+}

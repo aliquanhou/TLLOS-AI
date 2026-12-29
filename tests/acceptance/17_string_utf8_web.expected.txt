@@ -1,0 +1,22 @@
+runeCount_cjk=2
+runeCount_mixed=3
+runeCount_empty=0
+runeCount_byte_len=6
+runeAt_cjk=20013
+runeAt_continuation=-1
+urlEncode_ascii=a%20b%26%E4%B8%AD
+urlEncode_unreserved=AZaz09-._~
+urlEncode_cjk=%E4%B8%AD
+pctDecode_roundtrip=a b&中
+pctDecode_plus=x y
+pctDecode_bad_hex=%zz
+pctDecode_nul=%00
+pctDecode_bad_byte=%FF
+pctDecode_truncated=%E4%B8
+pctDecode_overlong=%C0%AF
+pctDecode_surrogate=%ED%A0%80
+htmlEscape=&lt;a href=&quot;x&quot;&gt;&amp;&#39;&lt;/a&gt;
+htmlEscape_plain=abc 中文
+fromRunes=a中
+runes_len=2
+utf8_valid=yes

@@ -1,4 +1,4 @@
-﻿// TLL Event Emitter - Stdlib implementation
+// TLL Event Emitter - Stdlib implementation
 // P0-11: Verify if Stdlib event system is sufficient, or if language-level observe is needed
 
 struct EventEmitter {
