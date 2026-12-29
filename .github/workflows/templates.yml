@@ -4,10 +4,11 @@
 # build, their unit tests assert, and their behavioural cases pass — with no
 # state carried over from a developer machine.
 #
-# Honest status: this file has NOT yet been observed green on GitHub-hosted
-# runners. The windows job is the one that must pass; the posix job is allowed
-# to fail (continue-on-error) until someone has actually run it, and a passing
-# posix run here would be the first evidence that scripts/*.sh work at all.
+# Honest status: the windows job has been observed green on GitHub-hosted runners
+# for this tree (5/5 templates PASS). The posix job is informational — it is
+# allowed to fail until someone confirms scripts/*.sh on a Linux runner, and a
+# green run there would be the first evidence those scripts work at all. No report
+# claims Linux or macOS until that happens.
 name: templates
 
 on:

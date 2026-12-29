@@ -1,20 +1,18 @@
 name: CI
 
-# CI 的判据只有一条：仓库自己的门禁脚本退出码。
-# scripts/run-all-gates.ps1 真 FAIL 时 exit 1；仅"构建主机路径导致字节码指纹漂移"记 GAP 并 exit 0。
-# workflow 不复述、不放宽门禁语义。
+# The gate is the repository's own scripts and their exit codes. This workflow
+# does not restate their semantics and does not soften them: if
+# scripts/run-tests.bat exits non-zero, CI is red.
 #
-# 平台说明（2026-12-29）：
-#   首个 CI run 在 ubuntu-latest 上失败——不是门禁坏了，而是这个仓库当时只有
-#   Windows 构建路径（scripts/build.bat + host\c 下的 C 源码），POSIX 侧没有
-#   build.sh / Makefile，ubuntu runner 上根本没有 tllvm 可跑。
-#   因此 CI 改为 windows-latest，并用镜像预装的 MSYS2 mingw64 提供 gcc，
-#   跑的是和开发者本机同一条路径：build.bat -> bootstrap-tllc.bat -> run-all-gates.ps1。
-#   Linux/macOS 的构建路径尚未实现，CI 不伪报它在那些平台上通过。
+# Platform: windows-latest with mingw gcc. The POSIX build path exists
+# (scripts/build.sh, scripts/bootstrap-tllc.sh) and runs as an informational job
+# in the templates workflow; no job here claims Linux or macOS as verified.
+#
+# There is no Node.js step on purpose: the toolchain has no JavaScript dependency.
 
 on:
   push:
-    branches: [main, foundation/kernel-baseline]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -32,16 +30,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
       - name: Install mingw gcc
         shell: pwsh
         run: |
-          # windows-latest 并没有预装 MSYS2（首个 run 就是因为断言 C:\msys64 存在而失败）。
-          # 这里显式安装，并探测 gcc 的真实落点，不再假设固定路径。
+          # windows-latest does not ship gcc. Install it and probe where it
+          # actually landed instead of assuming a fixed path.
           choco install mingw --no-progress -y | Out-Null
           $cands = @(
             "C:\ProgramData\mingw64\mingw64\bin",
@@ -59,32 +52,18 @@ jobs:
           $hit | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           & (Join-Path $hit "gcc.exe") --version | Select-Object -First 1
 
-      - name: Show toolchain
-        shell: pwsh
-        run: |
-          gcc --version | Select-Object -First 1
-          node --version
-          python --version
-
-      - name: Build VM
+      - name: Build the VM
         shell: cmd
         run: scripts\build.bat
 
-      - name: Self-host compiler
+      - name: Self-host the compiler (must be deterministic)
         shell: cmd
         run: scripts\bootstrap-tllc.bat
 
-      - name: Run all gates
-        shell: pwsh
-        run: pwsh -NoProfile -File scripts\run-all-gates.ps1
+      - name: Compile test suites
+        shell: cmd
+        run: scripts\compile-tests.bat
 
-      - name: Upload gate logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gate-logs
-          path: .gate_logs/
-          # .gate_logs 是隐藏目录，upload-artifact v4 默认跳过隐藏文件。
-          include-hidden-files: true
-          if-no-files-found: warn
-          retention-days: 14
+      - name: Run test suites
+        shell: cmd
+        run: scripts\run-tests.bat
