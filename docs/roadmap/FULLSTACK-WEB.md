@@ -23,7 +23,7 @@ No template status is promoted until its declared gates pass from a copied-out p
 
 Existing building blocks:
 - `host/c/builtin.c` implements `http.serve` (builtin 94), a socket accept loop and worker queue on Windows/POSIX.
-- The HTTP request processor builds request maps with method, path, query, headers and body. It currently has a 64 KiB request buffer and a simplified HTTP/1.x parser.
+- The HTTP request processor builds request maps with method, path, query, headers and body. At the initial audit it used a fixed 64 KiB buffer and a simplified parser; the W1 progress entries below record the replacement with bounded dynamic buffering, 64 KiB header and 1 MiB body limits, strict Content-Length and request-line checks.
 - `stdlib/httpd.tll` provides JSON/text/HTML response helpers, GET/POST/PUT/DELETE route registration, simple path parameters, query/header access and dispatch.
 - `host/c/sqlite_builtin.c` exposes SQLite open/close/exec/query and related operations; `stdlib/db.tll` adds a thin database/migration layer.
 - `stdlib/json.tll` provides JSON helpers.
@@ -33,11 +33,11 @@ Existing building blocks:
 - `app-web` remains PLANNED in `spec/templates/TEMPLATE_REGISTRY.json`; the registry says the official web application template is not implemented.
 
 Important gaps and risks to prove:
-1. The HTTP parser is basic: fixed request buffer, simplistic Content-Length handling, no demonstrated chunked transfer, and query parsing does not demonstrate standards-compliant percent decoding.
-2. Request header parsing and body-size/error handling need adversarial integration tests.
+1. The HTTP parser remains intentionally limited: chunked transfer is unsupported; query/path percent-decoding, header normalization, Host handling, receive timeouts and broader HTTP conformance remain unproven.
+2. Initial adversarial request tests now cover duplicate/malformed Content-Length, size limits, truncated bodies, NUL bodies and malformed request lines; broader fuzzing and protocol edge cases remain.
 3. A worker queue exists, but VM handler execution is serialized by a VM lock; this is not evidence of parallel application execution.
 4. The router has simple method/path matching but no proven middleware lifecycle, route groups, robust parameter decoding, or central error boundary.
-5. The HTTP response path needs tests for header validation, response-size boundaries, partial writes and malformed requests.
+5. The response path now validates header names/values and supports bounded dynamic bodies with send-all; further partial-write, disconnect and status/body edge-case testing remains.
 6. Static file serving, path traversal protection, MIME handling, cache policy and browser asset delivery are not demonstrated by the current app-http template.
 7. The database layer is not yet shown as a complete HTTP CRUD application; SQL parameter binding and transaction semantics need direct verification.
 8. No browser-side TLL compiler/runtime or first-class frontend build pipeline has been demonstrated. HTML response helpers alone do not equal a TLL frontend target.
@@ -140,3 +140,31 @@ Remaining W1 work:
 - Decode query/path components safely.
 - Add static-file serving with canonical-path containment and MIME/cache handling.
 - Add integration coverage for malformed requests, oversized request bodies, response edge cases and concurrent clients.
+
+
+## Progress log — 2026-12-29: HTTP request framing
+
+Implemented and verified on the Windows host:
+- Replaced the fixed 64 KiB request stack buffer with a bounded dynamic request buffer.
+- Set explicit limits: 64 KiB for headers and 1 MiB for request bodies.
+- Parse Content-Length case-insensitively and accept only one strict non-negative decimal value.
+- Reject duplicate or malformed Content-Length, Content-Length combined with Transfer-Encoding, and unframed extra request bytes.
+- Return 413 for bodies over 1 MiB, 431 for headers over 64 KiB, 501 for unsupported Transfer-Encoding, and 400 for incomplete or malformed requests.
+- Copy exactly Content-Length bytes into the TLL request map. Reject NUL-containing bodies because the current TLL text-string ABI is not a binary-safe request-body representation.
+- Validate the request line strictly: one METHOD, one origin-form path beginning with slash, and exactly HTTP/1.0 or HTTP/1.1; malformed versions and extra tokens are rejected.
+- Reject pipelined bytes because this server currently closes each connection after one request.
+
+Evidence:
+- New real-socket request integration suite: 12/12 assertions passed (case-insensitive Content-Length, exact body delivery, duplicate/malformed length, oversized body, unsupported transfer coding, truncated body, NUL body, oversized headers).
+- Response integration suite: 5/5 passed (70,000-byte body, correct Content-Length, valid header retained, CRLF injection rejected).
+- app-http unit suite: 10 assertions passed.
+- app-http live HTTP integration: 4/4 routes passed.
+- Kernel/scope suite on the newly compiled Windows host: 46/46 passed and 95/95 scope assertions passed, with the same cyclic-import fixture excluded for the documented non-terminating recursion issue. Full 47/47 remains unclaimed.
+- Latest source was compiled into the alternate host executable `host/c/tllvm-webtest4.exe` (1,136,187 bytes; SHA-256 `3C056F458A56B97EB8E478A702B2847CFD8E1C7AE905FE1A8DEC61447ED8AC96`); the normal `tllvm.exe` was not overwritten because of the previously observed Windows file-lock/permission issue.
+
+Remaining W1 work:
+- Standards-compliant percent decoding for query/path parameters and consistent header lookup.
+- Static asset delivery with canonical-path containment, MIME types and cache controls.
+- Receive timeouts on all supported platforms, graceful overload handling and concurrency tests.
+- Further response tests for status/body combinations, header-size bounds and client disconnects.
+- Chunked transfer coding remains explicitly unsupported; it must not be advertised as implemented.

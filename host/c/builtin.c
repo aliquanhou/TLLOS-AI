@@ -323,43 +323,205 @@ static int http_send_all(SOCKET fd, const char *data, size_t length) {
     }
     return 1;
 }
+#define HTTP_MAX_HEADER_BYTES (64u * 1024u)
+#define HTTP_MAX_BODY_BYTES (1024u * 1024u)
+
+static int http_parse_content_length(const char *value, size_t *out) {
+    if (!value || !*value || !out) return 0;
+    size_t result = 0;
+    const unsigned char *p = (const unsigned char *)value;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p < '0' || *p > '9') return 0;
+    while (*p >= '0' && *p <= '9') {
+        size_t digit = (size_t)(*p - '0');
+        if (result > (SIZE_MAX - digit) / 10u) return 0;
+        result = result * 10u + digit;
+        p++;
+    }
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != '\0') return 0;
+    *out = result;
+    return 1;
+}
+
+static int http_scan_request_headers(char *request, char *header_end,
+                                     size_t *content_length, int *has_content_length,
+                                     int *has_transfer_encoding) {
+    char *line_end = strstr(request, "\r\n");
+    if (!line_end || line_end >= header_end) return 400;
+    char *line = line_end + 2;
+    while (line < header_end) {
+        char *next = strstr(line, "\r\n");
+        if (!next || next > header_end) return 400;
+        char saved_line_end = *next;
+        *next = '\0';
+        char *colon = strchr(line, ':');
+        if (!colon) { *next = saved_line_end; return 400; }
+        char saved_colon = *colon;
+        *colon = '\0';
+        if (!http_header_name_valid(line)) {
+            *colon = saved_colon; *next = saved_line_end; return 400;
+        }
+        char *value = colon + 1;
+        while (*value == ' ' || *value == '\t') value++;
+        char *value_end = value + strlen(value);
+        while (value_end > value && (value_end[-1] == ' ' || value_end[-1] == '\t')) value_end--;
+        char saved_value_end = *value_end;
+        *value_end = '\0';
+        int valid_value = http_header_value_valid(value);
+        int error_status = 0;
+        if (!valid_value) {
+            error_status = 400;
+        } else if (http_ascii_case_equal(line, "Content-Length")) {
+            if (*has_content_length || !http_parse_content_length(value, content_length)) {
+                error_status = 400;
+            } else {
+                *has_content_length = 1;
+                if (*content_length > HTTP_MAX_BODY_BYTES) error_status = 413;
+            }
+        } else if (http_ascii_case_equal(line, "Transfer-Encoding")) {
+            *has_transfer_encoding = 1;
+        }
+        *value_end = saved_value_end;
+        *colon = saved_colon;
+        *next = saved_line_end;
+        if (error_status) return error_status;
+        line = next + 2;
+    }
+    if (*has_transfer_encoding && *has_content_length) return 400;
+    if (*has_transfer_encoding) return 501;
+    return 0;
+}
+
+static void http_send_simple_error(SOCKET fd, int status) {
+    const char *reason = "Bad Request";
+    if (status == 413) reason = "Content Too Large";
+    else if (status == 431) reason = "Request Header Fields Too Large";
+    else if (status == 501) reason = "Not Implemented";
+    else if (status == 500) reason = "Internal Server Error";
+    char response[256];
+    int length = snprintf(response, sizeof(response),
+        "HTTP/1.1 %d %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        status, reason);
+    if (length > 0 && (size_t)length < sizeof(response))
+        http_send_all(fd, response, (size_t)length);
+}
 static void http_process_task(HttpTask *data) {
     SOCKET client_fd = (SOCKET)data->client_fd;
     TLLVM *vm = data->vm;
     TLLValue handlerFn = data->handler_fn;
 
-    /* Read request */
-    char req_buf[65536];
-    int total_read = 0;
-    while (total_read < (int)sizeof(req_buf) - 1) {
-        int n = recv(client_fd, req_buf + total_read, sizeof(req_buf) - 1 - total_read, 0);
+    /* Read one bounded HTTP/1.x request. The server closes each connection,
+       so pipelined requests are deliberately rejected rather than ambiguously
+       interpreted. Chunked transfer coding is not implemented yet. */
+    size_t request_capacity = (size_t)HTTP_MAX_HEADER_BYTES + (size_t)HTTP_MAX_BODY_BYTES + 1u;
+    char *req_buf = (char *)malloc(request_capacity);
+    if (!req_buf) {
+        http_send_simple_error(client_fd, 500);
+        closesocket(client_fd);
+        return;
+    }
+    size_t total_read = 0;
+    size_t header_bytes = 0;
+    size_t content_length = 0;
+    int has_content_length = 0;
+    int has_transfer_encoding = 0;
+    int request_error = 0;
+    char *request_header_end = NULL;
+
+    while (total_read < request_capacity - 1u) {
+        size_t remaining = request_capacity - total_read - 1u;
+        int read_size = remaining > 1048576u ? 1048576 : (int)remaining;
+        int n = recv(client_fd, req_buf + total_read, read_size, 0);
         if (n <= 0) break;
-        total_read += n;
+        total_read += (size_t)n;
         req_buf[total_read] = '\0';
-        if (strstr(req_buf, "\r\n\r\n") != NULL) {
-            char *cl = strstr(req_buf, "Content-Length:");
-            if (cl) {
-                int content_len = atoi(cl + 15);
-                char *body_start = strstr(req_buf, "\r\n\r\n");
-                if (body_start) {
-                    body_start += 4;
-                    int body_read = total_read - (int)(body_start - req_buf);
-                    if (body_read >= content_len) break;
-                }
-            } else {
+
+        if (!request_header_end) {
+            char *marker = strstr(req_buf, "\r\n\r\n");
+            if (!marker) {
+                if (total_read >= HTTP_MAX_HEADER_BYTES) request_error = 431;
+                if (request_error) break;
+                continue;
+            }
+            request_header_end = marker;
+            header_bytes = (size_t)(marker + 4 - req_buf);
+            if (header_bytes > HTTP_MAX_HEADER_BYTES) {
+                request_error = 431;
+                break;
+            }
+            request_error = http_scan_request_headers(req_buf, request_header_end,
+                &content_length, &has_content_length, &has_transfer_encoding);
+            if (request_error) break;
+            if (!has_content_length && total_read > header_bytes) {
+                request_error = 400;
                 break;
             }
         }
-    }
-    req_buf[total_read] = '\0';
 
-    /* Parse request line */
-    char method[16] = "GET";
-    char rawPath[1024] = "/";
+        size_t expected_bytes = header_bytes + content_length;
+        if (total_read >= expected_bytes) {
+            if (total_read > expected_bytes) request_error = 400;
+            break;
+        }
+    }
+
+    if (!request_error) {
+        if (!request_header_end) request_error = (total_read >= HTTP_MAX_HEADER_BYTES) ? 431 : 400;
+        else if (total_read < header_bytes + content_length) request_error = 400;
+    }
+    if (!request_error && total_read != header_bytes + content_length) request_error = 400;
+    if (!request_error && content_length > 0 &&
+        memchr(request_header_end + 4, '\0', content_length) != NULL) request_error = 400;
+    if (request_error) {
+        http_send_simple_error(client_fd, request_error);
+        free(req_buf);
+        closesocket(client_fd);
+        return;
+    }
+    /* Parse and validate the request line strictly: exactly METHOD SP
+       request-target SP HTTP/1.0-or-1.1, with bounded token lengths. */
+    char method[16] = "";
+    char rawPath[1024] = "";
     char *line_end = strstr(req_buf, "\r\n");
-    if (line_end) {
+    int request_line_valid = 1;
+    if (!line_end) request_line_valid = 0;
+    if (request_line_valid) {
         *line_end = '\0';
-        sscanf(req_buf, "%15s %1023s", method, rawPath);
+        char *first_space = strchr(req_buf, ' ');
+        char *second_space = first_space ? strchr(first_space + 1, ' ') : NULL;
+        if (!first_space || !second_space || first_space == req_buf ||
+            second_space == first_space + 1 || strchr(second_space + 1, ' ')) {
+            request_line_valid = 0;
+        } else {
+            size_t method_len = (size_t)(first_space - req_buf);
+            size_t path_len = (size_t)(second_space - first_space - 1);
+            const char *version = second_space + 1;
+            int method_valid = 0;
+            if (method_len < sizeof(method)) {
+                char saved_space = *first_space;
+                *first_space = '\0';
+                method_valid = http_header_name_valid(req_buf);
+                *first_space = saved_space;
+            }
+            if (method_len >= sizeof(method) || path_len >= sizeof(rawPath) ||
+                !method_valid ||
+                (strcmp(version, "HTTP/1.1") != 0 && strcmp(version, "HTTP/1.0") != 0) ||
+                first_space[1] != '/') {
+                request_line_valid = 0;
+            } else {
+                memcpy(method, req_buf, method_len);
+                method[method_len] = '\0';
+                memcpy(rawPath, first_space + 1, path_len);
+                rawPath[path_len] = '\0';
+            }
+        }
+    }
+    if (!request_line_valid) {
+        http_send_simple_error(client_fd, 400);
+        free(req_buf);
+        closesocket(client_fd);
+        return;
     }
     /* Parse path and query */
     char path[1024] = "/";
@@ -421,7 +583,7 @@ static void http_process_task(HttpTask *data) {
     map_set(reqMap.as.map, "headers", headersMap);
     if (header_end) {
         char *body_start = header_end + 4;
-        map_set(reqMap.as.map, "body", tll_string(body_start));
+        map_set(reqMap.as.map, "body", tll_string_n(body_start, (int)content_length));
     } else {
         map_set(reqMap.as.map, "body", tll_string(""));
     }
@@ -543,6 +705,7 @@ static void http_process_task(HttpTask *data) {
             free(resp_buf);
         }
     }
+    free(req_buf);
     closesocket(client_fd);
 }
 

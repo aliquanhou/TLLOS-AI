@@ -81,7 +81,7 @@ the port instead.
 - `httpd.tll` reports one type-check warning upstream (`undefined identifier
   'handle'` for the nested handler function). Routing works; the warning is
   upstream's to fix and this template does not patch it.
-- Four endpoints, no body parsing, no auth, no TLS. `httpd_parseJsonBody` exists
+- Four sample endpoints; the template does not exercise JSON request-body parsing, auth, or TLS. `httpd_parseJsonBody` exists
   upstream but is not exercised here.
 - `targets` lists `windows-x64` only.
 - License: MIT, see `LICENSE`.
