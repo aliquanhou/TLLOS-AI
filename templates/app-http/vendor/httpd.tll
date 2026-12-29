@@ -2,6 +2,9 @@
 // Router + Request/Response helpers built on top of http.serve builtin
 // P0-COMPILER-07: IO / Network / Database Capability Implementation
 
+// Query decoding is done in the language, not in the host: one decoder only.
+from "./string" import string_pctDecode
+
 // === Response Helpers ===
 
 // Create a JSON response
@@ -63,17 +66,29 @@ fn httpd_parseJsonBody(req: map) -> any {
     return json.parse(convert.toString(body))
 }
 
-// Get query parameter value
+// Get query parameter value.
+//
+// The host splits the raw query into req["queryKeys"] / req["queryValues"] and
+// decodes nothing, so the escape rules live here, in the language: `+` means
+// space, `%XX` is decoded, and an escape that cannot be honoured stays as the
+// literal text it was. This is the same policy as string_pctDecode, which is
+// why there is only one decoder in the system.
 fn httpd_queryParam(req: map, key: string) -> string {
-    let queryMap = req["queryMap"]
-    if queryMap == null {
+    let keys = req["queryKeys"]
+    let values = req["queryValues"]
+    if keys == null || values == null {
         return ""
     }
-    let val = queryMap[key]
-    if val == null {
-        return ""
+    let count = arrays.length(keys)
+    let i = 0
+    while i < count {
+        let rawKey = convert.toString(arrays.get(keys, i))
+        if string_pctDecode(rawKey) == key {
+            return string_pctDecode(convert.toString(arrays.get(values, i)))
+        }
+        i = i + 1
     }
-    return convert.toString(val)
+    return ""
 }
 
 // Get header value

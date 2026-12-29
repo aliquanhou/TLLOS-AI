@@ -76,9 +76,15 @@ try {
     }
     Write-Output 'PASS: form-encoded plus -> space'
 
+    # Escape policy lives in the language (string_pctDecode), not in the host: an
+    # escape that cannot be honoured stays the literal text it was. It used to be
+    # a host-side 400; that made the C layer a second decoder with its own rules.
     $BadEncoding = Send-RawHttp '/hello?name=%ZZ'
-    if ($BadEncoding.Status -ne 400) { throw "Malformed percent escape expected 400; got $($BadEncoding.Status)" }
-    Write-Output 'PASS: malformed percent escape -> 400'
+    if ($BadEncoding.Status -ne 200) { throw "Malformed percent escape expected 200 with literal text; got $($BadEncoding.Status)" }
+    if (($BadEncoding.Body | ConvertFrom-Json).message -ne 'Hello, %ZZ!') {
+        throw "Malformed percent escape was not passed through literally: $($BadEncoding.Body)"
+    }
+    Write-Output 'PASS: malformed percent escape -> literal text'
     $MissingName = Send-RawHttp '/hello'
     if ($MissingName.Status -ne 400) { throw "GET /hello expected 400; got $($MissingName.Status)" }
     Write-Output 'PASS: GET /hello -> 400'

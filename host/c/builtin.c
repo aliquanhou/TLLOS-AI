@@ -491,29 +491,9 @@ static int http_decode_url_path(const char *src, char *dst, size_t dst_size) {
     return 1;
 }
 
-static int http_decode_query_component(const char *source, size_t source_len,
-                                        char *destination, size_t destination_size) {
-    if (!source || !destination || destination_size == 0 || source_len >= destination_size) return 0;
-    size_t out = 0;
-    for (size_t i = 0; i < source_len; i++) {
-        unsigned char c = (unsigned char)source[i];
-        if (c == '+') {
-            c = ' ';
-        } else if (c == '%') {
-            if (i + 2 >= source_len) return 0;
-            int hi = http_hex_digit((unsigned char)source[i + 1]);
-            int lo = http_hex_digit((unsigned char)source[i + 2]);
-            if (hi < 0 || lo < 0) return 0;
-            c = (unsigned char)((hi << 4) | lo);
-            i += 2;
-        }
-        if (c == 0 || c < 0x20 || c == 0x7f) return 0;
-        destination[out++] = (char)c;
-    }
-    destination[out] = '\0';
-    return 1;
-}
-static void http_process_task(HttpTask *data) {    SOCKET client_fd = (SOCKET)data->client_fd;
+/* Query components are no longer decoded here. The C layer splits the raw query
+   into queryKeys/queryValues and stdlib/httpd.tll applies the escape rules, so
+   there is exactly one decoder in the system (string_pctDecode). */static void http_process_task(HttpTask *data) {    SOCKET client_fd = (SOCKET)data->client_fd;
     TLLVM *vm = data->vm;
     TLLValue handlerFn = data->handler_fn;
 
@@ -683,17 +663,21 @@ static void http_process_task(HttpTask *data) {    SOCKET client_fd = (SOCKET)da
             line = next_line + 2;
         }
     }
-    /* Decode application/x-www-form-urlencoded query components. Keep the
-       original query string intact in req["query"]; only queryMap is decoded.
-       Every buffer here is sized from the component it holds, not from a fixed
-       1024: with fixed buffers any longer query answered 400, which is a
-       protocol limit invisible to the client and to every existing test. */
-    TLLValue queryMap = tll_map();
+    /* Split application/x-www-form-urlencoded query into raw components. No
+       decoding happens here on purpose: which escapes are legal, what '+' means
+       and what to do with a malformed escape is protocol policy, and the roadmap
+       keeps protocol policy in TLL (docs/roadmap/FULLSTACK-WEB.md). The C layer
+       only splits on '&' and the first '=', so stdlib/httpd.tll can decide.
+       req["query"] keeps the untouched raw string; queryKeys/queryValues are
+       parallel raw lists, aligned by index and never decoded. */
+    TLLValue queryKeys = tll_array();
+    TLLValue queryValues = tll_array();
     {
         size_t query_len = strlen(query);
         char *query_parse = (char *)malloc(query_len + 1);
         if (!query_parse) {
-            tll_value_free(queryMap);
+            tll_value_free(queryKeys);
+            tll_value_free(queryValues);
             tll_value_free(headersMap);
             http_send_simple_error(client_fd, 500);
             free(req_buf);
@@ -709,25 +693,8 @@ static void http_process_task(HttpTask *data) {    SOCKET client_fd = (SOCKET)da
             size_t key_len = eq ? (size_t)(eq - q) : strlen(q);
             const char *raw_value = eq ? eq + 1 : "";
             size_t value_len = strlen(raw_value);
-            char *decoded_key = (char *)malloc(key_len + 1);
-            char *decoded_value = (char *)malloc(value_len + 1);
-            int decoded_ok = decoded_key && decoded_value &&
-                             http_decode_query_component(q, key_len, decoded_key, key_len + 1) &&
-                             http_decode_query_component(raw_value, value_len, decoded_value, value_len + 1);
-            if (!decoded_ok) {
-                free(decoded_key);
-                free(decoded_value);
-                free(query_parse);
-                tll_value_free(queryMap);
-                tll_value_free(headersMap);
-                http_send_simple_error(client_fd, 400);
-                free(req_buf);
-                closesocket(client_fd);
-                return;
-            }
-            map_set(queryMap.as.map, decoded_key, tll_string(decoded_value));
-            free(decoded_key);
-            free(decoded_value);
+            array_push(queryKeys.as.array, tll_string_n(q, (int)key_len));
+            array_push(queryValues.as.array, tll_string_n(raw_value, (int)value_len));
             if (!amp) break;
             q = amp + 1;
         }
@@ -738,7 +705,8 @@ static void http_process_task(HttpTask *data) {    SOCKET client_fd = (SOCKET)da
     map_set(reqMap.as.map, "path", tll_string(path));
     map_set(reqMap.as.map, "rawPath", tll_string(rawPath));
     map_set(reqMap.as.map, "query", tll_string(query));
-    map_set(reqMap.as.map, "queryMap", queryMap);
+    map_set(reqMap.as.map, "queryKeys", queryKeys);
+    map_set(reqMap.as.map, "queryValues", queryValues);
     map_set(reqMap.as.map, "headers", headersMap);
     if (header_end) {
         char *body_start = header_end + 4;

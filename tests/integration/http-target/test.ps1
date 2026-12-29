@@ -102,13 +102,19 @@ try {
     # Query decoding still behaves after the buffer change.
     Assert-Measure 'percent-encoded value decoded' (Invoke-RawGet '/echo?a=%E4%B8%AD') @{ alen = 3 }
     Assert-Measure 'plus decodes to space' (Invoke-RawGet '/echo?a=x+y') @{ alen = 3; qlen = 5 }
-    # Policy note (recorded in docs/ledger/LANGUAGE-LEDGER.md): the C query
-    # decoder is strict and rejects a malformed escape with 400, while the TLL
-    # side string_pctDecode passes it through. Both behaviours are intentional
-    # today; they are not yet unified.
-    Assert-Status 'invalid escape in query rejected with 400' (Invoke-RawGet '/echo?a=%zz') 400
+    # Escape policy now lives in stdlib/httpd.tll (string_pctDecode), so a
+    # malformed escape is passed through as literal text instead of the host
+    # answering 400. One decoder, one policy.
+    Assert-Measure 'invalid escape passed through literally' (Invoke-RawGet '/echo?a=%zz') @{ alen = 3 }
     Assert-Measure 'encoded path decoded for routing' (Invoke-RawGet '/ec%68o?a=1') @{ pathlen = 5; alen = 1 }
-    Assert-Measure 'empty value kept as empty string' (Invoke-RawGet '/echo?a=') @{ alen = 0 }
+    Assert-Measure 'empty value kept as empty string' (Invoke-RawGet '/echo?a=') @{ alen = 0; qlen = 2 }
+
+    # The decode loop now runs in stdlib/httpd.tll, so its edge cases are the
+    # language's edge cases: encoded key names, duplicates, no query at all.
+    Assert-Measure 'encoded key name decoded before matching' (Invoke-RawGet '/echo?%61=v1') @{ alen = 2 }
+    Assert-Measure 'plus inside a value decodes to a space' (Invoke-RawGet '/echo?a=x%2By') @{ alen = 3 }
+    Assert-Measure 'first duplicate wins' (Invoke-RawGet '/echo?a=one&a=two') @{ alen = 3; qlen = 11 }
+    Assert-Measure 'no query at all yields empty value' (Invoke-RawGet '/echo') @{ alen = 0; qlen = 0 }
 
     Write-Output 'HTTP_TARGET_INTEGRATION=PASS'
 }

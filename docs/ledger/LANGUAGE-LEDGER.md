@@ -64,8 +64,8 @@
 | HTTP-001 | 请求行严格解析（限定方法 token、版本、单空格） | E1 | `tests/integration/http-request` | — | — |
 | HTTP-002 | 请求头上限 64 KiB → 431；请求体上限 1 MiB → 413 | E1 | `http-request` | 常量硬编码在 C | 常量进配置 |
 | HTTP-003 | 请求目标上限 8 KiB，超出 → **414 URI Too Long** | E1 | `tests/integration/http-target`（8191 接受 / 8192 拒绝 / 9000 拒绝） | 上限 8 KiB 是本次自定值，未与用户确认 | 若需更大，改 `HTTP_MAX_TARGET_BYTES` 一处 |
-| HTTP-004 | 长查询串不再被截断（1500 / 8183 字节实测原样到达 handler） | E1 | `http-target`：`alen=1500`、`alen=8183` | C 侧 query 解码严格：非法转义 → 400；而 TLL 侧 `string_pctDecode` 透传 → **两处口径不一致** | 按路线图"协议策略留在 TLL"，把 query 解码迁到 `stdlib`，C 只做切分 |
-| HTTP-005 | `req` 映射字段（`method`/`path`/`rawPath`/`query`/`queryMap`/`headers`/`body`） | E1 | `http-target` 读 `path`/`query`/`rawPath`；`httpd_queryParam` 读 `queryMap` | `path` 已百分号解码，`rawPath` 保留原文；未文档化 | 写进 `docs/` 的宿主 ABI 页 |
+| HTTP-004 | query 解码归属唯一：宿主只切分，解码在 `stdlib/httpd.tll` 用 `string_pctDecode` | E1 | `http-target` 13 条断言（1500/8183 字节不截断、编码键名、重复键、`+`、空值、非法转义透传）+ 模板 live 7/7 | 切分为字节级：值里的裸 `&` 会被切断（符合表单编码规范）；上限仍受 8 KiB 请求目标限制 | 已收口；后续只在 `stdlib` 加解码能力 |
+| HTTP-005 | `req` 映射字段（`method`/`path`/`rawPath`/`query`/`queryKeys`/`queryValues`/`headers`/`body`） | E1 | `http-target` 读 `path`/`query`/`rawPath`；`httpd_queryParam` 读 `queryKeys`/`queryValues` | `queryMap` 已移除（解码下沉），字段未进正式 ABI 页 | 写 `docs/language/host-abi.md` |
 | HTTP-006 | 集成套件**挂在 CI 上** | E1 | `scripts/run-integration.ps1` + `ci.yml` 新步骤；注入 `exit 1` 探针实测 `INTEGRATION GATE FAILED` / 退出 1 | 套件依赖本地端口 18191/18193/18195/18197/18199 | 端口从环境变量取，便于并行 |
 | HTTP-007 | chunked 传输编码 | **E0** | 501 Not Implemented（`http-request` 断言） | 无 chunked 即无法接大流量代理 | 实现或明确不支持 |
 | HTTP-008 | 连接超时 / 每连接生命周期控制 | **E0** | 无实现，无测试 | 慢连接会占线程 | 先加读超时 |

@@ -176,7 +176,7 @@ Implemented in the HTTP host boundary:
 - Query keys and values now use strict form-style percent decoding.
 - Plus signs decode to spaces; valid percent escapes decode to their byte values.
 - Malformed percent escapes, decoded NUL bytes and control characters are rejected with HTTP 400.
-- The raw query string remains available separately as request.query; request.queryMap contains decoded values.
+- The raw query string remains available separately as request.query. (Superseded later the same day: the host now exposes raw `queryKeys`/`queryValues` and the decoding happens in `stdlib/httpd.tll` - see the last progress log.)
 
 Evidence:
 - app-http live socket integration now verifies health, greeting, percent-encoded spaces, plus-to-space behavior, malformed escape rejection, missing-name 400 and unknown-route 404.
@@ -451,3 +451,38 @@ CI and fails on md/csv drift (probe: flipping one row from E0 to E1 produced
 string byte semantics undocumented, `db.tll` escaping instead of binding,
 chunked/timeout/ETag absent, `agent.*`/`workflow.*` compiling but failing at
 runtime, `tool.tll` importing a missing module).
+
+## Progress log — 2026-12-29: query decoding moved into the language
+
+Host-side decoding was the wrong place for this, and the roadmaps says so:
+"Keep protocol policy in TLL where practical". The host had become a second
+decoder with its own rules (strict: malformed escape -> 400, controls rejected),
+while `stdlib/string.tll` had `string_pctDecode` with different rules (lenient:
+malformed escape stays literal, `+` -> space). Two decoders, two policies, one
+client-visible inconsistency.
+
+Change:
+- `host/c/builtin.c` splits the raw query on `&` and the first `=` only, and
+  hands the language two parallel raw lists: `req["queryKeys"]` and
+  `req["queryValues"]`. Nothing is decoded, so nothing can disagree. The old
+  query decoder (`http_decode_query_component`) is deleted rather than left
+  unused, and `req["queryMap"]` is gone.
+- `stdlib/httpd.tll` implements `httpd_queryParam` over those lists using
+  `string_pctDecode`, so the escape rules are the language's escape rules. First
+  duplicate key wins; an encoded key name (`%61`) is decoded before matching.
+- `templates/app-http/vendor/httpd.tll` is a vendored copy and was re-synced,
+  together with a vendored `stdlib/string.tll`; its live integration assertion
+  for a malformed escape changed from "400" to "literal text", which is the same
+  policy the standard library has.
+
+Evidence (Windows host rebuilt, 1,138,408 bytes):
+- `tests/integration/http-target` is now 13 assertions: 8191 accepted / 8192 and
+  9000 rejected with 414, 1500 and 8183-byte queries intact, encoded key,
+  duplicate key, `+` in value, empty value, no query, malformed escape literal.
+- `scripts/run-integration.ps1`: 5/5 suites PASS.
+- `templates/app-http`: unit 10/10, live 7/7 PASS (`APP_HTTP_LIVE_INTEGRATION=PASS`).
+
+Known limit kept honestly: query keys/values are still bounded by the 8 KiB
+request-target limit, and the split is byte-wise, so a `%26` inside a value is
+decoded after splitting (correct) while a raw `&` inside a value splits it
+(correct by the form-encoding spec, surprising to callers who forget to encode).
