@@ -1,0 +1,116 @@
+# TLLos Full-Stack Web Capability Roadmap
+
+**Priority:** P0 — primary product direction  
+**Baseline main:** `9ea536d0bdf359eea9fe2c227297b5f027dfc45f`  
+**Status:** architecture and gap audit; this document does not claim full-stack capability is complete.
+
+## Product acceptance goal
+
+A developer can create, build, test, run and deploy a useful web application with TLLos as the application language and toolchain. TLLos owns application semantics and server-side business logic. The browser receives standards-based HTML, CSS and JavaScript; the long-term target is that browser-side application logic can also be authored in TLL and compiled to a browser target, rather than requiring a second application in TypeScript.
+
+The first reference application will be a persistent CRUD app with:
+- a browser UI and static asset delivery;
+- TLL-authored HTTP routes and request/response logic;
+- JSON request/response handling, path/query parameters and correct status codes;
+- SQLite persistence, parameterised writes, migrations and restart persistence;
+- form validation and visible error states;
+- repeatable unit, HTTP integration and browser-level tests;
+- clean-clone build/run instructions and a deployable production artifact.
+
+No template status is promoted until its declared gates pass from a copied-out project.
+
+## Current repository evidence (2026-12-29)
+
+Existing building blocks:
+- `host/c/builtin.c` implements `http.serve` (builtin 94), a socket accept loop and worker queue on Windows/POSIX.
+- The HTTP request processor builds request maps with method, path, query, headers and body. It currently has a 64 KiB request buffer and a simplified HTTP/1.x parser.
+- `stdlib/httpd.tll` provides JSON/text/HTML response helpers, GET/POST/PUT/DELETE route registration, simple path parameters, query/header access and dispatch.
+- `host/c/sqlite_builtin.c` exposes SQLite open/close/exec/query and related operations; `stdlib/db.tll` adds a thin database/migration layer.
+- `stdlib/json.tll` provides JSON helpers.
+- `fs.readFile` and related filesystem builtins exist.
+- `templates/app-http` has a real-socket integration test, but its README documents only four routes, no exercised JSON body parsing, no auth/TLS, and Windows-only template targets.
+- `templates/data-database` demonstrates file-backed SQLite, migrations, seed data and close/reopen persistence, but is not integrated with HTTP CRUD.
+- `app-web` remains PLANNED in `spec/templates/TEMPLATE_REGISTRY.json`; the registry says the official web application template is not implemented.
+
+Important gaps and risks to prove:
+1. The HTTP parser is basic: fixed request buffer, simplistic Content-Length handling, no demonstrated chunked transfer, and query parsing does not demonstrate standards-compliant percent decoding.
+2. Request header parsing and body-size/error handling need adversarial integration tests.
+3. A worker queue exists, but VM handler execution is serialized by a VM lock; this is not evidence of parallel application execution.
+4. The router has simple method/path matching but no proven middleware lifecycle, route groups, robust parameter decoding, or central error boundary.
+5. The HTTP response path needs tests for header validation, response-size boundaries, partial writes and malformed requests.
+6. Static file serving, path traversal protection, MIME handling, cache policy and browser asset delivery are not demonstrated by the current app-http template.
+7. The database layer is not yet shown as a complete HTTP CRUD application; SQL parameter binding and transaction semantics need direct verification.
+8. No browser-side TLL compiler/runtime or first-class frontend build pipeline has been demonstrated. HTML response helpers alone do not equal a TLL frontend target.
+9. Existing template evidence is not enough to claim a cross-platform full-stack product. Each claimed OS/architecture must build and run the same integration suite.
+
+## Architecture direction
+
+Keep the layers explicit and avoid moving application semantics into a C-only framework:
+
+1. **TLL language core:** functions, modules, types, errors, collections, async/concurrency semantics and compiler diagnostics.
+2. **Host ABI:** small, documented OS boundary for sockets, filesystem, process, crypto and database operations. Keep protocol policy in TLL where practical.
+3. **TLL standard library:** HTTP request/response, router, middleware, validation, sessions/cookies, static assets, database access and application configuration.
+4. **Browser target:** a compiler target/runtime that translates a defined TLL browser subset to standards-compliant JavaScript plus source maps. Do not silently substitute TypeScript or Node.js for TLL semantics.
+5. **Developer toolchain:** project scaffolding, build/check/test/dev commands, asset pipeline, environment configuration, reproducible production build and deployment packaging.
+6. **Reference app:** a CRUD application that exercises all layers end to end.
+
+The first reference app may use standards-based HTML/CSS assets while the browser target is developed, but this is an intermediate gate only. Final full-stack acceptance must include browser-side behavior authored in TLL and compiled by TLLos.
+
+## Delivery phases and gates
+
+### W0 — Evidence and contract
+- Freeze the baseline and inspect ABI, standard-library and template behavior.
+- Write explicit HTTP, database, browser-target and project-tooling contracts.
+- Add tests for known parser/runtime boundaries before changing behavior.
+- Keep `app-http` and `data-database` as separate known-good reference consumers.
+
+**Exit:** every claimed capability has a testable contract and known limitation list.
+
+### W1 — Reliable server foundation
+- Harden HTTP request parsing, body limits, header handling, query/path decoding and malformed-request behavior.
+- Add route parameters, middleware composition, centralized error handling, JSON body parsing and safe response helpers.
+- Add static asset delivery with canonical-path containment, MIME types and cache controls.
+- Add integration tests for methods, content types, large/malformed inputs, 404/405/400/413/500, and concurrent connections.
+
+**Exit:** claimed platform integration gates pass; no unsafe path escape or silent parser truncation.
+
+### W2 — Persistent application layer
+- Integrate HTTP routes with SQLite CRUD.
+- Use parameterized SQL; test injection-shaped inputs as data, not SQL.
+- Add transactions, migrations, validation and deterministic error mapping.
+- Verify create/read/update/delete and persistence after server restart.
+
+**Exit:** the same end-to-end API suite passes against fresh and reopened databases.
+
+### W3 — Browser application target
+- Specify a supported browser subset of TLL and its mapping to JavaScript.
+- Implement compiler output, source maps, browser runtime interop and DOM/event/fetch APIs with explicit semantics.
+- Add browser tests for TLL-authored client behavior, not hand-written JS pretending to be TLL.
+- Preserve clear boundaries between browser and server modules.
+
+**Exit:** TLL source compiles to a browser asset; browser tests prove real interactions and API calls.
+
+### W4 — Full-stack developer experience
+- Provide `tll new app-web`, `tll dev`, `tll build`, `tll test`, and `tll run` workflows.
+- Add environment/config handling, asset hashing, production output, health checks and deployment documentation.
+- Build from a clean clone with no developer-machine absolute paths.
+- Add reproducible artifact and cross-platform CI evidence.
+
+**Exit:** a new developer can clone, build, test, run and deploy the reference app using repository documentation alone.
+
+### W5 — Production readiness
+- Security review: input limits, path traversal, XSS-safe output practices, CSRF, session security, secrets, TLS termination guidance, dependency provenance and audit logging.
+- Load/soak tests, graceful shutdown, observability, backup/restore and operational runbooks.
+- Publish a versioned full-stack template only after independent verification.
+
+**Exit:** production-readiness checklist and threat model are reviewed; limitations remain explicit.
+
+## Rules of execution
+
+- Do not mark `app-web` READY before its complete declared gates pass.
+- Do not confuse an HTTP API server template with a full-stack web application.
+- Do not claim browser-side TLL support until a real TLL-to-browser build and browser test exist.
+- Do not add a framework-sized C implementation where TLL standard-library code is appropriate.
+- Preserve the independent TLLos product boundary; CAD remains only one possible consumer.
+- Work on a dedicated local feature branch, commit small verified steps, and do not push, merge to main, tag or release without explicit approval.
+- Every change must retain current kernel and scope hard gates (47/47 and 95/95) unless the baseline has deliberately and transparently changed.
