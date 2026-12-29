@@ -1,0 +1,14 @@
+// main.tll — a runnable demonstration of the library.
+//
+// A library has no entry point of its own. This file exists so that
+// `scripts/build.ps1` has something to build and so that a reader can see
+// how the exported functions are called. Delete it in your own project.
+
+from "./greeter" import greeting, exclaim
+from "./geometry" import rectArea, rectPerimeter
+
+fn main() {
+    io.println(exclaim(greeting("TLL OS")))
+    io.println("rect 3x4 area=" + convert.toString(rectArea(3, 4)) + " perimeter=" + convert.toString(rectPerimeter(3, 4)))
+    io.println("rect -1x4 area=" + convert.toString(rectArea(-1, 4)))
+}

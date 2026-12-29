@@ -1,0 +1,8 @@
+// Negative control: subtracting a string must still be reported.
+// The operand types are known (int, str), so this is provable, not a guess.
+
+fn main() -> void {
+    let bad = 1 - "text"
+    io.println(convert.toString(bad))
+}
+

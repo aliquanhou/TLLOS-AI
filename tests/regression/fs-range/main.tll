@@ -1,0 +1,139 @@
+// fs.readRange / fs.readTail regression.
+//
+// Fixture is written by this program, so every expected byte offset below is
+// known without depending on the file system:
+//
+//   "ABCDEF"    bytes 0..5    (6 ASCII bytes)
+//   "中"         bytes 6..8    (3 UTF-8 bytes: E4 B8 AD)
+//   "文"         bytes 9..11   (3 UTF-8 bytes: E6 96 87)
+//   "XYZ"       bytes 12..14  (3 ASCII bytes)
+//   total = 15 bytes
+//
+// The contract under test (fixed by docs/development/READ_PATH_INVESTIGATION.md):
+//   * offsets and lengths are BYTES, never characters
+//   * readRange refuses to cut a UTF-8 sequence at either end
+//   * readTail walks the start back to the character boundary instead
+//   * lengths are clamped to the remaining bytes and reported in `length`
+//   * failures are named in `error`, never silently empty
+//   * every result is a fixed-shape map {ok,data,offset,length,size,error}
+//
+// Output lines are `tag|ok|offset|length|size|error|data` so the gate can
+// assert exact bytes instead of trusting either engine.
+
+fn line(tag: string, r: map) -> void {
+    io.println(tag + "|" + convert.toString(r["ok"]) + "|" + convert.toString(r["offset"]) + "|" + convert.toString(r["length"]) + "|" + convert.toString(r["size"]) + "|" + convert.toString(r["error"]) + "|" + convert.toString(r["data"]))
+}
+
+// Resilient chunk reader: asks for 5 bytes, shortens the request whenever the
+// boundary refuses it. This is the shape a real caller must use, so the test
+// exercises the refusal path many times instead of once.
+fn reassemble(path: string) -> string {
+    let sizeRes: map = fs.readRange(path, 0, 0)
+    let size = convert.toInt(sizeRes["size"])
+    let acc = ""
+    let pos = 0
+    let guard = 0
+    while pos < size {
+        guard = guard + 1
+        if guard > size + 10 { throw "reassemble looped at byte " + convert.toString(pos) }
+        let got = false
+        let tryLen = 5
+        while tryLen > 0 && got == false {
+            let r: map = fs.readRange(path, pos, tryLen)
+            if r["ok"] == true && convert.toInt(r["length"]) > 0 {
+                acc = acc + convert.toString(r["data"])
+                pos = pos + convert.toInt(r["length"])
+                got = true
+            } else {
+                tryLen = tryLen - 1
+            }
+        }
+        if got == false { throw "reassemble stuck at byte " + convert.toString(pos) }
+    }
+    return acc
+}
+
+// Doubling keeps this cheap: 16 bytes doubled 14 times = 262144 bytes.
+fn bigContent() -> string {
+    let s = "0123456789abcdef"
+    let i = 0
+    while i < 14 {
+        s = s + s
+        i = i + 1
+    }
+    return s
+}
+
+fn main() -> void {
+    fs.mkdir("fsrange")
+    let alpha = "ABCDEF中文XYZ"
+    fs.writeFile("fsrange/multi.txt", alpha)
+    fs.writeFile("fsrange/empty.txt", "")
+
+    // 1..4  plain slices, including both sides of a multi-byte character
+    line("range-ascii", fs.readRange("fsrange/multi.txt", 0, 6))
+    line("range-cjk", fs.readRange("fsrange/multi.txt", 6, 6))
+    line("range-cjk-one", fs.readRange("fsrange/multi.txt", 9, 3))
+    line("range-whole", fs.readRange("fsrange/multi.txt", 0, 15))
+    line("range-tail-mix", fs.readRange("fsrange/multi.txt", 9, 6))
+
+    // 5..6  boundary refusals: start inside a character, end inside a character
+    line("range-split-start", fs.readRange("fsrange/multi.txt", 7, 3))
+    line("range-split-end", fs.readRange("fsrange/multi.txt", 0, 7))
+
+    // 7..10 off-by-one edges and clamping
+    line("range-at-eof", fs.readRange("fsrange/multi.txt", 15, 5))
+    line("range-clamp", fs.readRange("fsrange/multi.txt", 0, 1000))
+    line("range-zero-len", fs.readRange("fsrange/multi.txt", 0, 0))
+    line("range-past-eof", fs.readRange("fsrange/multi.txt", 16, 1))
+
+    // 11..13 argument refusals
+    line("range-neg-offset", fs.readRange("fsrange/multi.txt", -1, 5))
+    line("range-neg-length", fs.readRange("fsrange/multi.txt", 0, -5))
+    line("range-too-long", fs.readRange("fsrange/multi.txt", 0, 67108865))
+
+    // 14..16 missing file, directory, empty file
+    line("range-missing", fs.readRange("fsrange/nope.txt", 0, 5))
+    line("range-directory", fs.readRange("fsrange", 0, 5))
+    line("range-empty-file", fs.readRange("fsrange/empty.txt", 0, 10))
+
+    // 17..21 tail reads: exact, boundary-backed-up, over-long, default, negative
+    line("tail-three", fs.readTail("fsrange/multi.txt", 3))
+    line("tail-split", fs.readTail("fsrange/multi.txt", 4))
+    line("tail-over", fs.readTail("fsrange/multi.txt", 100))
+    line("tail-default", fs.readTail("fsrange/multi.txt"))
+    line("tail-neg", fs.readTail("fsrange/multi.txt", -1))
+
+    // 22..23 tail of an empty file and of a missing file
+    line("tail-empty", fs.readTail("fsrange/empty.txt", 10))
+    line("tail-missing", fs.readTail("fsrange/nope.txt", 3))
+
+    // 24 reassembly identity: chunked reads must reproduce the file exactly
+    let rebuilt = reassemble("fsrange/multi.txt")
+    io.println("reassemble-equal|" + convert.toString(rebuilt == alpha))
+    if rebuilt != alpha { throw "chunked reassembly differs from the source string" }
+    fs.writeFile("fsrange/roundtrip.txt", rebuilt)
+
+    // 25 the same identity on a 256 KiB file, with fixed-size chunks
+    let big = bigContent()
+    fs.writeFile("fsrange/big.txt", big)
+    let parts = ""
+    let off = 0
+    while off < 262144 {
+        let r: map = fs.readRange("fsrange/big.txt", off, 65536)
+        if r["ok"] != true { throw "big read failed at " + convert.toString(off) + ": " + convert.toString(r["error"]) }
+        parts = parts + convert.toString(r["data"])
+        off = off + convert.toInt(r["length"])
+    }
+    io.println("big-equal|" + convert.toString(parts == big))
+    if parts != big { throw "256 KiB reassembly differs" }
+    line("big-tail", fs.readTail("fsrange/big.txt", 4))
+
+    // 26 sequential reads and a tail read must agree with each other
+    let head: map = fs.readRange("fsrange/big.txt", 0, 16)
+    let tail: map = fs.readTail("fsrange/big.txt", 16)
+    io.println("head-tail-offsets|" + convert.toString(head["offset"]) + "," + convert.toString(tail["offset"]) + "|" + convert.toString(head["length"]) + "," + convert.toString(tail["length"]))
+
+    io.println("FS_RANGE_PASS")
+}
+

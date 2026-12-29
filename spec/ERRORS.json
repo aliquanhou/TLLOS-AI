@@ -1,0 +1,270 @@
+{
+  "schema": 1,
+  "updated": "2026-12-29",
+  "owner": "Agent-Master <agent-master@tllos-cad.local>",
+  "scope_note": "本表登记的是 TLL 源码层（compiler/*.tll 与 runtime/*.tll）自己构造的诊断。host/c 里用 tll_error/throw_exception 拼的运行时错误文本尚未登记，单独列在 out_of_scope 并在台账里作为后续条目。",
+  "convention": {
+    "canonical": "TLL-<E|W><三位数字>，E=error，W=warning；数字块决定发出阶段",
+    "blocks": {
+      "100-199": "lexer",
+      "200-299": "parser",
+      "300-399": "typechecker",
+      "400-499": "codegen",
+      "500-599": "linker / import",
+      "600-699": "runtime"
+    },
+    "bucket_policy": "历史桶码 TLL-E001 / TLL-E002 一个码覆盖多种原因，程序无法区分，只能整串匹配。新码按原因拆分，桶码作为兼容别名保留；拆分需要改 lexer/parser 的发射文本，属跨分支改动，先登记 split_pending，不在本分支单方面改。",
+    "forbid": "禁止新增无码诊断：compiler/*.tll 与 runtime/*.tll 里新出现的 throw 文本必须以 TLL-E/TLL-W 开头；无码的存量诊断进 legacy_uncoded，条数只许减不许增。"
+  },
+  "codes": [
+    {
+      "code": "TLL-E100",
+      "severity": "error",
+      "phase": "lexer",
+      "title": "unterminated block comment",
+      "emitted_as": "TLL-E001",
+      "sites": [
+        {
+          "file": "compiler/lexer.tll",
+          "tail": ": unterminated block comment",
+          "occurrences": 1
+        }
+      ]
+    },
+    {
+      "code": "TLL-E101",
+      "severity": "error",
+      "phase": "lexer",
+      "title": "unterminated multiline string literal",
+      "emitted_as": "TLL-E001",
+      "sites": [
+        {
+          "file": "compiler/lexer.tll",
+          "tail": ": unterminated multiline string literal",
+          "occurrences": 1
+        }
+      ]
+    },
+    {
+      "code": "TLL-E102",
+      "severity": "error",
+      "phase": "lexer",
+      "title": "unterminated string literal",
+      "emitted_as": "TLL-E001",
+      "sites": [
+        {
+          "file": "compiler/lexer.tll",
+          "tail": ": unterminated string literal",
+          "occurrences": 2
+        }
+      ]
+    },
+    {
+      "code": "TLL-E103",
+      "severity": "error",
+      "phase": "lexer",
+      "title": "unterminated raw string literal",
+      "emitted_as": "TLL-E001",
+      "sites": [
+        {
+          "file": "compiler/lexer.tll",
+          "tail": ": unterminated raw string literal",
+          "occurrences": 1
+        }
+      ]
+    },
+    {
+      "code": "TLL-E104",
+      "severity": "error",
+      "phase": "lexer",
+      "title": "unexpected character",
+      "emitted_as": "TLL-E001",
+      "sites": [
+        {
+          "file": "compiler/lexer.tll",
+          "tail": ": unexpected char '",
+          "occurrences": 1
+        }
+      ]
+    },
+    {
+      "code": "TLL-E200",
+      "severity": "error",
+      "phase": "parser",
+      "title": "unexpected / wrong token where a specific token was expected",
+      "emitted_as": "TLL-E002",
+      "sites": [
+        {
+          "file": "compiler/parser.tll",
+          "tail": ": expected ",
+          "occurrences": 1
+        }
+      ]
+    },
+    {
+      "code": "TLL-E201",
+      "severity": "error",
+      "phase": "parser",
+      "title": "unexpected token",
+      "emitted_as": "TLL-E002",
+      "sites": [
+        {
+          "file": "compiler/parser.tll",
+          "tail": ": unexpected token '",
+          "occurrences": 1
+        }
+      ]
+    },
+    {
+      "code": "TLL-E300",
+      "severity": "error",
+      "phase": "typechecker",
+      "title": "declared type differs from initializer type",
+      "no_emitting_site": true,
+      "note": "站点在 compiler/typechecker.tll 的 tc_error 调用里，尚未带码；tokens 见 legacy_uncoded 的 proposed 顺序"
+    },
+    {
+      "code": "TLL-E301",
+      "severity": "error",
+      "phase": "typechecker",
+      "title": "undefined identifier",
+      "no_emitting_site": true
+    },
+    {
+      "code": "TLL-E302",
+      "severity": "error",
+      "phase": "typechecker",
+      "title": "ternary branches type mismatch",
+      "no_emitting_site": true
+    },
+    {
+      "code": "TLL-E303",
+      "severity": "error",
+      "phase": "typechecker",
+      "title": "arithmetic '+' on non numeric/string operands",
+      "no_emitting_site": true
+    },
+    {
+      "code": "TLL-E304",
+      "severity": "error",
+      "phase": "typechecker",
+      "title": "arithmetic operator requires numeric operands",
+      "no_emitting_site": true
+    },
+    {
+      "code": "TLL-E305",
+      "severity": "error",
+      "phase": "typechecker",
+      "title": "argument count mismatch",
+      "no_emitting_site": true
+    },
+    {
+      "code": "TLL-E306",
+      "severity": "error",
+      "phase": "typechecker",
+      "title": "argument type mismatch",
+      "no_emitting_site": true
+    },
+    {
+      "code": "TLL-E600",
+      "severity": "error",
+      "phase": "runtime",
+      "title": "every coroutine is blocked and none can be woken",
+      "emitted_as": "TLL-E-DEADLOCK",
+      "sites": [
+        {
+          "file": "runtime/vm.tll",
+          "tail": "TLL-E-DEADLOCK",
+          "occurrences": 1
+        }
+      ]
+    }
+  ],
+  "buckets": [
+    {
+      "alias": "TLL-E001",
+      "severity": "error",
+      "phase": "lexer",
+      "covers": [
+        "TLL-E100",
+        "TLL-E101",
+        "TLL-E102",
+        "TLL-E103",
+        "TLL-E104"
+      ],
+      "split_pending": true,
+      "split_requires": [
+        "compiler/lexer.tll"
+      ],
+      "emitted_sites": [
+        {
+          "file": "compiler/lexer.tll",
+          "prefix": "TLL-E001 Lexer error at line ",
+          "occurrences": 6
+        }
+      ],
+      "note": "一个桶码覆盖 5 种原因，调用方只能整串匹配。拆分要改 6 处发射文本，属跨分支改动，需与另一位程序员协调后落地。"
+    },
+    {
+      "alias": "TLL-E002",
+      "severity": "error",
+      "phase": "parser",
+      "covers": [
+        "TLL-E200",
+        "TLL-E201"
+      ],
+      "split_pending": true,
+      "split_requires": [
+        "compiler/parser.tll"
+      ],
+      "emitted_sites": [
+        {
+          "file": "compiler/parser.tll",
+          "prefix": "TLL-E002 Parse error at line ",
+          "occurrences": 2
+        }
+      ]
+    },
+    {
+      "alias": "TLL-E-DEADLOCK",
+      "severity": "error",
+      "phase": "runtime",
+      "covers": [
+        "TLL-E600"
+      ],
+      "split_pending": false,
+      "emitted_sites": [
+        {
+          "file": "runtime/vm.tll",
+          "prefix": "TLL-E-DEADLOCK",
+          "occurrences": 1
+        }
+      ]
+    }
+  ],
+  "legacy_uncoded": [
+    {
+      "file": "compiler/typechecker.tll",
+      "mechanism": "tc_error(line, message)",
+      "count": 7,
+      "format": "'Line N: <message>' —— 无码、无 severity、无列号",
+      "proposed": [
+        "TLL-E300",
+        "TLL-E301",
+        "TLL-E302",
+        "TLL-E303",
+        "TLL-E304",
+        "TLL-E305",
+        "TLL-E306"
+      ],
+      "reason": "存量诊断，改它要动 compiler/typechecker.tll 的 7 处调用与报告格式，属跨分支改动；本分支只允许清单，条数只许减不许增"
+    }
+  ],
+  "out_of_scope": [
+    {
+      "what": "C 侧错误文本的**语义**（哪个错误该返回什么、调用方怎么处理、错误码怎么映射到 TLL-E）",
+      "why": "本轮只做到\"文本存在、位置和次数对得上\"（spec/ERRORS_C_SIDE.json，由 scripts/gen-errors-c-side.js 生成、error codes 门禁 E6 双向对账）。语义与调用方行为要跑编译器才能验，归 SPEC-018 一类行为条目，不在本表冒充已解决。"
+    }
+  ],
+  "c_side_pointer": "C 侧错误文本登记表：spec/ERRORS_C_SIDE.json（生成物；判据 E6）"
+}

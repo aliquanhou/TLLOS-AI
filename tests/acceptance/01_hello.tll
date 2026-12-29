@@ -1,0 +1,4 @@
+// Acceptance Test 1.1: Hello World
+fn main() -> void {
+    io.println("Hello, TLL!")
+}

@@ -1,0 +1,50 @@
+# TLL OS — ignore rules
+#
+# Tracked on purpose, do not add these to the list below:
+#   compiler/compiler.tllbc   the compiler seed a clean clone bootstraps from
+#   tools/TLLC/tllc.tllbc     the stage-2 compiler CLI
+#   host/c/sqlite3.c/.h       the SQLite amalgamation built into tllvm
+#   fsrange/                  data files the filesystem range tests read
+
+# Native objects and binaries
+*.o
+*.obj
+*.exe
+*.dll
+*.so
+*.dylib
+host/c/tllvm
+host/c/tllvm.exe
+host/c/tcc/
+host/c/tcc.zip
+
+# Bytecode is a build product: regenerate from source.
+# The two bootstrap artifacts named above are the exception.
+*.tllbc
+!compiler/compiler.tllbc
+!tools/TLLC/tllc.tllbc
+
+# SQLite source archive (the amalgamation itself is tracked)
+sqlite.zip
+sqlite-amalgamation-*/
+
+# Template build output and per-run verification detail.
+# The committed summary is docs/templates/data/verification_report.csv.
+templates/*/build/
+templates/reports/
+
+# Test scratch
+*.db
+*.db-wal
+*.db-shm
+test_*.db*
+*.log
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+Thumbs.db
+.DS_Store

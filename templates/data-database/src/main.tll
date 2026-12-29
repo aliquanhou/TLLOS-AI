@@ -1,0 +1,46 @@
+// main.tll — open, migrate, seed, query, report, close.
+//
+// Usage: tllvm app.tllbc [dbPath]
+//   dbPath defaults to build/notes.db
+//
+// The point of the template is the shape: migrations are data, the seed is
+// data, main only orchestrates and reports what the database actually returned.
+
+from "../vendor/db" import db_open, db_close, db_migrate, db_exec, db_insert, db_query
+from "./migrations" import migrations, seedNotes
+
+fn main() {
+    let dbPath = "build/notes.db"
+    if arrays.length(process.argv) > 2 {
+        dbPath = process.argv[2]
+    }
+
+    let handle = db_open(dbPath)
+    if handle == null {
+        io.eprintln("error: cannot open database at " + dbPath)
+        process.exit(1)
+    }
+
+    let migrated = db_migrate(handle, migrations())
+    if migrated["error"] != null {
+        io.eprintln("error: migration failed: " + convert.toString(migrated["error"]))
+        db_close(handle)
+        process.exit(1)
+    }
+
+    db_exec(handle, "DELETE FROM notes", [])
+
+    let seeds = seedNotes()
+    let i = 0
+    while i < arrays.length(seeds) {
+        let row = seeds[i]
+        db_insert(handle, "INSERT INTO notes (title, body) VALUES (?, ?)", [row["title"], row["body"]])
+        i = i + 1
+    }
+
+    let rows = db_query(handle, "SELECT title, body FROM notes ORDER BY title", [])
+    io.println("rows=" + convert.toString(arrays.length(rows)))
+    io.println(json.stringify(rows))
+
+    db_close(handle)
+}

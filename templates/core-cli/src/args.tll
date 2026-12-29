@@ -1,0 +1,43 @@
+// args.tll — argument parsing, kept out of main.tll so it can be unit tested.
+//
+// process.argv layout in TLL OS:
+//   argv[0]  path to tllvm
+//   argv[1]  path to the .tllbc being run
+//   argv[2+] arguments supplied by the user
+//
+// Every function here is pure: it takes argv and returns a decision. Nothing
+// in this file prints or exits, which is what makes it testable.
+
+export fn parse(argv: array) -> map {
+    let n = arrays.length(argv)
+    if n < 3 {
+        return { kind: "usage" }
+    }
+    let cmd = argv[2]
+    if cmd == "--help" or cmd == "-h" or cmd == "help" {
+        return { kind: "help" }
+    }
+    if cmd == "greet" {
+        if n < 4 {
+            return { kind: "error", message: "error: greet needs a name" }
+        }
+        return { kind: "greet", name: argv[3] }
+    }
+    if cmd == "sum" {
+        if n < 5 {
+            return { kind: "error", message: "error: sum needs two integers" }
+        }
+        return { kind: "sum", left: argv[3], right: argv[4] }
+    }
+    return { kind: "unknown", command: cmd }
+}
+
+// convert.toInt() returns 0 for garbage, so a value is only accepted when it
+// survives a round trip back to the same spelling. "007" and " 7" are rejected.
+export fn parseNumber(text: string) -> map {
+    let n = convert.toInt(text)
+    if convert.toString(n) != text {
+        return { ok: false, value: 0 }
+    }
+    return { ok: true, value: n }
+}

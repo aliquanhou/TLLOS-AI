@@ -1,0 +1,17 @@
+// Clean: builtin modules must be known to the checker, and their return types
+// must be usable in arithmetic. Regression for "undefined identifier 'process'"
+// and for "arithmetic operator '-' requires numeric operands" on arrays.length().
+
+fn main() -> void {
+    let xs = [10, 20, 30]
+    let last = arrays.length(xs) - 1
+    let half = last / 2
+    io.println(convert.toString(last))
+    io.println(convert.toString(half))
+    io.println(process.platform())
+    io.println(convert.toString(time.now() > 0))
+    io.println(convert.toString(strings.length("abc") + 1))
+    io.println(convert.toString(math.abs(-3)))
+    io.println(convert.toString(convert.toInt("7") * 2))
+}
+

@@ -1,0 +1,14 @@
+{
+  "cases": [
+    {
+      "name": "migrates, seeds and reports two rows",
+      "args": ["build/notes.db"],
+      "stdout": [
+        "rows=2",
+        "[{\"body\":\"hello\",\"title\":\"first\"},{\"body\":\"world\",\"title\":\"second\"}]"
+      ],
+      "stderr": [],
+      "exit": 0
+    }
+  ]
+}

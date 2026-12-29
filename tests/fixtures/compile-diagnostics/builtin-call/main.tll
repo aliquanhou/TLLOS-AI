@@ -1,0 +1,16 @@
+// Positive fixture: builtin module calls (`io.*`, `convert.*`, `strings.*`) are
+// member calls, resolved through cg_getBuiltinIndex and never through the
+// function-name lookup, so they must stay unaffected by the unresolved-call gate.
+// Mixing several modules in one file also keeps the "21 builtin modules" table
+// honest.
+
+fn shout(s: string) -> string {
+    return strings.toUpper(s) + "!"
+}
+
+fn main() -> void {
+    let n = convert.toInt("41") + 1
+    io.println(shout("tllos"))
+    io.println(convert.toString(n))
+}
+

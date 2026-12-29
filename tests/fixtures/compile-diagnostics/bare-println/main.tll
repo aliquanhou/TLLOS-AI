@@ -1,0 +1,10 @@
+// Negative fixture: `println` is not a bare builtin in TLL.
+// The builtin lives on the global `io` module, so a bare `println(...)` has no
+// resolvable callee. Historically this compiled into "call null" and then did
+// nothing at run time: the program exited 0 with no output. As of v1.2 the linker
+// refuses it: "unknown function 'println'" with a file:line:col position.
+
+fn main() -> void {
+    println("SHOULD_NOT_RUN")
+}
+

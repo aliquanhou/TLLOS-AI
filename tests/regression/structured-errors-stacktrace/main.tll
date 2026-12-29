@@ -1,0 +1,142 @@
+from "../../../stdlib/errors" import create, createSimple, createWithCause, isError, format
+
+fn leaf() -> void {
+    throw create("ValidationError", "invalid geometry", "CAD-E-001")
+}
+
+fn middle() -> void { leaf() }
+fn top() -> void { middle() }
+fn rethrow(error: any) -> void { throw error }
+
+let caught: any = null
+try {
+    top()
+} catch error {
+    caught = error
+}
+
+if !isError(caught) { throw "structured error marker missing" }
+if caught.name != "ValidationError" { throw "error name mismatch" }
+if caught.message != "invalid geometry" { throw "error message mismatch" }
+if caught.code != "CAD-E-001" { throw "error code mismatch" }
+
+let stack = caught.stack
+if arrays.length(stack) != 4 { throw "expected 4 stack frames" }
+if arrays.get(stack, 0).function != "leaf" { throw "frame 0 should be leaf" }
+if arrays.get(stack, 1).function != "middle" { throw "frame 1 should be middle" }
+if arrays.get(stack, 2).function != "top" { throw "frame 2 should be top" }
+if arrays.get(stack, 3).function != "main" { throw "frame 3 should be main" }
+
+let rendered = format(caught)
+if !strings.contains(rendered, "ValidationError [CAD-E-001]: invalid geometry") {
+    throw "formatted error header missing"
+}
+if !strings.contains(rendered, "at leaf") { throw "formatted leaf frame missing" }
+if !strings.contains(rendered, "at middle") { throw "formatted middle frame missing" }
+
+let simple = createSimple("SimpleError", "simple message")
+if !isError(simple) { throw "createSimple did not create a structured error" }
+if simple.code != null { throw "createSimple code should be null" }
+if format(simple) != "SimpleError: simple message" { throw "simple error formatting mismatch" }
+
+let cause = createSimple("RootCause", "root failure")
+let wrapped = createWithCause("OperationError", "operation failed", "APP-E-002", cause)
+if wrapped.cause.message != "root failure" { throw "error cause was not retained" }
+
+// Re-throw must preserve the original throw-site stack, not replace it.
+let rethrown: any = null
+try {
+    rethrow(caught)
+} catch error2 {
+    rethrown = error2
+}
+if arrays.length(rethrown.stack) != 4 { throw "rethrow changed stack depth" }
+if arrays.get(rethrown.stack, 0).function != "leaf" {
+    throw "rethrow replaced original throw site"
+}
+
+// Existing arbitrary thrown values and maps retain their original shape.
+let plain: any = null
+try {
+    throw "legacy string error"
+} catch error3 {
+    plain = error3
+}
+if plain != "legacy string error" { throw "legacy string throw changed" }
+
+let legacyMap = { name: "LegacyError", message: "legacy map error" }
+let caughtMap: any = null
+try {
+    throw legacyMap
+} catch error4 {
+    caughtMap = error4
+}
+if caughtMap.__tll_error == true { throw "unmarked legacy map was converted" }
+if caughtMap.message != "legacy map error" { throw "legacy map throw changed" }
+
+io.println("STRUCTURED_ERRORS_STACKTRACE_PASS")
+
+
+// Cause chains are rendered recursively, including a plain legacy cause.
+let wrappedText = format(wrapped)
+if !strings.contains(wrappedText, "OperationError [APP-E-002]: operation failed") {
+    throw "wrapped error header missing"
+}
+if !strings.contains(wrappedText, "Caused by: RootCause: root failure") {
+    throw "structured cause was not formatted"
+}
+
+let textCause = createWithCause("IOError", "read failed", "IO-E-003", "disk unavailable")
+if !strings.contains(format(textCause), "Caused by: disk unavailable") {
+    throw "plain cause was not formatted"
+}
+
+// Cyclic cause graphs are bounded rather than overflowing the VM stack.
+let cyclic = createSimple("CycleError", "cycle")
+cyclic.cause = cyclic
+let cyclicText = format(cyclic)
+if !strings.contains(cyclicText, "cause chain truncated") {
+    throw "cyclic cause chain was not bounded"
+}
+
+// Deep (3-level) chains must be rendered level by level, inner-most last.
+let level3 = createSimple("BottomError", "level three")
+let level2 = createWithCause("MiddleError", "level two", "MID-E-2", level3)
+let level1 = createWithCause("TopError", "level one", "TOP-E-1", level2)
+let deepText = format(level1)
+if !strings.contains(deepText, "TopError [TOP-E-1]: level one") {
+    throw "deep cause chain: level one header missing"
+}
+if !strings.contains(deepText, "Caused by: MiddleError [MID-E-2]: level two") {
+    throw "deep cause chain: level two not rendered recursively"
+}
+if !strings.contains(deepText, "Caused by: BottomError: level three") {
+    throw "deep cause chain: level three not rendered recursively"
+}
+// Order matters: the chain must read outside-in, not be reordered by the formatter.
+let idxTop = strings.indexOf(deepText, "TopError")
+let idxMid = strings.indexOf(deepText, "MiddleError")
+let idxBottom = strings.indexOf(deepText, "BottomError")
+if !(idxTop >= 0 && idxTop < idxMid && idxMid < idxBottom) {
+    throw "deep cause chain: levels rendered out of order"
+}
+
+// A chain that is too deep must stop at the documented bound (8), not hang.
+let deep = createSimple("DeepBase", "base")
+let d0 = createWithCause("DeepError", "level 0", "", deep)
+let d1 = createWithCause("DeepError", "level 1", "", d0)
+let d2 = createWithCause("DeepError", "level 2", "", d1)
+let d3 = createWithCause("DeepError", "level 3", "", d2)
+let d4 = createWithCause("DeepError", "level 4", "", d3)
+let d5 = createWithCause("DeepError", "level 5", "", d4)
+let d6 = createWithCause("DeepError", "level 6", "", d5)
+let d7 = createWithCause("DeepError", "level 7", "", d6)
+let d8 = createWithCause("DeepError", "level 8", "", d7)
+let d9 = createWithCause("DeepError", "level 9", "", d8)
+let veryDeepText = format(d9)
+if !strings.contains(veryDeepText, "cause chain truncated") {
+    throw "over-deep cause chain was not truncated at the depth bound"
+}
+if strings.contains(veryDeepText, "DeepBase") {
+    throw "over-deep cause chain reached the base beyond the bound"
+}

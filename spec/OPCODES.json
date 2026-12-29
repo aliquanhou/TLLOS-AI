@@ -1,0 +1,962 @@
+{
+  "version": "1.2",
+  "frozen": false,
+  "opcodes": [
+    {
+      "name": "LOAD_CONST",
+      "value": 0,
+      "operands": [
+        "r",
+        "const_index"
+      ],
+      "frozen": true,
+      "desc": "Load constant from constant pool into register r",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "LOAD_VAR",
+      "value": 1,
+      "operands": [
+        "r",
+        "var_index"
+      ],
+      "frozen": true,
+      "desc": "Load local variable into register r",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "STORE_VAR",
+      "value": 2,
+      "operands": [
+        "var_index",
+        "r"
+      ],
+      "frozen": true,
+      "desc": "Store register r into local variable",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "ADD",
+      "value": 3,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = r2 + r3",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "SUB",
+      "value": 4,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = r2 - r3",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "MUL",
+      "value": 5,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = r2 * r3",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "DIV",
+      "value": 6,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = r2 / r3 (float division)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "MOD",
+      "value": 7,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = r2 % r3",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "POW",
+      "value": 8,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = r2 ^ r3",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "EQ",
+      "value": 9,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = (r2 == r3)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "NEQ",
+      "value": 10,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = (r2 != r3)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "LT",
+      "value": 11,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = (r2 < r3)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "GT",
+      "value": 12,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = (r2 > r3)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "LE",
+      "value": 13,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = (r2 <= r3)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "GE",
+      "value": 14,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = (r2 >= r3)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "AND",
+      "value": 15,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = (r2 && r3) short-circuit",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "OR",
+      "value": 16,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = (r2",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "NOT",
+      "value": 17,
+      "operands": [
+        "r1",
+        "r2"
+      ],
+      "frozen": true,
+      "desc": "r1 = !r2",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "NEG",
+      "value": 18,
+      "operands": [
+        "r1",
+        "r2"
+      ],
+      "frozen": true,
+      "desc": "r1 = -r2",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "JMP",
+      "value": 19,
+      "operands": [
+        "label"
+      ],
+      "frozen": true,
+      "desc": "Unconditional jump to instruction offset",
+      "arity": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "name": "JMP_IF_FALSE",
+      "value": 20,
+      "operands": [
+        "r",
+        "label"
+      ],
+      "frozen": true,
+      "desc": "Jump if register r is falsy",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "CALL",
+      "value": 21,
+      "operands": [
+        "r",
+        "func",
+        "arg_count"
+      ],
+      "note": "func<100000=fnIdx, func>=100000=register indirect",
+      "frozen": true,
+      "desc": "Call function, result in r",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "RET",
+      "value": 22,
+      "operands": [
+        "r"
+      ],
+      "frozen": true,
+      "desc": "Return value in register r",
+      "arity": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "name": "PRINT",
+      "value": 23,
+      "operands": [
+        "r"
+      ],
+      "frozen": true,
+      "desc": "Print value without newline",
+      "arity": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "name": "PRINTLN",
+      "value": 24,
+      "operands": [
+        "r"
+      ],
+      "frozen": true,
+      "desc": "Print value with newline",
+      "arity": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "name": "MAKE_ARRAY",
+      "value": 25,
+      "operands": [
+        "r",
+        "count"
+      ],
+      "frozen": true,
+      "desc": "Create array from arg stack, store in r",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "MAKE_MAP",
+      "value": 26,
+      "operands": [
+        "r",
+        "count"
+      ],
+      "frozen": true,
+      "desc": "Create map from arg stack (key-value pairs), store in r",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "MAKE_STRUCT",
+      "value": 27,
+      "operands": [
+        "r",
+        "type_index",
+        "field_count"
+      ],
+      "frozen": true,
+      "desc": "Create struct (reserved, not fully in v1.1)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "INDEX_GET",
+      "value": 28,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = r2[r3] (array/map index)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "INDEX_SET",
+      "value": 29,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1[r2] = r3",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "MEMBER_GET",
+      "value": 30,
+      "operands": [
+        "r1",
+        "r2",
+        "name_index"
+      ],
+      "frozen": true,
+      "desc": "r1 = r2.name (constant name from pool)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "MEMBER_SET",
+      "value": 31,
+      "operands": [
+        "r1",
+        "r2",
+        "name_index"
+      ],
+      "frozen": true,
+      "desc": "r1.name = r2",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "HALT",
+      "value": 32,
+      "operands": [],
+      "frozen": true,
+      "desc": "Halt execution",
+      "arity": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "name": "NOP",
+      "value": 33,
+      "operands": [],
+      "frozen": true,
+      "desc": "No operation",
+      "arity": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "name": "PUSH",
+      "value": 34,
+      "operands": [
+        "r"
+      ],
+      "frozen": true,
+      "desc": "Push register value onto arg stack",
+      "arity": {
+        "min": 1,
+        "max": 1
+      },
+      "arity_note": "Every one of the 25 call sites passes a single register; a comma inside a nested call (arrays.get(argRegs, pi)) is not a second operand."
+    },
+    {
+      "name": "CONCAT",
+      "value": 35,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "frozen": true,
+      "desc": "r1 = string(r2) + string(r3)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "LOAD_BUILTIN",
+      "value": 36,
+      "operands": [
+        "r",
+        "builtin_index"
+      ],
+      "frozen": true,
+      "desc": "Load builtin function into register r",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "THROW",
+      "value": 37,
+      "operands": [
+        "r"
+      ],
+      "frozen": true,
+      "desc": "Throw exception value in register r",
+      "arity": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "name": "TRY_START",
+      "value": 38,
+      "operands": [
+        "catch_offset"
+      ],
+      "frozen": true,
+      "desc": "Begin try block, record catch handler offset",
+      "arity": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "name": "TRY_END",
+      "value": 39,
+      "operands": [],
+      "frozen": true,
+      "desc": "End try block, pop handler",
+      "arity": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "name": "LOAD_GLOBAL",
+      "value": 40,
+      "operands": [
+        "r",
+        "global_index"
+      ],
+      "frozen": true,
+      "desc": "Load global variable into register r",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "STORE_GLOBAL",
+      "value": 41,
+      "operands": [
+        "global_index",
+        "r"
+      ],
+      "frozen": true,
+      "desc": "Store register r into global variable",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "CLOSURE",
+      "value": 42,
+      "operands": [
+        "r",
+        "fnIdx",
+        "captureCount",
+        "upvalueSlots..."
+      ],
+      "note": "Create closure with env.upvalues[]",
+      "frozen": true,
+      "desc": "Create closure with environment, store in r",
+      "arity": {
+        "min": 3,
+        "max": null
+      },
+      "arity_note": "Two of the five call sites (codegen.tll:978, :1678) pass a list built at run time (r, fnIdx, captureCount, then one operand per captured slot), so the upper bound is not statically knowable. Declared min 3, max null + dynamic_arity:true; the gate counts those sites and names them instead of pretending to check them.",
+      "dynamic_arity": true
+    },
+    {
+      "name": "GET_UPVALUE",
+      "value": 43,
+      "operands": [
+        "r",
+        "slot"
+      ],
+      "note": "reg[r] = closureEnv.upvalues[slot].value",
+      "frozen": true,
+      "desc": "r = closureEnv.upvalues[slot].value",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "SET_UPVALUE",
+      "value": 44,
+      "operands": [
+        "slot",
+        "r"
+      ],
+      "note": "closureEnv.upvalues[slot].value = reg[r]",
+      "frozen": true,
+      "desc": "closureEnv.upvalues[slot].value = r",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "BOX_LOCAL",
+      "value": 45,
+      "operands": [
+        "localSlot",
+        "upvalueSlot"
+      ],
+      "note": "Create UpvalueBox from local, store in closureEnv.upvalues[upvalueSlot]",
+      "frozen": true,
+      "desc": "Create UpvalueBox from local, store in closureEnv.upvalues[upvalueSlot]",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "BAND",
+      "value": 46,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "desc": "r1 = int(r2) & int(r3)",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "BOR",
+      "value": 47,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "desc": "r1 = int(r2) \\",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "BXOR",
+      "value": 48,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "desc": "r1 = int(r2) ^ int(r3)",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "BNOT",
+      "value": 49,
+      "operands": [
+        "r1",
+        "r2"
+      ],
+      "desc": "r1 = ~int(r2)",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "SHL",
+      "value": 50,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "desc": "r1 = int(r2) << (int(r3) & 63)",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "SHR",
+      "value": 51,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "desc": "r1 = int(r2) >>> (int(r3) & 63), logical (unsigned) shift",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "ROTR",
+      "value": 52,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "desc": "r1 = rotate-right64(int(r2), int(r3) & 63)",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "ROTL",
+      "value": 53,
+      "operands": [
+        "r1",
+        "r2",
+        "r3"
+      ],
+      "desc": "r1 = rotate-left64(int(r2), int(r3) & 63)",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 3,
+        "max": 3
+      }
+    },
+    {
+      "name": "SPAWN",
+      "value": 54,
+      "operands": [
+        "r",
+        "arg_count"
+      ],
+      "desc": "reg[r] holds the function; arg_count args are popped from the arg stack (VM caps at 16, reverses order); reg[r] is then overwritten with the new coroutine id (-1 on failure). codegen.tll:1961 emits exactly two operands.",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 2,
+        "max": 2
+      },
+      "arity_note": "Two operands, not the three the pre-rebase doc claimed: the function register doubles as the result register (vm.c writes the coroutine id back into regs[a])."
+    },
+    {
+      "name": "YIELD",
+      "value": 55,
+      "operands": [
+        "r"
+      ],
+      "desc": "Suspend current coroutine, let the scheduler pick the next runnable one. The emitted result register is currently ignored by the VM.",
+      "frozen": false,
+      "note": "codegen.tll:1947 emits one operand (the result register), but vm.c OP_YIELD ignores operands entirely and only yields. Documented as-is; the unused operand is a codegen/moustache mismatch, not a spec choice.",
+      "arity": {
+        "min": 1,
+        "max": 1
+      },
+      "arity_note": "One operand is emitted (codegen.tll:1947) and vm.c OP_YIELD never reads it; arity pinned to 1 so the mismatch stays visible rather than being \"fixed\" by widening the range."
+    },
+    {
+      "name": "SLEEP",
+      "value": 56,
+      "operands": [
+        "r"
+      ],
+      "desc": "Suspend current coroutine for r milliseconds, then yield",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "name": "WAIT_READ",
+      "value": 57,
+      "operands": [
+        "r",
+        "timeout_ms"
+      ],
+      "desc": "Suspend until socket fd reg[r] is readable. Second operand is the timeout in ms and is always emitted (codegen.tll:1989 passes 0 for \"no timeout\"); reg[r] = 1 ready / 0 timeout.",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 2,
+        "max": 2
+      },
+      "arity_note": "Both call sites emit the timeout operand (codegen.tll:1989 passes 0 for \"no timeout\"), so arity is 2, not 1-2."
+    },
+    {
+      "name": "WAIT_WRITE",
+      "value": 58,
+      "operands": [
+        "r",
+        "timeout_ms"
+      ],
+      "desc": "Suspend until socket fd reg[r] is writable. Second operand is the timeout in ms and is always emitted (codegen.tll:2019 omits it only in the no-timeout path, 2035 passes it); reg[r] = 1 ready / 0 timeout.",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 1,
+        "max": 2
+      },
+      "arity_note": "Two call sites disagree on purpose: codegen.tll:2019 emits one operand (no timeout), :2035 emits two. Arity 1-2 is the real contract; vm.c reads the second operand only when operandCount > 1."
+    },
+    {
+      "name": "WAIT_CHANNEL",
+      "value": 59,
+      "operands": [
+        "r"
+      ],
+      "desc": "Suspend until the channel in r is woken",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 1,
+        "max": 1
+      }
+    },
+    {
+      "name": "MOV",
+      "value": 60,
+      "operands": [
+        "r1",
+        "r2"
+      ],
+      "desc": "r1 = r2",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 2,
+        "max": 2
+      }
+    },
+    {
+      "name": "CATCH_ENTER",
+      "value": 61,
+      "operands": [],
+      "desc": "Clear the pending-exception flag when entering a catch block",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 0,
+        "max": 0
+      }
+    },
+    {
+      "name": "FINALLY_END",
+      "value": 62,
+      "operands": [],
+      "desc": "If a pending exception is set, rethrow it; else continue",
+      "frozen": false,
+      "note": "registered from host/c/tllvm.h + host/c/vm.c (TLL-104)",
+      "arity": {
+        "min": 0,
+        "max": 0
+      }
+    }
+  ],
+  "total_defined": 63,
+  "freeze_scope": "0-45 frozen (bytecode v1.1); 46-62 are additive and may still change operand layout",
+  "not_emitted_by_compiler": [
+    {
+      "name": "MAKE_STRUCT",
+      "value": 27,
+      "kind": "unreachable",
+      "reason": "VM implements OP_MAKE_STRUCT, but compiler/codegen.tll lowers StructLiteral to OP_MAKE_MAP (codegen.tll:1484-1506). No source construct reaches opcode 27 today; kept frozen, do not delete.",
+      "codegen_constant": false
+    },
+    {
+      "name": "NOP",
+      "value": 33,
+      "kind": "reserved",
+      "reason": "No-op filler, defined and specced for bytecode v1.1; the compiler emits no padding, so nothing produces it today.",
+      "codegen_constant": true
+    },
+    {
+      "name": "CONCAT",
+      "value": 35,
+      "kind": "legacy",
+      "reason": "Legacy string-concat opcode. String \"+\" is compiled to OP_ADD, and vm.c OP_ADD handles TLL_STRING directly, so CONCAT is never emitted. Frozen for v1.1 bytecode compatibility.",
+      "codegen_constant": true
+    },
+    {
+      "name": "ROTR",
+      "value": 52,
+      "kind": "unreachable",
+      "reason": "64-bit rotate-right is implemented in vm.c (P0-15 bitwise set) but no language operator or builtin emits it; codegen only mirrors the constant.",
+      "codegen_constant": true
+    },
+    {
+      "name": "ROTL",
+      "value": 53,
+      "kind": "unreachable",
+      "reason": "64-bit rotate-left is implemented in vm.c (P0-15 bitwise set) but no language operator or builtin emits it; codegen only mirrors the constant.",
+      "codegen_constant": true
+    }
+  ],
+  "registration_note": "TLL-104: opcodes 0-45 were previously the only documented entries; 46-62 (bitwise, coroutine, MOV, exception) existed in host/c/tllvm.h and host/c/vm.c but were absent from spec. Entries 46-62 registered in this revision from the C side only; five opcodes are machine-present but not reachable from source and are listed in not_emitted_by_compiler. Rebased onto feature/v2-structured-errors-stacktrace (2026-12-29): the trunk had already hand-written rows 46-62 into OPCODES.md while OPCODES.json still listed 46 entries, so this registration closes the JSON/MD split rather than duplicating it. Three operand rows were corrected against cg_emit() call sites: SPAWN (2 operands, not 3), YIELD (1 operand emitted but ignored by VM), WAIT_READ/WAIT_WRITE (timeout always emitted as a second operand). TLL-104c (2026-12-29): every opcode now carries arity {min,max}, derived from the 251 cg_emit call sites in compiler/codegen.tll plus host/c/vm.c reads, and enforced by scripts/opcode-arity.js (declared range must equal the observed range, so widening a range to hide a mismatch fails the gate)."
+}

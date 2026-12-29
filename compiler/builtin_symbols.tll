@@ -1,0 +1,173 @@
+// TLL Builtin Symbol Table
+// ========================
+// The single authoritative list of builtin modules and the return types of their
+// functions, as seen by the type checker.
+//
+// Why this file exists: the checker used to know only 12 of the modules the
+// compiler can actually emit (see cg_getBuiltinIndex in codegen.tll), and it knew
+// no function return types at all. Every `arrays.length(x)` therefore typed as
+// `auto`, which made the checker report "arithmetic operator '-' requires numeric
+// operands" on perfectly good code, and made `process`/`time`/`coroutine` look
+// undefined. Those were gaps in the checker's symbol table, not errors in the
+// checked programs.
+//
+// Rules:
+//   - Module names must match cg_getBuiltinIndex exactly; scripts/verify-typechecker.py
+//     fails if the two lists drift apart.
+//   - Only return types that are actually known are listed. "" means "unknown",
+//     which the checker treats as `auto` (it will not claim a type error it cannot
+//     prove). Never guess a return type to silence a warning.
+//   - No parameter types are published on purpose: the builtins coerce arguments
+//     (io.println accepts anything, convert.toInt accepts str/int/float), so
+//     declaring parameter types would create false positives.
+
+export fn builtinModules() -> list {
+    return ["io", "json", "math", "strings", "arrays", "convert", "fs", "http", "tcp", "coroutine", "agent", "workflow", "process", "time", "sqlite", "crypto", "password", "hmac", "sha256", "httpc", "ffi"]
+}
+
+// Return type name for mod.fn, or "" when the type is not known.
+// Type names are the checker's canonical ones: int, float, str, bool, void, Null, List, Map.
+export fn builtinReturnTypeName(mod: string, name: string) -> string {
+    if mod == "io" {
+        if name == "println" { return "void" }
+        if name == "print" { return "void" }
+        if name == "eprint" { return "void" }
+        if name == "eprintln" { return "void" }
+        if name == "readLine" { return "str" }
+    }
+    if mod == "json" {
+        if name == "stringify" { return "str" }
+    }
+    if mod == "math" {
+        if name == "sqrt" { return "float" }
+        if name == "abs" { return "float" }
+        if name == "floor" { return "float" }
+        if name == "ceil" { return "float" }
+        if name == "round" { return "float" }
+        if name == "min" { return "float" }
+        if name == "max" { return "float" }
+        if name == "pow" { return "float" }
+        if name == "sin" { return "float" }
+        if name == "cos" { return "float" }
+        if name == "tan" { return "float" }
+        if name == "log" { return "float" }
+        if name == "log2" { return "float" }
+        if name == "log10" { return "float" }
+        if name == "exp" { return "float" }
+        if name == "pi" { return "float" }
+        if name == "e" { return "float" }
+        if name == "random" { return "float" }
+        if name == "randomInt" { return "int" }
+    }
+    if mod == "strings" {
+        if name == "length" { return "int" }
+        if name == "toUpper" { return "str" }
+        if name == "toLower" { return "str" }
+        if name == "trim" { return "str" }
+        if name == "trimStart" { return "str" }
+        if name == "trimEnd" { return "str" }
+        if name == "split" { return "List" }
+        if name == "join" { return "str" }
+        if name == "contains" { return "bool" }
+        if name == "startsWith" { return "bool" }
+        if name == "endsWith" { return "bool" }
+        if name == "substring" { return "str" }
+        if name == "replace" { return "str" }
+        if name == "replaceAll" { return "str" }
+        if name == "repeat" { return "str" }
+        if name == "padStart" { return "str" }
+        if name == "padEnd" { return "str" }
+        if name == "charAt" { return "str" }
+        if name == "charCodeAt" { return "int" }
+        if name == "indexOf" { return "int" }
+        if name == "lastIndexOf" { return "int" }
+        if name == "isEmpty" { return "bool" }
+        if name == "reverse" { return "str" }
+        if name == "lines" { return "List" }
+        if name == "words" { return "List" }
+        if name == "concatMany" { return "str" }
+    }
+    if mod == "arrays" {
+        if name == "length" { return "int" }
+        if name == "push" { return "void" }
+        if name == "pop" { return "" }
+        if name == "shift" { return "" }
+        if name == "unshift" { return "void" }
+        if name == "concat" { return "List" }
+        if name == "slice" { return "List" }
+        if name == "includes" { return "bool" }
+        if name == "indexOf" { return "int" }
+        if name == "join" { return "str" }
+        if name == "reverse" { return "void" }
+        if name == "sort" { return "void" }
+        if name == "filter" { return "List" }
+        if name == "map" { return "List" }
+        if name == "reduce" { return "" }
+        if name == "forEach" { return "void" }
+        if name == "find" { return "" }
+        if name == "some" { return "bool" }
+        if name == "every" { return "bool" }
+        if name == "flat" { return "List" }
+        if name == "fill" { return "void" }
+        if name == "range" { return "List" }
+    }
+    if mod == "convert" {
+        if name == "toInt" { return "int" }
+        if name == "toFloat" { return "float" }
+        if name == "toString" { return "str" }
+        if name == "toBool" { return "bool" }
+        if name == "toChar" { return "str" }
+        if name == "charCode" { return "int" }
+        if name == "typeOf" { return "str" }
+    }
+    if mod == "fs" {
+        if name == "readFile" { return "str" }
+    if name == "readRange" { return "map" }
+    if name == "readTail" { return "map" }
+        if name == "writeFile" { return "void" }
+        if name == "appendFile" { return "void" }
+        if name == "exists" { return "bool" }
+        if name == "mkdir" { return "void" }
+        if name == "remove" { return "void" }
+        if name == "listDir" { return "List" }
+        if name == "isFile" { return "bool" }
+        if name == "isDir" { return "bool" }
+        if name == "fileSize" { return "int" }
+        if name == "copyFile" { return "void" }
+        if name == "rename" { return "void" }
+    }
+    if mod == "process" {
+        if name == "exit" { return "void" }
+        if name == "cwd" { return "str" }
+        if name == "chdir" { return "void" }
+        if name == "platform" { return "str" }
+        if name == "argv" { return "List" }
+        if name == "env" { return "Map" }
+    }
+    if mod == "time" {
+        if name == "now" { return "int" }
+        if name == "nowMs" { return "int" }
+        if name == "sleep" { return "void" }
+    }
+    if mod == "coroutine" {
+        if name == "wakeChannel" { return "int" }
+    }
+    if mod == "crypto" {
+        if name == "secureRandomHex" { return "str" }
+        if name == "secureRandomBase64" { return "str" }
+        if name == "secureRandomInt" { return "int" }
+        if name == "uuid4" { return "str" }
+        if name == "randomHex" { return "str" }
+        if name == "secureRandomBytes" { return "List" }
+        if name == "randomBytes" { return "List" }
+    }
+    if mod == "sqlite" {
+        if name == "query" { return "List" }
+        if name == "columns" { return "List" }
+        if name == "version" { return "str" }
+        if name == "tableExists" { return "bool" }
+        if name == "lastInsertRowid" { return "int" }
+        if name == "changes" { return "int" }
+    }
+    return ""
+}

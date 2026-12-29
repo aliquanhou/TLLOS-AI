@@ -1,0 +1,93 @@
+// Source map regression (v2):
+// Every structured-error stack frame must carry the real source file, line and
+// column of the bytecode PC, not just a bytecode offset.
+from "../../../stdlib/errors" import create, format
+
+// The recorded path depends on how the compiler was invoked (relative or
+// absolute), so assert on the tail rather than the whole path.
+let expectedSuffix = "tests/regression/source-map/main.tll"
+
+fn leaf() -> void {
+    let err = create("SourceMapError", "leaf failure", "SM-E-001")
+    throw err
+}
+
+fn middle() -> void {
+    leaf()
+}
+
+fn outer() -> void {
+    middle()
+}
+
+fn run() -> void {
+    outer()
+}
+
+let caught: any = null
+try {
+    run()
+} catch error {
+    caught = error
+}
+
+let stack = caught.stack
+if arrays.length(stack) != 5 { throw "expected 5 stack frames, got " + convert.toString(arrays.length(stack)) }
+
+// Frame 0: the throw site inside leaf()
+let f0 = arrays.get(stack, 0)
+if f0.function != "leaf" { throw "frame 0 function mismatch: " + convert.toString(f0.function) }
+if !strings.endsWith(f0.file, expectedSuffix) { throw "frame 0 file mismatch: " + convert.toString(f0.file) }
+if f0.line != 12 { throw "frame 0 line mismatch: " + convert.toString(f0.line) }
+if f0.column != 5 { throw "frame 0 column mismatch: " + convert.toString(f0.column) }
+
+// Frame 1: the leaf() call inside middle()
+let f1 = arrays.get(stack, 1)
+if f1.function != "middle" { throw "frame 1 function mismatch: " + convert.toString(f1.function) }
+if !strings.endsWith(f1.file, expectedSuffix) { throw "frame 1 file mismatch: " + convert.toString(f1.file) }
+if f1.line != 16 { throw "frame 1 line mismatch: " + convert.toString(f1.line) }
+
+// Frame 2: the middle() call inside outer()
+let f2 = arrays.get(stack, 2)
+if f2.function != "outer" { throw "frame 2 function mismatch: " + convert.toString(f2.function) }
+if f2.line != 20 { throw "frame 2 line mismatch: " + convert.toString(f2.line) }
+
+// Frame 3: the outer() call inside run()
+let f3 = arrays.get(stack, 3)
+if f3.function != "run" { throw "frame 3 function mismatch: " + convert.toString(f3.function) }
+if f3.line != 24 { throw "frame 3 line mismatch: " + convert.toString(f3.line) }
+
+// Frame 4: the run() call in top-level module code
+let f4 = arrays.get(stack, 4)
+if !strings.endsWith(f4.file, expectedSuffix) { throw "frame 4 file mismatch: " + convert.toString(f4.file) }
+if f4.line != 29 { throw "frame 4 line mismatch: " + convert.toString(f4.line) }
+
+// Every frame must carry a position; none may fall back to pc-only output.
+let i = 0
+while i < arrays.length(stack) {
+    let frame = arrays.get(stack, i)
+    if frame.file == null { throw "frame " + convert.toString(i) + " has no source file" }
+    if frame.line == null { throw "frame " + convert.toString(i) + " has no line" }
+    if frame.column == null { throw "frame " + convert.toString(i) + " has no column" }
+    i = i + 1
+}
+
+// Rendered diagnostics must expose file:line:column to the user.
+let rendered = format(caught)
+if !strings.contains(rendered, expectedSuffix + ":12:5") {
+    throw "rendered error missing throw-site position: " + rendered
+}
+if !strings.contains(rendered, "at middle") { throw "rendered error missing middle frame" }
+
+// A rethrow keeps the original positions instead of re-capturing the new site.
+let rethrown: any = null
+try {
+    throw caught
+} catch again {
+    rethrown = again
+}
+if arrays.length(rethrown.stack) != 5 { throw "rethrow changed stack depth" }
+if arrays.get(rethrown.stack, 0).line != 12 { throw "rethrow replaced throw-site line" }
+if !strings.endsWith(arrays.get(rethrown.stack, 0).file, expectedSuffix) { throw "rethrow replaced throw-site file" }
+
+io.println("SOURCE_MAP_PASS")

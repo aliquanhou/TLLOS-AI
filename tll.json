@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0.0",
+  "name": "tll-os",
+  "version": "0.1.0",
+  "description": "TLL OS language core: compiler, bytecode VM, standard library and official template system.",
+  "kind": "project",
+  "template_id": null,
+  "template_version": null,
+  "minimum_tllos_version": "0.1.0",
+  "entry": "compiler/compiler.tll",
+  "sources": [
+    "compiler",
+    "stdlib",
+    "tools/TLLC"
+  ],
+  "tests": [
+    "tests/acceptance",
+    "tests/regression",
+    "tests/scope"
+  ],
+  "dependencies": [],
+  "targets": [
+    "windows-x64",
+    "linux-x64",
+    "macos-x64"
+  ],
+  "build": {
+    "windows": "scripts/build.bat",
+    "posix": "scripts/build.sh"
+  },
+  "artifacts": [
+    "host/c/tllvm.exe",
+    "host/c/tllvm",
+    "tools/TLLC/tllc.tllbc"
+  ]
+}

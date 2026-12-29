@@ -1,0 +1,710 @@
+// TLL Native Lowering - AST to C Code Generator
+//
+// 这是 TLL Compiler 的正式 Native Target 模块。
+// 将 TLL AST 转换为 C 代码，然后由 MSVC/GCC/Clang 编译为 Native Executable。
+//
+// Architecture:
+//   TLL Source
+//       ↓ Lexer → Parser → TypeChecker (共享前端)
+//   AST
+//       ├── Bytecode Target (codegen.tll) → 字节码 → VM
+//       └── Native Target (native_lower.tll) → C → MSVC/GCC → Native EXE
+//
+// 与 Bytecode Target 共享相同的 AST 和语言语义。
+
+// ============ Lowering State ============
+let nl_output: list = []
+let nl_indent = 0
+let nl_functionCount = 0
+// B.10: Track local variables for refcount management
+let nl_localVars: list = []
+
+// ============ Builtin Function Registry (Canonical) ============
+// P2-01-B11-R1-R2-R3-FINAL-R1: Three-tier semantic classification.
+//
+// ARCHITECTURE DECISION (Phase 2-01 B11):
+//   Native Target has NO runtime builtin dispatcher/registry.
+//   native_lower.tll generates DIRECT C function calls to Shared Runtime Core.
+//   Therefore "builtin binding" = "C-callable semantic surface used by lowering",
+//   NOT a runtime dispatch table.
+//
+// THREE-TIER CLASSIFICATION:
+//   1. Language-Callable Builtins (nl_builtinFunctions):
+//      Stable API invocable from TLL source (directly or via operator/method lowering).
+//      These are the ONLY entries checked by nl_isBuiltinFunction().
+//   2. Runtime-Internal / Lifecycle APIs (nl_runtimeInternalFunctions):
+//      Compiler-generated lifecycle calls (init/cleanup). NOT language-callable.
+//      Listed for validator exclusion only.
+//   3. Test-only Verification APIs (nl_testOnlyFunctions):
+//      Compiler/runtime instrumentation for ownership/lifetime tests ONLY.
+//      Marked "NOT part of public ABI" in runtime header.
+//      NOT stable language-callable builtins. Listed for validator exclusion.
+//
+// Runtime Header (runtime/tll_runtime.h + native/runtime/tll_native.h):
+//   = Native ABI declaration surface, NOT a builtin registry.
+//   Contains all three tiers above. Validator must classify, not assume all = builtins.
+//
+// Canonical source of truth for each tier: the lists in this file.
+// Machine-verification gate: scripts/verify-builtin-registry.ps1 (bidirectional, tier-aware).
+let nl_builtinFunctions: list = [
+    // Value creation
+    "tll_null",
+    "tll_bool",
+    "tll_int",
+    "tll_float",
+    "tll_string",
+    "tll_string_n",
+    // Container creation
+    "tll_array",
+    "tll_map",
+    // Function/builtin creation
+    "tll_function",
+    "tll_builtin",
+    // Reference counting (lowering-internal but language-visible via semantics)
+    "tll_value_incref",
+    "tll_value_free",
+    // Truth / equality
+    "tll_truthy",
+    "tll_equals",
+    // Assignment
+    "tll_assign",
+    // Conversion
+    "tll_to_string",
+    "tll_to_json",
+    // Arithmetic
+    "tll_add",
+    "tll_sub",
+    "tll_mul",
+    "tll_div",
+    "tll_mod",
+    // Comparison
+    "tll_eq",
+    "tll_neq",
+    "tll_lt",
+    "tll_gt",
+    "tll_le",
+    "tll_ge",
+    // Array operations (non-tll_ prefix, but language-callable via index/method)
+    "array_push",
+    "array_get",
+    "array_set",
+    // Map operations (non-tll_ prefix, but language-callable via index/method)
+    "map_set",
+    "map_get",
+    "map_has",
+    // IO
+    "tll_io_print",
+    "tll_io_println"
+]
+
+// Runtime-Internal / Lifecycle API (NOT language-callable builtins).
+// These are compiler-generated lifecycle calls only. Listed here for
+// validator exclusion; they must NOT appear in nl_builtinFunctions.
+let nl_runtimeInternalFunctions: list = [
+    "tll_runtime_init",
+    "tll_runtime_cleanup",
+    "tll_native_init",
+    "tll_native_cleanup"
+]
+
+// Test-only Verification API (NOT stable language-callable builtins).
+// Marked "NOT part of public ABI / ONLY for ownership/lifetime verification tests"
+// in runtime/tll_runtime.h. Must NOT be used in production code or exposed as stable API.
+// Listed here for validator exclusion; they must NOT appear in nl_builtinFunctions.
+let nl_testOnlyFunctions: list = [
+    "tll_debug_refcount",
+    "tll_debug_print_refcount"
+]
+
+fn nl_isBuiltinFunction(name: string) -> bool {
+    let i = 0
+    while i < arrays.length(nl_builtinFunctions) {
+        if arrays.get(nl_builtinFunctions, i) == name {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// ============ Helpers ============
+fn nl_emit(line: string) -> void {
+    let prefix = ""
+    let i = 0
+    while i < nl_indent {
+        prefix = prefix + "    "
+        i = i + 1
+    }
+    arrays.push(nl_output, prefix + line)
+}
+
+fn nl_join(lines: list, sep: string) -> string {
+    let result = ""
+    let i = 0
+    while i < arrays.length(lines) {
+        if i > 0 { result = result + sep }
+        result = result + arrays.get(lines, i)
+        i = i + 1
+    }
+    return result
+}
+
+// ============ Type Conversion ============
+fn nl_convertType(tllType: string) -> string {
+    // Native Target 统一使用 TLLValue（动态类型），与 Bytecode Target 保持语义一致
+    // 类型标注仅用于类型检查，不改变生成的 C 代码类型
+    return "TLLValue"
+}
+
+// ============ Ownership Helpers ============
+// P2-01-B11-R1-R2-FIX3: Recursively determine if an expression (including nested assignment)
+// carries a temporary reference that must be released when the expression is consumed.
+//
+// Returns true if the expression creates/owns a temporary refcounted reference:
+//   - String/Array/Map literals, Call, Binary(non-assignment), Unary -> temporary ref
+//   - Ident -> variable reference, NO temporary ref
+//   - Int/Float/Bool/Null -> value types, no refcount
+//   - Binary(operator="=") -> recursively check RHS of the assignment
+fn nl_exprHasTemporaryRef(expr: map) -> bool {
+    let kind = expr.kind
+    // Value types: no refcount
+    if kind == "Int" || kind == "Float" || kind == "Bool" || kind == "Null" {
+        return false
+    }
+    // Ident: variable reference, no temporary ref
+    if kind == "Ident" {
+        return false
+    }
+    // Assignment expression: recursively check RHS
+    if kind == "Binary" && expr.operator == "=" {
+        return nl_exprHasTemporaryRef(expr.right)
+    }
+    // All other expressions (String, Array, Map, Call, Binary non-assign, Unary, Member, Index):
+    // may create or carry a temporary reference
+    return true
+}
+
+// ============ Expression Lowering ============
+fn nl_lowerExpression(expr: map) -> string {
+    let kind = expr.kind
+
+    // 整数常量
+    if kind == "Int" {
+        return "tll_int(" + expr.value + ")"
+    }
+
+    // 浮点数常量
+    if kind == "Float" {
+        return "tll_float(" + expr.value + ")"
+    }
+
+    // 字符串常量
+    if kind == "String" {
+        return "tll_string(\"" + expr.value + "\")"
+    }
+
+    // 布尔常量
+    if kind == "Bool" {
+        // B.10 FIX: AST Bool.value is boolean type, not string
+        if expr.value { return "tll_bool(1)" }
+        return "tll_bool(0)"
+    }
+
+    // null
+    if kind == "Null" {
+        return "tll_null()"
+    }
+
+    // 变量引用
+    if kind == "Ident" {
+        return expr.name
+    }
+
+    // 二元运算
+    if kind == "Binary" {
+        let op = expr.operator
+        // B.9 FIX: Assignment is Binary(operator="="), not a separate Assignment node
+        if op == "=" {
+            let left = nl_lowerExpression(expr.left)
+            let right = nl_lowerExpression(expr.right)
+            // B.10: Map index assignment: m["key"] = value -> map_set(m.as.map, "key", value)
+            if expr.left.kind == "Index" && expr.left.index.kind == "String" {
+                let mapObj = nl_lowerExpression(expr.left.object)
+                let keyStr = expr.left.index.value
+                // B.11: Ownership - retain value before map_set (container frees old, does not incref new)
+                return "(tll_value_incref(" + right + "), map_set(" + mapObj + ".as.map, \"" + keyStr + "\", " + right + "), " + right + ")"
+            }
+            // Array index assignment: arr[0] = value -> array_set(arr.as.array, 0, value)
+            if expr.left.kind == "Index" {
+                let idxObj = nl_lowerExpression(expr.left.object)
+                let idxVal = nl_lowerExpression(expr.left.index)
+                // B.11: Ownership - retain value before array_set (container frees old, does not incref new)
+                return "(tll_value_incref(" + right + "), array_set(" + idxObj + ".as.array, " + idxVal + ".as.integer, " + right + "), " + right + ")"
+            }
+            // Normal variable assignment
+            // P2-01-B11-R1-R2: Use tll_assign() helper for ownership-safe assignment.
+            // tll_assign: incref(new) FIRST -> free(old) -> store, safe for x=x self-assignment.
+            // RHS evaluated exactly once (passed as argument), no double-evaluation of function calls.
+            return "tll_assign(&" + left + ", " + right + ")"
+        }
+        let left = nl_lowerExpression(expr.left)
+        let right = nl_lowerExpression(expr.right)
+        // TLL 动态类型运算 → TLLValue 运算函数
+        if op == "+" { return "tll_add(" + left + ", " + right + ")" }
+        if op == "-" { return "tll_sub(" + left + ", " + right + ")" }
+        if op == "*" { return "tll_mul(" + left + ", " + right + ")" }
+        if op == "/" { return "tll_div(" + left + ", " + right + ")" }
+        if op == "%" { return "tll_mod(" + left + ", " + right + ")" }
+        if op == "==" { return "tll_eq(" + left + ", " + right + ")" }
+        if op == "!=" { return "tll_neq(" + left + ", " + right + ")" }
+        if op == "<" { return "tll_lt(" + left + ", " + right + ")" }
+        if op == ">" { return "tll_gt(" + left + ", " + right + ")" }
+        if op == "<=" { return "tll_le(" + left + ", " + right + ")" }
+        if op == ">=" { return "tll_ge(" + left + ", " + right + ")" }
+        // 逻辑运算
+        if op == "&&" { return "tll_bool(tll_truthy(" + left + ") && tll_truthy(" + right + "))" }
+        if op == "||" { return "tll_bool(tll_truthy(" + left + ") || tll_truthy(" + right + "))" }
+        // 默认直接透传（C 语法兼容）
+        return left + " " + op + " " + right
+    }
+
+    // 一元运算
+    if kind == "Unary" {
+        let operand = nl_lowerExpression(expr.operand)
+        let op = expr.operator
+        if op == "!" { return "tll_bool(!tll_truthy(" + operand + "))" }
+        if op == "-" { return "tll_int(-" + operand + ".as.integer)" }
+        return op + operand
+    }
+
+    // 函数调用
+    if kind == "Call" {
+        let callee = nl_lowerExpression(expr.callee)
+        let args: list = []
+        let i = 0
+        // B7-01 FIX: AST Call 节点参数字段名是 args，不是 arguments
+        while i < arrays.length(expr.args) {
+            arrays.push(args, nl_lowerExpression(arrays.get(expr.args, i)))
+            i = i + 1
+        }
+        // B.11: Ownership - caller retains arguments for user-defined functions
+        // Built-in functions (tll_ prefix) are C functions, do not follow TLL refcount rules
+        // B.11-R1-R2-R3: Use extensible builtin registry instead of hardcoded || chain
+        let isBuiltin = nl_isBuiltinFunction(callee)
+        if isBuiltin == false && arrays.length(args) > 0 {
+            let increfExprs: list = []
+            let ai = 0
+            while ai < arrays.length(args) {
+                arrays.push(increfExprs, "tll_value_incref(" + arrays.get(args, ai) + ")")
+                ai = ai + 1
+            }
+            return "(" + nl_join(increfExprs, ", ") + ", " + callee + "(" + nl_join(args, ", ") + "))"
+        }
+        return callee + "(" + nl_join(args, ", ") + ")"
+    }
+
+    // 成员访问（io.println 等）
+    if kind == "Member" {
+        let obj = nl_lowerExpression(expr.object)
+        // B7-02 FIX: AST Member 节点属性字段名是 property，不是 name
+        let name = expr.property
+        // io.println → tll_io_println
+        if obj == "io" && name == "println" { return "tll_io_println" }
+        if obj == "io" && name == "print" { return "tll_io_print" }
+        // B.9: Array length property (int -> TLLValue)
+        if name == "length" { return "tll_int(" + obj + ".as.array->length)" }
+        // 默认：obj_name（C 中没有成员访问，用函数名拼接）
+        return obj + "_" + name
+    }
+
+    // B.9/B.10: 索引访问（读）
+    // Array: arr[0] -> array_get(arr.as.array, 0)
+    // Map:   m["key"] -> map_get(m.as.map, "key")
+    if kind == "Index" {
+        let obj = nl_lowerExpression(expr.object)
+        let idxExpr = expr.index
+        // B.10: Map index with string literal key
+        if idxExpr.kind == "String" {
+            let keyStr = idxExpr.value
+            return "map_get(" + obj + ".as.map, \"" + keyStr + "\")"
+        }
+        // Array index with integer
+        let idx = nl_lowerExpression(idxExpr)
+        return "array_get(" + obj + ".as.array, " + idx + ".as.integer)"
+    }
+
+    // B.9: Array literal - only supported in Let/Const statements
+    // (MSVC doesn't support C99 compound literals, so handled in nl_lowerStatement)
+    if kind == "Array" {
+        return "NULL /* array literal only in let/const */"
+    }
+
+    // B.10: Map literal - only supported in Let/Const statements
+    // (same MSVC compound literal limitation as Array)
+    if kind == "Map" {
+        return "NULL /* map literal only in let/const */"
+    }
+
+    // 默认：返回空
+    return "NULL /* unknown expr: " + kind + " */"
+}
+
+// ============ Statement Lowering ============
+fn nl_lowerStatement(stmt: map) -> void {
+    let kind = stmt.kind
+
+    // let / const 声明
+    if kind == "Let" || kind == "Const" {
+        let varType = "TLLValue"
+        if stmt.type != null && stmt.type != "" {
+            varType = nl_convertType(stmt.type)
+        }
+        // B.10: Track local variable for refcount management
+        arrays.push(nl_localVars, stmt.name)
+        // B.9: Array literal special handling - create empty array then push elements
+        // (MSVC doesn't support C99 compound literals (TLLValue[]){...})
+        if stmt.value != null && stmt.value.kind == "Array" {
+            nl_emit(varType + " " + stmt.name + " = tll_array();")
+            let ai = 0
+            while ai < arrays.length(stmt.value.elements) {
+                let elem = nl_lowerExpression(arrays.get(stmt.value.elements, ai))
+                // B.11: Ownership - retain element before array_push (container does not incref)
+                nl_emit("tll_value_incref(" + elem + ");")
+                nl_emit("array_push(" + stmt.name + ".as.array, " + elem + ");")
+                ai = ai + 1
+            }
+            return
+        }
+        // B.10: Map literal special handling - create empty map then set entries
+        if stmt.value != null && stmt.value.kind == "Map" {
+            nl_emit(varType + " " + stmt.name + " = tll_map();")
+            let mi = 0
+            while mi < arrays.length(stmt.value.entries) {
+                let entry = arrays.get(stmt.value.entries, mi)
+                let keyStr = entry.key
+                let valExpr = nl_lowerExpression(entry.value)
+                // B.11: Ownership - retain value before map_set (container does not incref)
+                nl_emit("tll_value_incref(" + valExpr + ");")
+                nl_emit("map_set(" + stmt.name + ".as.map, \"" + keyStr + "\", " + valExpr + ");")
+                mi = mi + 1
+            }
+            return
+        }
+        let initExpr = ""
+        if stmt.value != null {
+            initExpr = " = " + nl_lowerExpression(stmt.value)
+        }
+        nl_emit(varType + " " + stmt.name + initExpr + ";")
+        // P2-01-B11-R1-R2-FIX3: If init expression is assignment with Ident RHS (no temporary ref),
+        // the variable holds a borrow, not an owned ref. Increment refcount to give it
+        // independent ownership so function-exit free() is correct (avoids double-free).
+        if stmt.value != null && stmt.value.kind == "Binary" && stmt.value.operator == "=" && !nl_exprHasTemporaryRef(stmt.value) {
+            nl_emit("tll_value_incref(" + stmt.name + ");")
+        }
+        // P2-01-B11-R1-R2-R3: If init expression is Ident (variable reference),
+        // the new variable shares the same object. Increment refcount so both
+        // variables hold independent ownership (avoids use-after-free when one is reassigned).
+        if stmt.value != null && stmt.value.kind == "Ident" {
+            nl_emit("tll_value_incref(" + stmt.name + ");")
+        }
+        return
+    }
+
+    // 赋值
+    if kind == "Assignment" {
+        let target = nl_lowerExpression(stmt.target)
+        let value = nl_lowerExpression(stmt.value)
+        // P2-01-B11-R1-R2: Use tll_assign() for ownership-safe assignment
+        nl_emit("tll_assign(&" + target + ", " + value + ");")
+        return
+    }
+
+    // return
+    if kind == "Return" {
+        // B.10: Refcount cleanup before return
+        if arrays.length(nl_localVars) > 0 {
+            nl_emit("/* B.10: refcount cleanup before return */")
+        }
+        if stmt.value != null {
+            let value = nl_lowerExpression(stmt.value)
+            // B.11-R1: Save return value to temp variable to avoid double evaluation.
+            // Without this, "return f()" would call f() twice (once for incref, once for return),
+            // and if f() uses a parameter that gets freed between the two calls, it causes use-after-free.
+            nl_emit("TLLValue __tll_retval = " + value + ";")
+            // B.10: Increment refcount of return value (caller will own it)
+            nl_emit("tll_value_incref(__tll_retval);")
+            // B.10: Free all local variables (NOT __tll_retval, caller owns it after incref)
+            let vi = 0
+            while vi < arrays.length(nl_localVars) {
+                nl_emit("tll_value_free(" + arrays.get(nl_localVars, vi) + ");")
+                vi = vi + 1
+            }
+            nl_emit("return __tll_retval;")
+        } else {
+            // B.10: Free all local variables for void return
+            let vi = 0
+            while vi < arrays.length(nl_localVars) {
+                nl_emit("tll_value_free(" + arrays.get(nl_localVars, vi) + ");")
+                vi = vi + 1
+            }
+            nl_emit("return;")
+        }
+        return
+    }
+
+    // if
+    if kind == "If" {
+        let cond = nl_lowerExpression(stmt.condition)
+        nl_emit("if (tll_truthy(" + cond + ")) {")
+        nl_indent = nl_indent + 1
+        // consequent 可能是 Block 节点或单个语句
+        if stmt.consequent.kind == "Block" {
+            let ci = 0
+            while ci < arrays.length(stmt.consequent.statements) {
+                nl_lowerStatement(arrays.get(stmt.consequent.statements, ci))
+                ci = ci + 1
+            }
+        } else {
+            nl_lowerStatement(stmt.consequent)
+        }
+        nl_indent = nl_indent - 1
+        nl_emit("}")
+        if stmt.alternate != null {
+            nl_emit("else {")
+            nl_indent = nl_indent + 1
+            if stmt.alternate.kind == "Block" {
+                let cj = 0
+                while cj < arrays.length(stmt.alternate.statements) {
+                    nl_lowerStatement(arrays.get(stmt.alternate.statements, cj))
+                    cj = cj + 1
+                }
+            } else {
+                nl_lowerStatement(stmt.alternate)
+            }
+            nl_indent = nl_indent - 1
+            nl_emit("}")
+        }
+        return
+    }
+
+    // while
+    if kind == "While" {
+        let cond = nl_lowerExpression(stmt.condition)
+        nl_emit("while (tll_truthy(" + cond + ")) {")
+        nl_indent = nl_indent + 1
+        // body 可能是 Block 节点或单个语句
+        if stmt.body.kind == "Block" {
+            let wi = 0
+            while wi < arrays.length(stmt.body.statements) {
+                nl_lowerStatement(arrays.get(stmt.body.statements, wi))
+                wi = wi + 1
+            }
+        } else {
+            nl_lowerStatement(stmt.body)
+        }
+        nl_indent = nl_indent - 1
+        nl_emit("}")
+        return
+    }
+
+    // 表达式语句
+    if kind == "ExpressionStatement" {
+        let innerExpr = stmt.expression
+        // P2-01-B11-R1-R2 Blocker 1: Assignment expression result ownership closure.
+        // tll_assign() returns new_value with refcount retained (incref inside).
+        // If RHS is a temporary expression (literal, function call, etc.), the return
+        // value owns the temporary reference and MUST be released to avoid leak.
+        // If RHS is a variable reference (Ident), the return value is a borrow (not own),
+        // so we must NOT release it (would cause UAF for x=x self-assignment).
+        if innerExpr.kind == "Binary" && innerExpr.operator == "=" {
+            let assignExpr = nl_lowerExpression(innerExpr)
+            // P2-01-B11-R1-R2-FIX3: recursively check if assignment carries temporary ref
+            if nl_exprHasTemporaryRef(innerExpr) {
+                nl_emit("{")
+                nl_emit("    TLLValue __tll_assign_result = " + assignExpr + ";")
+                nl_emit("    tll_value_free(__tll_assign_result);")
+                nl_emit("}")
+            } else {
+                nl_emit(assignExpr + ";")
+            }
+        } else {
+            let expr = nl_lowerExpression(innerExpr)
+            nl_emit(expr + ";")
+        }
+        return
+    }
+
+    // 函数声明（顶层函数在 lowerFunction 中处理）
+    if kind == "Fn" {
+        return
+    }
+
+    // 默认：注释
+    nl_emit("/* unknown stmt: " + kind + " */")
+}
+
+// ============ Function Lowering ============
+fn nl_lowerFunction(fnDecl: map) -> void {
+    let fnName = fnDecl.name
+    if fnName == "main" { fnName = "tll_main" }
+
+    // 返回类型（TypeRef 节点，取 .name）
+    let returnType = "TLLValue"
+    if fnDecl.returnType != null && fnDecl.returnType.name != null {
+        returnType = nl_convertType(fnDecl.returnType.name)
+    }
+
+    // 参数（param.type 是 TypeRef 节点，取 .name）
+    let params: list = []
+    let i = 0
+    while i < arrays.length(fnDecl.params) {
+        let param = arrays.get(fnDecl.params, i)
+        let paramType = "TLLValue"
+        if param.type != null && param.type.name != null {
+            paramType = nl_convertType(param.type.name)
+        }
+        arrays.push(params, paramType + " " + param.name)
+        i = i + 1
+    }
+    if arrays.length(params) == 0 {
+        arrays.push(params, "void")
+    }
+
+    // 函数签名
+    nl_emit(returnType + " " + fnName + "(" + nl_join(params, ", ") + ") {")
+    nl_indent = nl_indent + 1
+
+    // B.10: Reset local variable tracking for refcount management
+    nl_localVars = []
+
+    // B.11-R1: Register function parameters in ownership tracking
+    // Parameters are callee-owned for call lifetime and must be released at function exit,
+    // matching Bytecode VM behavior (do_call stores args in locals, free_frame releases them).
+    let pi = 0
+    while pi < arrays.length(fnDecl.params) {
+        let param = arrays.get(fnDecl.params, pi)
+        arrays.push(nl_localVars, param.name)
+        pi = pi + 1
+    }
+
+    // 函数体（可能是 Block 节点，也可能直接是语句列表）
+    let body = fnDecl.body
+    let bodyStmts: list = []
+    if body != null {
+        if body.kind == "Block" {
+            bodyStmts = body.statements
+        } else {
+            // 假设直接是语句列表
+            bodyStmts = body
+        }
+    }
+    let i = 0
+    while i < arrays.length(bodyStmts) {
+        nl_lowerStatement(arrays.get(bodyStmts, i))
+        i = i + 1
+    }
+
+    // B.10: Free all local variables at function end (refcount management)
+    // Only if function doesn't end with explicit return (return handles its own cleanup)
+    let hasReturn = false
+    if arrays.length(bodyStmts) > 0 {
+        let lastStmt = arrays.get(bodyStmts, arrays.length(bodyStmts) - 1)
+        if lastStmt.kind == "Return" { hasReturn = true }
+    }
+    if hasReturn == false && arrays.length(nl_localVars) > 0 {
+        nl_emit("/* B.10: refcount cleanup */")
+        let vi = 0
+        while vi < arrays.length(nl_localVars) {
+            nl_emit("tll_value_free(" + arrays.get(nl_localVars, vi) + ");")
+            vi = vi + 1
+        }
+    }
+
+    nl_indent = nl_indent - 1
+    nl_emit("}")
+    nl_emit("")
+
+    nl_functionCount = nl_functionCount + 1
+}
+
+// ============ Main Lowering Entry ============
+export fn lowerToC(ast: map) -> string {
+    nl_output = []
+    nl_indent = 0
+    nl_functionCount = 0
+
+    // 头文件
+    nl_emit("#include <stdio.h>")
+    nl_emit("#include <stdlib.h>")
+    nl_emit("#include <string.h>")
+    nl_emit("#include \"tll_native.h\"")
+    nl_emit("")
+
+    // 前向声明
+    nl_emit("/* Forward declarations */")
+    let stmts = ast.statements
+    let i = 0
+    while i < arrays.length(stmts) {
+        let stmt = arrays.get(stmts, i)
+        if stmt.kind == "Fn" {
+            let fnName = stmt.name
+            if fnName == "main" { fnName = "tll_main" }
+            let returnType = "TLLValue"
+            if stmt.returnType != null && stmt.returnType.name != null {
+                returnType = nl_convertType(stmt.returnType.name)
+            }
+            // 参数
+            let paramStr = "void"
+            if arrays.length(stmt.params) > 0 {
+                let plist: list = []
+                let pi = 0
+                while pi < arrays.length(stmt.params) {
+                    let p = arrays.get(stmt.params, pi)
+                    let ptype = "TLLValue"
+                    if p.type != null && p.type.name != null {
+                        ptype = nl_convertType(p.type.name)
+                    }
+                    arrays.push(plist, ptype + " " + p.name)
+                    pi = pi + 1
+                }
+                paramStr = nl_join(plist, ", ")
+            }
+            nl_emit(returnType + " " + fnName + "(" + paramStr + ");")
+        }
+        i = i + 1
+    }
+    nl_emit("")
+
+    // 函数定义
+    i = 0
+    while i < arrays.length(stmts) {
+        let stmt = arrays.get(stmts, i)
+        if stmt.kind == "Fn" {
+            nl_lowerFunction(stmt)
+        }
+        i = i + 1
+    }
+
+    // C main 函数（调用 TLL main）
+    // B7 语义对齐：TLL main 的返回值不作为进程 exit code（与 Bytecode VM 一致）
+    // 进程 exit code 应由 process.exit() 控制，当前 Native Target 暂不支持
+    nl_emit("/* C entry point */")
+    nl_emit("int main(int argc, char *argv[]) {")
+    nl_indent = nl_indent + 1
+    nl_emit("tll_native_init();")
+    nl_emit("tll_main();")
+    nl_emit("tll_native_cleanup();")
+    nl_emit("return 0;")
+    nl_indent = nl_indent - 1
+    nl_emit("}")
+
+    // 连接输出
+    let result = ""
+    i = 0
+    while i < arrays.length(nl_output) {
+        result = result + arrays.get(nl_output, i) + "\n"
+        i = i + 1
+    }
+
+    return result
+}

@@ -1,0 +1,35 @@
+// VM parity regression: value-position short-circuit operators.
+// These lower to OP_MOV; the pure TLL VM once lacked that opcode, so && and ||
+// silently produced stale register values. Assertions below pin the results so
+// both engines must agree.
+fn main() -> void {
+    let t = true
+    let f = false
+
+    if (t && t) != true { throw "t && t should be true" }
+    if (t && f) != false { throw "t && f should be false" }
+    if (f && t) != false { throw "f && t should be false" }
+    if (f || t) != true { throw "f || t should be true" }
+    if (f || f) != false { throw "f || f should be false" }
+
+    let yes = t ? "y" : "n"
+    if yes != "y" { throw "ternary true branch broken: " + yes }
+    let no = f ? "y" : "n"
+    if no != "n" { throw "ternary false branch broken: " + no }
+
+    let missing: any = null
+    let fallback = missing ?? "default"
+    if fallback != "default" { throw "?? did not fall back: " + convert.toString(fallback) }
+    let present: any = "value"
+    let kept = present ?? "default"
+    if kept != "value" { throw "?? replaced a present value: " + convert.toString(kept) }
+
+    // Guards are the shape most real code uses.
+    let s: any = "abc"
+    if !(s != null && s != "") { throw "string guard should hold" }
+    let empty: any = null
+    if empty != null && empty != "" { throw "null guard should not hold" }
+
+    io.println("DUAL_VM_PARITY_PASS")
+}
+

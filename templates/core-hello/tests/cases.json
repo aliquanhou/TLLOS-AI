@@ -1,0 +1,11 @@
+{
+  "cases": [
+    {
+      "name": "prints the greeting and exits 0",
+      "args": [],
+      "stdout": ["Hello from TLL OS!"],
+      "stderr": [],
+      "exit": 0
+    }
+  ]
+}

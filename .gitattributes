@@ -1,0 +1,14 @@
+# TLL bytecode artifacts are compared and hashed byte-for-byte (compatibility
+# matrix, parity gates). Never let Git rewrite their line endings: with
+# core.autocrlf=true a CRLF checkout changes the SHA256 and breaks the gates.
+*.tllbc binary
+
+# Shell scripts must keep LF even on Windows checkouts.
+*.sh text eol=lf
+
+# Windows batch files must be CRLF. cmd.exe lexes a batch file line by line;
+# with LF-only content a clean clone mis-parses REM blocks and goto labels.
+# Same finding as foundation/tllos-kernel 3df3ae5, verified on a clean clone:
+# the LF copy happened to run, which is luck, not a contract.
+*.bat text eol=crlf
+*.cmd text eol=crlf

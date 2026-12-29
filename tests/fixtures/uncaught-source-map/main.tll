@@ -1,0 +1,16 @@
+// Fixture for scripts/verify-dual-vm.ps1: an uncaught structured error.
+// The gate asserts that the uncaught diagnostic names this file and the throw line.
+from "../../../stdlib/errors" import create
+
+fn leaf() -> void {
+    throw create("FixtureError", "uncaught fixture", "FX-E-001")
+}
+
+fn bridge() -> void {
+    leaf()
+}
+
+fn main() -> void {
+    bridge()
+}
+

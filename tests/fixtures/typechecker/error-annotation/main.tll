@@ -1,0 +1,8 @@
+// Negative control: an annotation that provably contradicts its initializer
+// must be reported. `str` cannot hold a list.
+
+fn main() -> void {
+    let s: str = [1, 2]
+    io.println(s)
+}
+

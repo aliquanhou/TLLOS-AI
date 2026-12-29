@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "name": "data-database",
+  "version": "0.1.0",
+  "description": "SQLite application: versioned migrations, seed data, parameterised queries and persistence tests.",
+  "template_id": "data-database",
+  "template_version": "0.1.0",
+  "minimum_tllos_version": "0.1.0",
+  "entry": "src/main.tll",
+  "sources": [
+    "src/main.tll",
+    "src/migrations.tll",
+    "vendor/db.tll"
+  ],
+  "tests": [
+    "tests/unit/migrations.test.tll",
+    "tests/unit/repository.test.tll"
+  ],
+  "dependencies": [],
+  "targets": [
+    "bytecode"
+  ],
+  "build": {
+    "script_windows": "scripts/build.ps1",
+    "script_posix": "scripts/build.sh",
+    "out_dir": "build"
+  },
+  "artifacts": [
+    "build/app.tllbc"
+  ]
+}

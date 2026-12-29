@@ -1,0 +1,19 @@
+// Unit tests for geometry.tll.
+
+from "../../src/geometry" import rectArea, rectPerimeter
+
+fn check(what: string, actual: int, expected: int) {
+    if actual != expected {
+        io.eprintln("FAIL - " + what + ": expected [" + convert.toString(expected) + "] got [" + convert.toString(actual) + "]")
+        process.exit(1)
+    }
+    io.println("ok - " + what)
+}
+
+fn main() {
+    check("area 3x4", rectArea(3, 4), 12)
+    check("area 0x9", rectArea(0, 9), 0)
+    check("negative width rejected", rectArea(-1, 4), -1)
+    check("perimeter 3x4", rectPerimeter(3, 4), 14)
+    check("negative height rejected", rectPerimeter(3, -4), -1)
+}

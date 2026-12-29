@@ -1,0 +1,49 @@
+// Structural tests over the migration list. Cheap, and they catch the two
+// mistakes that actually hurt: duplicate names and an out-of-order history.
+
+from "../../src/migrations" import migrations, seedNotes
+
+fn fail(what: string, detail: string) {
+    io.eprintln("FAIL - " + what + ": " + detail)
+    process.exit(1)
+}
+
+fn main() {
+    let list = migrations()
+    if arrays.length(list) < 1 {
+        fail("migrations non-empty", "the list is empty")
+    }
+    io.println("ok - migrations list is not empty")
+
+    let i = 0
+    while i < arrays.length(list) {
+        let m = list[i]
+        if m["name"] == null or m["name"] == "" {
+            fail("migration has a name", "entry " + convert.toString(i) + " has no name")
+        }
+        if m["sql"] == null or m["sql"] == "" {
+            fail("migration has sql", "entry " + convert.toString(i) + " has no sql")
+        }
+        i = i + 1
+    }
+    io.println("ok - every migration has a name and sql")
+
+    i = 0
+    while i < arrays.length(list) {
+        let j = i + 1
+        while j < arrays.length(list) {
+            if list[i]["name"] == list[j]["name"] {
+                fail("migration names are unique", "duplicate: " + list[i]["name"])
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+    io.println("ok - migration names are unique")
+
+    let seeds = seedNotes()
+    if arrays.length(seeds) < 1 {
+        fail("seed rows exist", "seedNotes() is empty")
+    }
+    io.println("ok - seed rows exist")
+}

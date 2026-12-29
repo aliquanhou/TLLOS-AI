@@ -1,0 +1,10 @@
+// Negative control: wrong argument count must still be reported.
+
+fn one(a: int) -> int {
+    return a
+}
+
+fn main() -> void {
+    io.println(convert.toString(one(1, 2)))
+}
+

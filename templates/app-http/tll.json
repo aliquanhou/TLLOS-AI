@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "name": "app-http",
+  "version": "0.1.0",
+  "description": "JSON API server: router, query parameters, status codes and a live-socket test.",
+  "template_id": "app-http",
+  "template_version": "0.1.0",
+  "minimum_tllos_version": "0.1.0",
+  "entry": "src/main.tll",
+  "sources": [
+    "src/main.tll",
+    "src/routes.tll",
+    "vendor/httpd.tll"
+  ],
+  "tests": [
+    "tests/unit/routes.test.tll"
+  ],
+  "dependencies": [],
+  "targets": [
+    "bytecode"
+  ],
+  "build": {
+    "script_windows": "scripts/build.ps1",
+    "script_posix": "scripts/build.sh",
+    "out_dir": "build"
+  },
+  "artifacts": [
+    "build/app.tllbc"
+  ]
+}

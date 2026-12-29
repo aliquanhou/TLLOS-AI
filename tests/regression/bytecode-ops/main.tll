@@ -1,0 +1,76 @@
+// Bytecode-op parity regression: bitwise family (46-53), try/catch/finally
+// boundaries (61/62) and the coroutine family (54-59).
+// Every check prints a deterministic line, so the dual-engine gate can compare
+// stdout byte for byte instead of trusting either engine in isolation.
+fn catchAndFinally(flag: bool) -> string {
+    try {
+        if flag { throw "flagged" }
+        return "body-ok"
+    } catch e {
+        return "caught:" + convert.toString(e)
+    } finally {
+        io.println("finally flag=" + convert.toString(flag))
+    }
+}
+
+fn escapesFinally() -> string {
+    try {
+        throw "escapes"
+    } finally {
+        io.println("finally-escapes-ran")
+    }
+    return "should-not-print"
+}
+
+fn worker(id: int) -> void {
+    io.println("worker-start " + convert.toString(id))
+    coroutine.yield()
+    io.println("worker-resume " + convert.toString(id))
+}
+
+fn sleeper() -> void {
+    io.println("sleeper-enter")
+    coroutine.sleep(1)
+    io.println("sleeper-should-not-print")
+}
+
+fn main() -> void {
+    // ---- bitwise ----
+    let a = 240
+    let b = 15
+    io.println("band=" + convert.toString(a & b))
+    io.println("bor=" + convert.toString(a | b))
+    io.println("bxor=" + convert.toString(a ^ b))
+    io.println("bnot=" + convert.toString(~a))
+    io.println("shl=" + convert.toString(1 << 10))
+    io.println("shr=" + convert.toString(1024 >> 3))
+    io.println("shr-negative=" + convert.toString((0 - 16) >> 1))
+    io.println("shift-mask=" + convert.toString(1 << 64))
+    a &= 63
+    io.println("band-assign=" + convert.toString(a))
+    a |= 64
+    io.println("bor-assign=" + convert.toString(a))
+    a ^= 3
+    io.println("bxor-assign=" + convert.toString(a))
+
+    // ---- try / catch / finally ----
+    io.println("c1=" + catchAndFinally(true))
+    io.println("c2=" + catchAndFinally(false))
+    try {
+        escapesFinally()
+        io.println("escaped-without-throw")
+    } catch e {
+        io.println("outer-caught:" + convert.toString(e))
+    }
+
+    // ---- coroutines ----
+    coroutine.spawn(worker, 1)
+    coroutine.spawn(worker, 2)
+    io.println("main-running")
+    coroutine.yield()
+    io.println("main-after-yield")
+    coroutine.spawn(sleeper)
+    coroutine.yield()
+    io.println("main-done")
+}
+

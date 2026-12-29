@@ -1,0 +1,65 @@
+{
+  "cases": [
+    {
+      "name": "greet with a name",
+      "args": ["greet", "Ada"],
+      "stdout": ["Hello, Ada!"],
+      "stderr": [],
+      "exit": 0
+    },
+    {
+      "name": "sum two integers",
+      "args": ["sum", "2", "3"],
+      "stdout": ["5"],
+      "stderr": [],
+      "exit": 0
+    },
+    {
+      "name": "sum with a negative operand",
+      "args": ["sum", "-7", "2"],
+      "stdout": ["-5"],
+      "stderr": [],
+      "exit": 0
+    },
+    {
+      "name": "--help prints usage and exits 0",
+      "args": ["--help"],
+      "stdout": [
+        "Usage: core-cli <command> [args]",
+        "Commands:",
+        "  greet <name>   print a greeting",
+        "  sum <a> <b>    add two integers",
+        "  --help         show this text"
+      ],
+      "stderr": [],
+      "exit": 0
+    },
+    {
+      "name": "greet without a name exits 1",
+      "args": ["greet"],
+      "stdout": [
+        "Usage: core-cli <command> [args]",
+        "Commands:",
+        "  greet <name>   print a greeting",
+        "  sum <a> <b>    add two integers",
+        "  --help         show this text"
+      ],
+      "stderr": ["error: greet needs a name"],
+      "exit": 1
+    },
+    {
+      "name": "sum rejects a non-integer and exits 1",
+      "args": ["sum", "2", "x"],
+      "stdout": [],
+      "stderr": ["error: sum needs two integers, got [2] [x]"],
+      "exit": 1
+    },
+    {
+      "name": "unknown command exits 2",
+      "args": ["bogus"],
+      "stdout": [],
+      "stderr": ["error: unknown command [bogus]"],
+      "exit": 2
+    }
+  ]
+}

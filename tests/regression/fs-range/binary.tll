@@ -1,0 +1,21 @@
+// fs.readRange / fs.readTail on a binary fixture.
+//
+// A TLL string is a C string, so a range that contains a NUL byte cannot be
+// represented: the read must refuse with a named error instead of silently
+// truncating. The fixture is written by the gate (scripts/verify-fs-range.ps1)
+// because .tll source cannot express a NUL byte.
+//
+// Fixture: fsrange/bin.dat = "AB" 0x00 "CD"  (5 bytes)
+
+fn line(tag: string, r: map) -> void {
+    io.println(tag + "|" + convert.toString(r["ok"]) + "|" + convert.toString(r["offset"]) + "|" + convert.toString(r["length"]) + "|" + convert.toString(r["size"]) + "|" + convert.toString(r["error"]) + "|" + convert.toString(r["data"]))
+}
+
+fn main() -> void {
+    line("nul-prefix", fs.readRange("fsrange/bin.dat", 0, 2))
+    line("nul-range", fs.readRange("fsrange/bin.dat", 0, 4))
+    line("nul-after", fs.readRange("fsrange/bin.dat", 3, 2))
+    line("nul-tail", fs.readTail("fsrange/bin.dat", 4))
+    io.println("FS_RANGE_BINARY_DONE")
+}
+

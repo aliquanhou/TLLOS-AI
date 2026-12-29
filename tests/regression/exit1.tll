@@ -1,0 +1,9 @@
+from "../../stdlib/errors" import create
+
+fn leaf() -> void {
+    throw create("RangeError", "outside allowed range", "TLL-E-RANGE")
+}
+fn middle() -> void { leaf() }
+fn top() -> void { middle() }
+
+top()

@@ -1,0 +1,1817 @@
+{
+  "version": "1.4.0",
+  "generated": true,
+  "generator": "scripts/gen-host-abi.js",
+  "registry_source": "spec/BUILTINS.json",
+  "c_module_alias": {
+    "io_stderr": "io",
+    "crypto_ext": "crypto"
+  },
+  "c_module_alias_note": "io_stderr 组在 C 注释里写作 io.，crypto_ext 组写作 crypto.（历史命名，改 C 会动冻结区，所以登记别名而不是改名）",
+  "description": "TLL OS Host ABI Specification - The boundary between TLL Language Core and Host Platform",
+  "principle": "Host ABI provides OS-level capabilities. Language-level computation (strings, arrays, math, json, convert) is stdlib, implemented in C for bootstrap but semantically pure-TLL.",
+  "invariants": [
+    "每一条 host 内建都必须在本文档里有一行；一条不准少，一条不准多（由 host abi 门禁双向校验）。",
+    "参数类型、返回类型只许照抄 spec/BUILTINS.json，禁止在这里另立一套口径。",
+    "C 侧签名证据是从 host/c/*.c 的派发注释里逐字摘的，门禁会回到原文核对该行是否真的写着这句话。",
+    "证据缺的行不假装有证据：记在 signature_evidence_missing 里，只许减不许增。"
+  ],
+  "groups": [
+    {
+      "module": "io",
+      "description": null,
+      "functions": [
+        {
+          "index": 0,
+          "name": "println",
+          "params": [
+            "any"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 504,
+              "text": "println"
+            },
+            {
+              "file": "host/c/ffi_builtin.c",
+              "line": 236,
+              "text": "Call based on arg count"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 1,
+          "name": "print",
+          "params": [
+            "any"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 509,
+              "text": "print"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 2,
+          "name": "readLine",
+          "params": [
+            "string?"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 513,
+              "text": "readLine"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    },
+    {
+      "module": "fs",
+      "description": null,
+      "functions": [
+        {
+          "index": 79,
+          "name": "readFile",
+          "params": [
+            "string"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1072,
+              "text": "readFile"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 80,
+          "name": "writeFile",
+          "params": [
+            "string",
+            "string"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1089,
+              "text": "writeFile"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 81,
+          "name": "appendFile",
+          "params": [
+            "string",
+            "string"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1098,
+              "text": "appendFile"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 82,
+          "name": "exists",
+          "params": [
+            "string"
+          ],
+          "returns": "bool",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1107,
+              "text": "exists"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 83,
+          "name": "mkdir",
+          "params": [
+            "string"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1111,
+              "text": "mkdir"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 84,
+          "name": "remove",
+          "params": [
+            "string"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1119,
+              "text": "remove"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 85,
+          "name": "listDir",
+          "params": [
+            "string"
+          ],
+          "returns": "array<string>",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1121,
+              "text": "listDir"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 86,
+          "name": "isFile",
+          "params": [
+            "string"
+          ],
+          "returns": "bool",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1148,
+              "text": "isFile"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 87,
+          "name": "isDir",
+          "params": [
+            "string"
+          ],
+          "returns": "bool",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1152,
+              "text": "isDir"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 88,
+          "name": "fileSize",
+          "params": [
+            "string"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1156,
+              "text": "fileSize"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 89,
+          "name": "copyFile",
+          "params": [
+            "string",
+            "string"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1161,
+              "text": "copyFile"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 90,
+          "name": "rename",
+          "params": [
+            "string",
+            "string"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1175,
+              "text": "rename"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 223,
+          "name": "readRange",
+          "params": [
+            "string",
+            "int",
+            "int"
+          ],
+          "returns": "any",
+          "params_named": null,
+          "c_evidence": [],
+          "c_evidence_kind": "comment",
+          "c_comment": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1188,
+              "text": "fs.readRange(path, offset, length) -> {ok, data, offset, length, size, error}"
+            }
+          ]
+        },
+        {
+          "index": 224,
+          "name": "readTail",
+          "params": [
+            "string",
+            "int"
+          ],
+          "returns": "any",
+          "params_named": null,
+          "c_evidence": [],
+          "c_evidence_kind": "comment",
+          "c_comment": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1189,
+              "text": "fs.readTail(path, maxBytes)        -> same shape, anchored at the end"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "http",
+      "description": null,
+      "functions": [
+        {
+          "index": 91,
+          "name": "get",
+          "params": [
+            "string"
+          ],
+          "returns": "map",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1347,
+              "text": "http.get / http.post / http.request"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 92,
+          "name": "post",
+          "params": [
+            "string",
+            "string"
+          ],
+          "returns": "map",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1347,
+              "text": "http.get / http.post / http.request"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 93,
+          "name": "request",
+          "params": [
+            "map"
+          ],
+          "returns": "map",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1347,
+              "text": "http.get / http.post / http.request"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 94,
+          "name": "serve",
+          "params": [
+            "string",
+            "fn"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1441,
+              "text": "http.serve(addr, handler) - basic HTTP server (P0-4 dogfood)"
+            },
+            {
+              "file": "host/c/builtin.c",
+              "line": 1518,
+              "text": "http.serve - Linux implementation"
+            },
+            {
+              "file": "host/c/builtin.c",
+              "line": 1607,
+              "text": "http.serve - Linux implementation"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 95,
+          "name": "encodeURI",
+          "params": [
+            "string"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1568,
+              "text": "http.encodeURI"
+            },
+            {
+              "file": "host/c/builtin.c",
+              "line": 1660,
+              "text": "http.encodeURI"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 96,
+          "name": "decodeURI",
+          "params": [
+            "string"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1583,
+              "text": "http.decodeURI"
+            },
+            {
+              "file": "host/c/builtin.c",
+              "line": 1675,
+              "text": "http.decodeURI"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 97,
+          "name": "parseJSON",
+          "params": [
+            "string"
+          ],
+          "returns": "map",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1601,
+              "text": "http.parseJSON"
+            },
+            {
+              "file": "host/c/builtin.c",
+              "line": 1693,
+              "text": "http.parseJSON"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    },
+    {
+      "module": "process",
+      "description": null,
+      "functions": [
+        {
+          "index": 120,
+          "name": "exit",
+          "params": [
+            "int?"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1709,
+              "text": "process.exit(code)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 121,
+          "name": "argv",
+          "params": [],
+          "returns": "array<string>",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1715,
+              "text": "process.argv -> array of strings"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 122,
+          "name": "env",
+          "params": [],
+          "returns": "map<string,string>",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1722,
+              "text": "process.env -> map of environment variables"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 127,
+          "name": "cwd",
+          "params": [],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1795,
+              "text": "process.cwd() -> string"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 128,
+          "name": "chdir",
+          "params": [
+            "string"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1800,
+              "text": "process.chdir(path) -> void"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 131,
+          "name": "platform",
+          "params": [],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1805,
+              "text": "process.platform() -> string"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    },
+    {
+      "module": "time",
+      "description": null,
+      "functions": [
+        {
+          "index": 123,
+          "name": "now",
+          "params": [],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1753,
+              "text": "time.now() -> int (unix seconds)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 124,
+          "name": "nowMs",
+          "params": [],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1756,
+              "text": "time.nowMs() -> int (unix milliseconds)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 125,
+          "name": "sleep",
+          "params": [
+            "int"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1773,
+              "text": "time.sleep(ms) -> void"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 126,
+          "name": "date",
+          "params": [],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1784,
+              "text": "time.date() -> string (YYYY-MM-DD HH:MM:SS)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    },
+    {
+      "module": "io_stderr",
+      "description": null,
+      "functions": [
+        {
+          "index": 129,
+          "name": "eprint",
+          "params": [
+            "any"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1816,
+              "text": "io.eprint(value) -> void (stderr)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 130,
+          "name": "eprintln",
+          "params": [
+            "any"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1820,
+              "text": "io.eprintln(value) -> void (stderr)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    },
+    {
+      "module": "tcp",
+      "description": null,
+      "functions": [
+        {
+          "index": 133,
+          "name": "listen",
+          "params": [
+            "string",
+            "int"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1857,
+              "text": "tcp.listen(host, port) -> server_fd (int)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 134,
+          "name": "accept",
+          "params": [
+            "int"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1876,
+              "text": "tcp.accept(server_fd) -> client_fd (int), blocking"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 135,
+          "name": "connect",
+          "params": [
+            "string",
+            "int"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1887,
+              "text": "tcp.connect(host, port) -> socket_fd (int)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 136,
+          "name": "send",
+          "params": [
+            "int",
+            "string"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1903,
+              "text": "tcp.send(socket_fd, data) -> bytes sent (int)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 137,
+          "name": "recv",
+          "params": [
+            "int",
+            "int"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1913,
+              "text": "tcp.recv(socket_fd, max_bytes) -> data (string), blocking"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 138,
+          "name": "close",
+          "params": [
+            "int"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1929,
+              "text": "tcp.close(socket_fd) -> void"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 139,
+          "name": "setTimeout",
+          "params": [
+            "int",
+            "int"
+          ],
+          "returns": "bool",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1936,
+              "text": "tcp.setTimeout(socket_fd, ms) -> bool"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 140,
+          "name": "tryAccept",
+          "params": [
+            "int",
+            "int"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1956,
+              "text": "tcp.tryAccept(server_fd, timeout_ms) -> client_fd or -1"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 141,
+          "name": "select",
+          "params": [
+            "array<int>",
+            "int"
+          ],
+          "returns": "array<int>",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 1978,
+              "text": "tcp.select(fd_list, timeout_ms) -> list of ready fds"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 142,
+          "name": "tryRecv",
+          "params": [
+            "int",
+            "int"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 2021,
+              "text": "tcp.tryRecv(fd, max_bytes) -> string, non-blocking (\"\" if would block)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 143,
+          "name": "trySend",
+          "params": [
+            "int",
+            "string"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 2046,
+              "text": "tcp.trySend(fd, data) -> int bytes sent, -1 if would block"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 221,
+          "name": "connectNonBlocking",
+          "params": [
+            "string",
+            "int"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 2067,
+              "text": "tcp.connectNonBlocking(host, port) -> fd (non-blocking connect in progress)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 222,
+          "name": "getSocketError",
+          "params": [
+            "int"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 2124,
+              "text": "tcp.getSocketError(fd) -> int (0=connected, !=0=error code, -1=getsockopt itself failed)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    },
+    {
+      "module": "coroutine",
+      "description": null,
+      "functions": [
+        {
+          "index": 144,
+          "name": "wakeChannel",
+          "params": [
+            "map"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/builtin.c",
+              "line": 2137,
+              "text": "coroutine.wakeChannel(channelMap) -> int number woken"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    },
+    {
+      "module": "sqlite",
+      "description": null,
+      "functions": [
+        {
+          "index": 150,
+          "name": "open",
+          "params": [
+            "string"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/sqlite_builtin.c",
+              "line": 72,
+              "text": "sqlite.open(path)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 151,
+          "name": "close",
+          "params": [
+            "int"
+          ],
+          "returns": "void",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/sqlite_builtin.c",
+              "line": 90,
+              "text": "sqlite.close(db)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 152,
+          "name": "exec",
+          "params": [
+            "int",
+            "string"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/sqlite_builtin.c",
+              "line": 96,
+              "text": "sqlite.exec(db, sql) -> changes count"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 153,
+          "name": "query",
+          "params": [
+            "int",
+            "string"
+          ],
+          "returns": "array<map>",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/sqlite_builtin.c",
+              "line": 111,
+              "text": "sqlite.query(db, sql) -> array of maps"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 154,
+          "name": "lastInsertRowid",
+          "params": [
+            "int"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/sqlite_builtin.c",
+              "line": 157,
+              "text": "sqlite.lastInsertRowid(db)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 155,
+          "name": "changes",
+          "params": [
+            "int"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/sqlite_builtin.c",
+              "line": 163,
+              "text": "sqlite.changes(db)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 156,
+          "name": "version",
+          "params": [],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/sqlite_builtin.c",
+              "line": 169,
+              "text": "sqlite.version()"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 157,
+          "name": "tableExists",
+          "params": [
+            "int",
+            "string"
+          ],
+          "returns": "bool",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/sqlite_builtin.c",
+              "line": 173,
+              "text": "sqlite.tableExists(db, name)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 158,
+          "name": "columns",
+          "params": [
+            "int",
+            "string"
+          ],
+          "returns": "array<string>",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/sqlite_builtin.c",
+              "line": 186,
+              "text": "sqlite.columns(db, table) -> array of strings"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    },
+    {
+      "module": "crypto_ext",
+      "description": null,
+      "functions": [
+        {
+          "index": 160,
+          "name": "secureRandomHex",
+          "params": [
+            "int"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/crypto_builtin.c",
+              "line": 156,
+              "text": "crypto.secureRandomHex(length) -> hex string"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 161,
+          "name": "secureRandomBase64",
+          "params": [
+            "int"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/crypto_builtin.c",
+              "line": 177,
+              "text": "crypto.secureRandomBase64(length) -> base64 string"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 162,
+          "name": "secureRandomInt",
+          "params": [
+            "int",
+            "int"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/crypto_builtin.c",
+              "line": 198,
+              "text": "crypto.secureRandomInt(min, max) -> int [min, max]"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 163,
+          "name": "uuid4",
+          "params": [],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/crypto_builtin.c",
+              "line": 223,
+              "text": "crypto.uuid4() -> UUID v4 string"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 164,
+          "name": "randomHex",
+          "params": [
+            "int"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/crypto_builtin.c",
+              "line": 242,
+              "text": "crypto.randomHex(length) -> non-secure random hex"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 165,
+          "name": "secureRandomBytes",
+          "params": [
+            "int"
+          ],
+          "returns": "array<int>",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/crypto_builtin.c",
+              "line": 260,
+              "text": "crypto.secureRandomBytes(length) -> array of ints (0-255)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 166,
+          "name": "randomBytes",
+          "params": [
+            "int"
+          ],
+          "returns": "array<int>",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/crypto_builtin.c",
+              "line": 279,
+              "text": "crypto.randomBytes(length) -> array of ints (0-255) [formal secure API]"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    },
+    {
+      "module": "password",
+      "description": null,
+      "functions": [
+        {
+          "index": 180,
+          "name": "hash",
+          "params": [
+            "string"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/password_builtin.c",
+              "line": 588,
+              "text": "password.hash(password) -> bcrypt hash (cost=12)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 181,
+          "name": "hashWithCost",
+          "params": [
+            "string",
+            "int"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/password_builtin.c",
+              "line": 603,
+              "text": "password.hashWithCost(password, cost) -> bcrypt hash"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 182,
+          "name": "verify",
+          "params": [
+            "string",
+            "string"
+          ],
+          "returns": "bool",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/password_builtin.c",
+              "line": 621,
+              "text": "password.verify(password, hash) -> bool"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 183,
+          "name": "needsRehash",
+          "params": [
+            "string",
+            "int"
+          ],
+          "returns": "bool",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/password_builtin.c",
+              "line": 635,
+              "text": "password.needsRehash(hash, minCost) -> bool"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 184,
+          "name": "hashInfo",
+          "params": [
+            "string"
+          ],
+          "returns": "map",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/password_builtin.c",
+              "line": 654,
+              "text": "password.hashInfo(hash) -> map {algorithm, cost, valid}"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    },
+    {
+      "module": "hmac",
+      "description": null,
+      "functions": [
+        {
+          "index": 190,
+          "name": "sha256",
+          "params": [
+            "string",
+            "string"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/hmac_builtin.c",
+              "line": 243,
+              "text": "190: hmac.sha256(key, message) -> hex string"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 191,
+          "name": "sha256Raw",
+          "params": [
+            "string",
+            "string"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/hmac_builtin.c",
+              "line": 257,
+              "text": "191: hmac.sha256Raw(key, message) -> base64 string (raw bytes)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 194,
+          "name": "verify",
+          "params": [
+            "string",
+            "string",
+            "string"
+          ],
+          "returns": "bool",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/hmac_builtin.c",
+              "line": 302,
+              "text": "194: hmac.verify(key, message, expectedHex) -> bool (constant-time)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    },
+    {
+      "module": "sha256",
+      "description": null,
+      "functions": [
+        {
+          "index": 192,
+          "name": "hash",
+          "params": [
+            "string"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/hmac_builtin.c",
+              "line": 272,
+              "text": "192: sha256.hash(message) -> hex string"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 193,
+          "name": "hashRaw",
+          "params": [
+            "string"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/hmac_builtin.c",
+              "line": 287,
+              "text": "193: sha256.hashRaw(message) -> hex string (same as hash for now)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    },
+    {
+      "module": "httpc",
+      "description": null,
+      "functions": [
+        {
+          "index": 200,
+          "name": "get",
+          "params": [
+            "string",
+            "map?"
+          ],
+          "returns": "map",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/http_client_builtin.c",
+              "line": 1088,
+              "text": "httpc.get(url, headers?)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 201,
+          "name": "post",
+          "params": [
+            "string",
+            "string",
+            "map?"
+          ],
+          "returns": "map",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/http_client_builtin.c",
+              "line": 1094,
+              "text": "httpc.post(url, body, headers?)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 202,
+          "name": "put",
+          "params": [
+            "string",
+            "string",
+            "map?"
+          ],
+          "returns": "map",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/http_client_builtin.c",
+              "line": 1101,
+              "text": "httpc.put(url, body, headers?)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 203,
+          "name": "delete",
+          "params": [
+            "string",
+            "map?"
+          ],
+          "returns": "map",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/http_client_builtin.c",
+              "line": 1108,
+              "text": "httpc.delete(url, headers?)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 204,
+          "name": "head",
+          "params": [
+            "string",
+            "map?"
+          ],
+          "returns": "map",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/http_client_builtin.c",
+              "line": 1114,
+              "text": "httpc.head(url, headers?)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 205,
+          "name": "patch",
+          "params": [
+            "string",
+            "string",
+            "map?"
+          ],
+          "returns": "map",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/http_client_builtin.c",
+              "line": 1120,
+              "text": "httpc.patch(url, body, headers?)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 206,
+          "name": "request",
+          "params": [
+            "map"
+          ],
+          "returns": "map",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/http_client_builtin.c",
+              "line": 1127,
+              "text": "httpc.request(map) - full control"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 207,
+          "name": "getJson",
+          "params": [
+            "string",
+            "map?"
+          ],
+          "returns": "any",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/http_client_builtin.c",
+              "line": 1159,
+              "text": "httpc.getJson(url, headers?) - returns parsed JSON"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 208,
+          "name": "postJson",
+          "params": [
+            "string",
+            "string",
+            "map?"
+          ],
+          "returns": "any",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/http_client_builtin.c",
+              "line": 1173,
+              "text": "httpc.postJson(url, body, headers?)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 209,
+          "name": "options",
+          "params": [
+            "string",
+            "map?"
+          ],
+          "returns": "map",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/http_client_builtin.c",
+              "line": 1194,
+              "text": "httpc.options(url, headers?)"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    },
+    {
+      "module": "ffi",
+      "description": null,
+      "functions": [
+        {
+          "index": 210,
+          "name": "load",
+          "params": [
+            "string"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/ffi_builtin.c",
+              "line": 288,
+              "text": "→ builtin_ffi_load()"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 211,
+          "name": "symbol",
+          "params": [
+            "int",
+            "string"
+          ],
+          "returns": "int",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/ffi_builtin.c",
+              "line": 289,
+              "text": "→ builtin_ffi_symbol()"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 212,
+          "name": "call",
+          "params": [
+            "int",
+            "array"
+          ],
+          "returns": "any",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/ffi_builtin.c",
+              "line": 290,
+              "text": "→ builtin_ffi_call()"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 213,
+          "name": "cstring",
+          "params": [
+            "int"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/ffi_builtin.c",
+              "line": 291,
+              "text": "→ builtin_ffi_cstring()"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        },
+        {
+          "index": 214,
+          "name": "string",
+          "params": [
+            "int"
+          ],
+          "returns": "string",
+          "params_named": null,
+          "c_evidence": [
+            {
+              "file": "host/c/ffi_builtin.c",
+              "line": 292,
+              "text": "→ builtin_ffi_string()"
+            }
+          ],
+          "c_evidence_kind": "dispatch",
+          "c_comment": []
+        }
+      ]
+    }
+  ],
+  "counts": {
+    "modules": 15,
+    "documented": 91,
+    "with_c_evidence": 91,
+    "dispatch_evidence": 89,
+    "comment_evidence": 2,
+    "signature_evidence_missing": 0
+  },
+  "signature_evidence_missing": [],
+  "name_mismatch": []
+}

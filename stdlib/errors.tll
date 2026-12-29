@@ -1,0 +1,74 @@
+// Structured error helpers for TLL v2 diagnostics.
+// Runtime attaches an innermost-first stack of { function, pc } frames on throw.
+
+export fn create(name: string, message: string, code: any) -> map {
+    return {
+        __tll_error: true,
+        name: name,
+        message: message,
+        code: code,
+        cause: null,
+        stack: []
+    }
+}
+
+export fn createSimple(name: string, message: string) -> map {
+    return create(name, message, null)
+}
+
+export fn createWithCause(name: string, message: string, code: any, cause: any) -> map {
+    let error = create(name, message, code)
+    error.cause = cause
+    return error
+}
+
+export fn isError(value: any) -> bool {
+    if value == null { return false }
+    return value.__tll_error == true
+}
+
+// Bound cause traversal so even a cyclic cause graph cannot recurse forever.
+fn formatAt(error: any, depth: int) -> string {
+    if !isError(error) {
+        return convert.toString(error)
+    }
+
+    let name = error.name
+    if name == null || name == "" { name = "Error" }
+    let message = error.message
+    if message == null { message = "" }
+
+    let output = convert.toString(name)
+    if error.code != null {
+        if error.code != "" {
+            output = output + " [" + convert.toString(error.code) + "]"
+        }
+    }
+    output = output + ": " + convert.toString(message)
+
+    let stack = error.stack
+    let i = 0
+    while i < arrays.length(stack) {
+        let frame = arrays.get(stack, i)
+        output = output + "\n  at " + convert.toString(frame.function)
+        if frame.file != null && frame.file != "" {
+            output = output + " (" + convert.toString(frame.file) + ":" + convert.toString(frame.line) + ":" + convert.toString(frame.column) + ", pc " + convert.toString(frame.pc) + ")"
+        } else {
+            output = output + " (pc " + convert.toString(frame.pc) + ")"
+        }
+        i = i + 1
+    }
+
+    if error.cause != null {
+        if depth >= 8 {
+            output = output + "\nCaused by: ... (cause chain truncated)"
+        } else {
+            output = output + "\nCaused by: " + formatAt(error.cause, depth + 1)
+        }
+    }
+    return output
+}
+
+export fn format(error: any) -> string {
+    return formatAt(error, 0)
+}

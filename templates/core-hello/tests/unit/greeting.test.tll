@@ -1,0 +1,16 @@
+// A test that can fail: change greeting() and this exits 1.
+
+from "../../src/greeting" import greeting
+
+fn check(what: string, actual: string, expected: string) {
+    if actual != expected {
+        io.eprintln("FAIL - " + what + ": expected [" + expected + "] got [" + actual + "]")
+        process.exit(1)
+    }
+    io.println("ok - " + what)
+}
+
+fn main() {
+    check("greeting text", greeting(), "Hello from TLL OS!")
+    io.println("core-hello tests: 1/1 passed")
+}

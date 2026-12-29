@@ -1,0 +1,28 @@
+// main.tll — wires routes.tll onto a real socket.
+//
+// Start: tllvm app.tllbc [port]     (default port 18080)
+// Routes:
+//   GET /health          -> 200 {"status":"ok","service":"app-http"}
+//   GET /hello?name=Ada  -> 200 {"message":"Hello, Ada!"}
+//   GET /hello           -> 400 {"error":"name is required"}
+//   anything else        -> 404
+
+from "../vendor/httpd" import httpd_newRouter, httpd_get, httpd_json, httpd_queryParam, httpd_listen
+from "./routes" import healthPayload, greetingPayload, greetingStatus, parsePort
+
+fn main() {
+    let port = parsePort(process.argv)
+    let router = httpd_newRouter()
+
+    httpd_get(router, "/health", fn(req) {
+        return httpd_json(healthPayload(), 200)
+    })
+
+    httpd_get(router, "/hello", fn(req) {
+        let name = httpd_queryParam(req, "name")
+        return httpd_json(greetingPayload(name), greetingStatus(name))
+    })
+
+    io.println("listening on 127.0.0.1:" + convert.toString(port))
+    httpd_listen(router, "127.0.0.1:" + convert.toString(port))
+}

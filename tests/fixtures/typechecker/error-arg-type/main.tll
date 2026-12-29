@@ -1,0 +1,11 @@
+// Negative control: a real argument type error must still be reported.
+// If this stops warning, the checker has been weakened rather than fixed.
+
+fn wantsInt(n: int) -> int {
+    return n + 1
+}
+
+fn main() -> void {
+    io.println(convert.toString(wantsInt("not a number")))
+}
+

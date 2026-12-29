@@ -1,0 +1,1558 @@
+{
+  "version": "1.3",
+  "frozen": false,
+  "note": "Genesis builtins 0-97 frozen at v1.1. P0-2/P0-3.1 extensions 120-131 active. P0-RUNTIME-08 transport extensions 132-145 and 221-222 active. Spec must match host/c/builtin.c exactly. P0-4 added Lambda/Struct/Enum and TLL stdlib (stdlib/*.tll). TLL-103 (2026-12-29): indices 150-158, 160-166, 180-184, 190-194, 200-209, 210-214 were dispatched in host/c but absent from this registry and are now registered (total 126 -> 167); their signatures are read off the C dispatch comments and are not yet ratified - see docs/reviews/spec-code-conformance-gate.md. Guarded by scripts/verify-builtin-spec-conformance.ps1 (CI, bidirectional). TLL-103 follow-up (2026-12-29, after rebasing onto feature/v2-structured-errors-stacktrace): the trunk added fs.readRange=223 and fs.readTail=224 (builtin.c:1196, codegen.tll:2390-2391); both registered here, total 167 -> 169. B054 (2026-12-29): removed index 145 (crypto.randomBytes hex form) - compiler/codegen.tll resolves randomBytes uniquely to 166 and has no name entry for 145, so 145 is unreachable from source and collides semantically with 166; total 169 -> 168, total_range 120-145 -> 120-144. Also registered 29 range-tail gaps explicitly under reserved (159 / 167-179 / 185-189 / 195-199 / 215-219): those indices ARE dispatched by the 150-159 / 160-179 / 180-189 / 190-199 / 210-219 ranges in builtin.c but fall through each invoke's default branch, so they are declared uncovered instead of being left implicit.",
+  "total_defined": 168,
+  "total_range": "0-97, 120-144, 150-158, 160-166, 180-184, 190-194, 200-209, 210-214, 221-222, 223-224",
+  "modules": {
+    "io": {
+      "category": "host_abi",
+      "functions": [
+        {
+          "name": "println",
+          "index": 0,
+          "params": [
+            "any"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "print",
+          "index": 1,
+          "params": [
+            "any"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "readLine",
+          "index": 2,
+          "params": [
+            "string?"
+          ],
+          "return": "string"
+        }
+      ]
+    },
+    "json": {
+      "category": "stdlib",
+      "functions": [
+        {
+          "name": "parse",
+          "index": 3,
+          "params": [
+            "string"
+          ],
+          "return": "any"
+        },
+        {
+          "name": "stringify",
+          "index": 4,
+          "params": [
+            "any"
+          ],
+          "return": "string"
+        }
+      ]
+    },
+    "math": {
+      "category": "stdlib",
+      "functions": [
+        {
+          "name": "sqrt",
+          "index": 5,
+          "params": [
+            "float"
+          ],
+          "return": "float"
+        },
+        {
+          "name": "abs",
+          "index": 6,
+          "params": [
+            "number"
+          ],
+          "return": "number"
+        },
+        {
+          "name": "floor",
+          "index": 7,
+          "params": [
+            "float"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "ceil",
+          "index": 8,
+          "params": [
+            "float"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "round",
+          "index": 9,
+          "params": [
+            "float"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "min",
+          "index": 10,
+          "params": [
+            "number",
+            "number"
+          ],
+          "return": "number"
+        },
+        {
+          "name": "max",
+          "index": 11,
+          "params": [
+            "number",
+            "number"
+          ],
+          "return": "number"
+        },
+        {
+          "name": "pow",
+          "index": 12,
+          "params": [
+            "number",
+            "number"
+          ],
+          "return": "number"
+        },
+        {
+          "name": "sin",
+          "index": 13,
+          "params": [
+            "float"
+          ],
+          "return": "float"
+        },
+        {
+          "name": "cos",
+          "index": 14,
+          "params": [
+            "float"
+          ],
+          "return": "float"
+        },
+        {
+          "name": "tan",
+          "index": 15,
+          "params": [
+            "float"
+          ],
+          "return": "float"
+        },
+        {
+          "name": "log",
+          "index": 16,
+          "params": [
+            "float"
+          ],
+          "return": "float"
+        },
+        {
+          "name": "log2",
+          "index": 17,
+          "params": [
+            "float"
+          ],
+          "return": "float"
+        },
+        {
+          "name": "log10",
+          "index": 18,
+          "params": [
+            "float"
+          ],
+          "return": "float"
+        },
+        {
+          "name": "exp",
+          "index": 19,
+          "params": [
+            "float"
+          ],
+          "return": "float"
+        },
+        {
+          "name": "pi",
+          "index": 20,
+          "params": [],
+          "return": "float"
+        },
+        {
+          "name": "e",
+          "index": 21,
+          "params": [],
+          "return": "float"
+        },
+        {
+          "name": "random",
+          "index": 22,
+          "params": [],
+          "return": "float"
+        },
+        {
+          "name": "randomInt",
+          "index": 23,
+          "params": [
+            "int",
+            "int"
+          ],
+          "return": "int"
+        }
+      ]
+    },
+    "strings": {
+      "category": "stdlib",
+      "functions": [
+        {
+          "name": "length",
+          "index": 24,
+          "params": [
+            "string"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "toUpper",
+          "index": 25,
+          "params": [
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "toLower",
+          "index": 26,
+          "params": [
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "trim",
+          "index": 27,
+          "params": [
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "trimStart",
+          "index": 28,
+          "params": [
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "trimEnd",
+          "index": 29,
+          "params": [
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "split",
+          "index": 30,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "array<string>"
+        },
+        {
+          "name": "join",
+          "index": 31,
+          "params": [
+            "array<string>",
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "contains",
+          "index": 32,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "startsWith",
+          "index": 33,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "endsWith",
+          "index": 34,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "substring",
+          "index": 35,
+          "params": [
+            "string",
+            "int",
+            "int"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "replace",
+          "index": 36,
+          "params": [
+            "string",
+            "string",
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "replaceAll",
+          "index": 37,
+          "params": [
+            "string",
+            "string",
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "repeat",
+          "index": 38,
+          "params": [
+            "string",
+            "int"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "padStart",
+          "index": 39,
+          "params": [
+            "string",
+            "int",
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "padEnd",
+          "index": 40,
+          "params": [
+            "string",
+            "int",
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "charAt",
+          "index": 41,
+          "params": [
+            "string",
+            "int"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "charCodeAt",
+          "index": 42,
+          "params": [
+            "string",
+            "int"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "indexOf",
+          "index": 43,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "lastIndexOf",
+          "index": 44,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "isEmpty",
+          "index": 45,
+          "params": [
+            "string"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "reverse",
+          "index": 46,
+          "params": [
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "lines",
+          "index": 47,
+          "params": [
+            "string"
+          ],
+          "return": "array<string>"
+        },
+        {
+          "name": "words",
+          "index": 48,
+          "params": [
+            "string"
+          ],
+          "return": "array<string>"
+        },
+        {
+          "name": "concatMany",
+          "index": 132,
+          "params": [
+            "array<string>"
+          ],
+          "return": "string"
+        }
+      ]
+    },
+    "arrays": {
+      "category": "stdlib",
+      "note": "No 'set' function. Use direct index assignment: arr[idx] = val",
+      "functions": [
+        {
+          "name": "length",
+          "index": 49,
+          "params": [
+            "array"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "get",
+          "index": 50,
+          "params": [
+            "array",
+            "int"
+          ],
+          "return": "any"
+        },
+        {
+          "name": "push",
+          "index": 51,
+          "params": [
+            "array",
+            "any..."
+          ],
+          "return": "int"
+        },
+        {
+          "name": "pop",
+          "index": 52,
+          "params": [
+            "array"
+          ],
+          "return": "any"
+        },
+        {
+          "name": "shift",
+          "index": 53,
+          "params": [
+            "array"
+          ],
+          "return": "any"
+        },
+        {
+          "name": "unshift",
+          "index": 54,
+          "params": [
+            "array",
+            "any..."
+          ],
+          "return": "int"
+        },
+        {
+          "name": "concat",
+          "index": 55,
+          "params": [
+            "array",
+            "array"
+          ],
+          "return": "array"
+        },
+        {
+          "name": "slice",
+          "index": 56,
+          "params": [
+            "array",
+            "int",
+            "int"
+          ],
+          "return": "array"
+        },
+        {
+          "name": "includes",
+          "index": 57,
+          "params": [
+            "array",
+            "any"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "indexOf",
+          "index": 58,
+          "params": [
+            "array",
+            "any"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "join",
+          "index": 59,
+          "params": [
+            "array",
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "reverse",
+          "index": 60,
+          "params": [
+            "array"
+          ],
+          "return": "array"
+        },
+        {
+          "name": "sort",
+          "index": 61,
+          "params": [
+            "array"
+          ],
+          "return": "array"
+        },
+        {
+          "name": "filter",
+          "index": 62,
+          "params": [
+            "array",
+            "fn"
+          ],
+          "return": "array"
+        },
+        {
+          "name": "map",
+          "index": 63,
+          "params": [
+            "array",
+            "fn"
+          ],
+          "return": "array"
+        },
+        {
+          "name": "reduce",
+          "index": 64,
+          "params": [
+            "array",
+            "fn",
+            "any?"
+          ],
+          "return": "any"
+        },
+        {
+          "name": "forEach",
+          "index": 65,
+          "params": [
+            "array",
+            "fn"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "find",
+          "index": 66,
+          "params": [
+            "array",
+            "fn"
+          ],
+          "return": "any"
+        },
+        {
+          "name": "some",
+          "index": 67,
+          "params": [
+            "array",
+            "fn"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "every",
+          "index": 68,
+          "params": [
+            "array",
+            "fn"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "flat",
+          "index": 69,
+          "params": [
+            "array",
+            "int?"
+          ],
+          "return": "array"
+        },
+        {
+          "name": "fill",
+          "index": 70,
+          "params": [
+            "array",
+            "any",
+            "int?",
+            "int?"
+          ],
+          "return": "array"
+        },
+        {
+          "name": "range",
+          "index": 71,
+          "params": [
+            "int",
+            "int",
+            "int?"
+          ],
+          "return": "array<int>"
+        }
+      ]
+    },
+    "convert": {
+      "category": "stdlib",
+      "functions": [
+        {
+          "name": "toInt",
+          "index": 72,
+          "params": [
+            "any"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "toFloat",
+          "index": 73,
+          "params": [
+            "any"
+          ],
+          "return": "float"
+        },
+        {
+          "name": "toString",
+          "index": 74,
+          "params": [
+            "any"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "toBool",
+          "index": 75,
+          "params": [
+            "any"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "toChar",
+          "index": 76,
+          "params": [
+            "int"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "charCode",
+          "index": 77,
+          "params": [
+            "string"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "typeOf",
+          "index": 78,
+          "params": [
+            "any"
+          ],
+          "return": "string"
+        }
+      ]
+    },
+    "fs": {
+      "category": "host_abi",
+      "functions": [
+        {
+          "name": "readFile",
+          "index": 79,
+          "params": [
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "writeFile",
+          "index": 80,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "appendFile",
+          "index": 81,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "exists",
+          "index": 82,
+          "params": [
+            "string"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "mkdir",
+          "index": 83,
+          "params": [
+            "string"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "remove",
+          "index": 84,
+          "params": [
+            "string"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "listDir",
+          "index": 85,
+          "params": [
+            "string"
+          ],
+          "return": "array<string>"
+        },
+        {
+          "name": "isFile",
+          "index": 86,
+          "params": [
+            "string"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "isDir",
+          "index": 87,
+          "params": [
+            "string"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "fileSize",
+          "index": 88,
+          "params": [
+            "string"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "copyFile",
+          "index": 89,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "rename",
+          "index": 90,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "readRange",
+          "index": 223,
+          "params": [
+            "string",
+            "int",
+            "int"
+          ],
+          "returns": "map"
+        },
+        {
+          "name": "readTail",
+          "index": 224,
+          "params": [
+            "string",
+            "int"
+          ],
+          "returns": "map"
+        }
+      ]
+    },
+    "http": {
+      "category": "host_abi",
+      "status": "implemented",
+      "note": "HTTP client implemented via WinHTTP on Windows (P0-3.1). http.serve (94) is still stub. encodeURI/decodeURI/parseJSON are pure helpers.",
+      "functions": [
+        {
+          "name": "get",
+          "index": 91,
+          "params": [
+            "string"
+          ],
+          "return": "map"
+        },
+        {
+          "name": "post",
+          "index": 92,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "map"
+        },
+        {
+          "name": "request",
+          "index": 93,
+          "params": [
+            "map"
+          ],
+          "return": "map"
+        },
+        {
+          "name": "serve",
+          "index": 94,
+          "params": [
+            "string",
+            "fn"
+          ],
+          "return": "void",
+          "status": "stub"
+        },
+        {
+          "name": "encodeURI",
+          "index": 95,
+          "params": [
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "decodeURI",
+          "index": 96,
+          "params": [
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "parseJSON",
+          "index": 97,
+          "params": [
+            "string"
+          ],
+          "return": "map"
+        }
+      ]
+    },
+    "process": {
+      "category": "host_abi",
+      "status": "p0_2_p0_3_1_extension",
+      "note": "P0-2 process API (120-122) + P0-3.1 extensions (127-128, 131). Not part of Genesis frozen ABI.",
+      "functions": [
+        {
+          "name": "exit",
+          "index": 120,
+          "params": [
+            "int?"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "argv",
+          "index": 121,
+          "params": [],
+          "return": "array<string>"
+        },
+        {
+          "name": "env",
+          "index": 122,
+          "params": [],
+          "return": "map<string,string>"
+        },
+        {
+          "name": "cwd",
+          "index": 127,
+          "params": [],
+          "return": "string"
+        },
+        {
+          "name": "chdir",
+          "index": 128,
+          "params": [
+            "string"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "platform",
+          "index": 131,
+          "params": [],
+          "return": "string"
+        }
+      ]
+    },
+    "time": {
+      "category": "host_abi",
+      "status": "p0_3_1_extension",
+      "note": "P0-3.1 time API. Not part of Genesis frozen ABI.",
+      "functions": [
+        {
+          "name": "now",
+          "index": 123,
+          "params": [],
+          "return": "int"
+        },
+        {
+          "name": "nowMs",
+          "index": 124,
+          "params": [],
+          "return": "int"
+        },
+        {
+          "name": "sleep",
+          "index": 125,
+          "params": [
+            "int"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "date",
+          "index": 126,
+          "params": [],
+          "return": "string"
+        }
+      ]
+    },
+    "io_stderr": {
+      "category": "host_abi",
+      "status": "p0_3_1_extension",
+      "note": "P0-3.1 stderr output. Not part of Genesis frozen ABI.",
+      "functions": [
+        {
+          "name": "eprint",
+          "index": 129,
+          "params": [
+            "any"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "eprintln",
+          "index": 130,
+          "params": [
+            "any"
+          ],
+          "return": "void"
+        }
+      ]
+    },
+    "tcp": {
+      "category": "host_abi",
+      "status": "p0_runtime_08_extension",
+      "note": "P0-RUNTIME-08 transport hardening. Non-blocking connect and socket error query for bounded connect timeout (used by coroutine.waitWriteWithTimeout). Not part of Genesis frozen ABI.",
+      "functions": [
+        {
+          "name": "connectNonBlocking",
+          "index": 221,
+          "params": [
+            "string",
+            "int"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "getSocketError",
+          "index": 222,
+          "params": [
+            "int"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "listen",
+          "index": 133,
+          "params": [
+            "string",
+            "int"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "accept",
+          "index": 134,
+          "params": [
+            "int"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "connect",
+          "index": 135,
+          "params": [
+            "string",
+            "int"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "send",
+          "index": 136,
+          "params": [
+            "int",
+            "string"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "recv",
+          "index": 137,
+          "params": [
+            "int",
+            "int"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "close",
+          "index": 138,
+          "params": [
+            "int"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "setTimeout",
+          "index": 139,
+          "params": [
+            "int",
+            "int"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "tryAccept",
+          "index": 140,
+          "params": [
+            "int",
+            "int"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "select",
+          "index": 141,
+          "params": [
+            "array<int>",
+            "int"
+          ],
+          "return": "array<int>"
+        },
+        {
+          "name": "tryRecv",
+          "index": 142,
+          "params": [
+            "int",
+            "int"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "trySend",
+          "index": 143,
+          "params": [
+            "int",
+            "string"
+          ],
+          "return": "int"
+        }
+      ]
+    },
+    "coroutine": {
+      "category": "host_abi",
+      "status": "runtime_extension",
+      "note": "Coroutine runtime primitives. Not part of Genesis frozen ABI.",
+      "functions": [
+        {
+          "name": "wakeChannel",
+          "index": 144,
+          "params": [
+            "map"
+          ],
+          "return": "int"
+        }
+      ]
+    },
+    "sqlite": {
+      "category": "host_abi",
+      "status": "registered_from_dispatch",
+      "note": "TLL-103: these indices were dispatched in host/c/sqlite_builtin.c but were absent from this registry. Signatures are read off the C dispatch comments and are not yet ratified; the gate verify-builtin-spec-conformance.ps1 keeps index/name in lockstep with code.",
+      "functions": [
+        {
+          "name": "open",
+          "index": 150,
+          "params": [
+            "string"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "close",
+          "index": 151,
+          "params": [
+            "int"
+          ],
+          "return": "void"
+        },
+        {
+          "name": "exec",
+          "index": 152,
+          "params": [
+            "int",
+            "string"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "query",
+          "index": 153,
+          "params": [
+            "int",
+            "string"
+          ],
+          "return": "array<map>"
+        },
+        {
+          "name": "lastInsertRowid",
+          "index": 154,
+          "params": [
+            "int"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "changes",
+          "index": 155,
+          "params": [
+            "int"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "version",
+          "index": 156,
+          "params": [],
+          "return": "string"
+        },
+        {
+          "name": "tableExists",
+          "index": 157,
+          "params": [
+            "int",
+            "string"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "columns",
+          "index": 158,
+          "params": [
+            "int",
+            "string"
+          ],
+          "return": "array<string>"
+        }
+      ]
+    },
+    "crypto_ext": {
+      "category": "host_abi",
+      "status": "registered_from_dispatch",
+      "note": "TLL-103: dispatched in host/c/crypto_builtin.c at 160-166, previously undocumented. Block name 'crypto_ext' is a registry-level disambiguation only: index 166 publishes the callable name 'crypto.randomBytes', which compiler/codegen.tll resolves to 166, while index 145 (also named crypto.randomBytes, hex-encoded string form) has NO name resolution in codegen and is therefore unreachable from source. That name collision is a separate finding, tracked in docs/reviews/spec-code-conformance-gate.md; it is not silently merged here. Signatures inferred from C dispatch comments.",
+      "functions": [
+        {
+          "name": "secureRandomHex",
+          "index": 160,
+          "params": [
+            "int"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "secureRandomBase64",
+          "index": 161,
+          "params": [
+            "int"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "secureRandomInt",
+          "index": 162,
+          "params": [
+            "int",
+            "int"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "uuid4",
+          "index": 163,
+          "params": [],
+          "return": "string"
+        },
+        {
+          "name": "randomHex",
+          "index": 164,
+          "params": [
+            "int"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "secureRandomBytes",
+          "index": 165,
+          "params": [
+            "int"
+          ],
+          "return": "array<int>"
+        },
+        {
+          "name": "randomBytes",
+          "index": 166,
+          "params": [
+            "int"
+          ],
+          "return": "array<int>"
+        }
+      ]
+    },
+    "password": {
+      "category": "host_abi",
+      "status": "registered_from_dispatch",
+      "note": "TLL-103: dispatched in host/c/password_builtin.c at 180-184, previously undocumented. Signatures inferred from C dispatch comments.",
+      "functions": [
+        {
+          "name": "hash",
+          "index": 180,
+          "params": [
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "hashWithCost",
+          "index": 181,
+          "params": [
+            "string",
+            "int"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "verify",
+          "index": 182,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "needsRehash",
+          "index": 183,
+          "params": [
+            "string",
+            "int"
+          ],
+          "return": "bool"
+        },
+        {
+          "name": "hashInfo",
+          "index": 184,
+          "params": [
+            "string"
+          ],
+          "return": "map"
+        }
+      ]
+    },
+    "hmac": {
+      "category": "host_abi",
+      "status": "registered_from_dispatch",
+      "note": "TLL-103: dispatched in host/c/hmac_builtin.c at 190-194, previously undocumented. 192-193 dispatch as sha256.* calls. Signatures inferred from C dispatch comments.",
+      "functions": [
+        {
+          "name": "sha256",
+          "index": 190,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "sha256Raw",
+          "index": 191,
+          "params": [
+            "string",
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "verify",
+          "index": 194,
+          "params": [
+            "string",
+            "string",
+            "string"
+          ],
+          "return": "bool"
+        }
+      ]
+    },
+    "sha256": {
+      "category": "host_abi",
+      "status": "registered_from_dispatch",
+      "note": "TLL-103: 192-193 are dispatched by host/c/hmac_builtin.c under the sha256 namespace. Signatures inferred from C dispatch comments.",
+      "functions": [
+        {
+          "name": "hash",
+          "index": 192,
+          "params": [
+            "string"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "hashRaw",
+          "index": 193,
+          "params": [
+            "string"
+          ],
+          "return": "string"
+        }
+      ]
+    },
+    "httpc": {
+      "category": "host_abi",
+      "status": "registered_from_dispatch",
+      "note": "TLL-103: dispatched in host/c/http_client_builtin.c at 200-209, previously undocumented (this is the transport used by coroutine.timeout hardening, distinct from the 91-93 http block). Signatures inferred from C dispatch comments.",
+      "functions": [
+        {
+          "name": "get",
+          "index": 200,
+          "params": [
+            "string",
+            "map?"
+          ],
+          "return": "map"
+        },
+        {
+          "name": "post",
+          "index": 201,
+          "params": [
+            "string",
+            "string",
+            "map?"
+          ],
+          "return": "map"
+        },
+        {
+          "name": "put",
+          "index": 202,
+          "params": [
+            "string",
+            "string",
+            "map?"
+          ],
+          "return": "map"
+        },
+        {
+          "name": "delete",
+          "index": 203,
+          "params": [
+            "string",
+            "map?"
+          ],
+          "return": "map"
+        },
+        {
+          "name": "head",
+          "index": 204,
+          "params": [
+            "string",
+            "map?"
+          ],
+          "return": "map"
+        },
+        {
+          "name": "patch",
+          "index": 205,
+          "params": [
+            "string",
+            "string",
+            "map?"
+          ],
+          "return": "map"
+        },
+        {
+          "name": "request",
+          "index": 206,
+          "params": [
+            "map"
+          ],
+          "return": "map"
+        },
+        {
+          "name": "getJson",
+          "index": 207,
+          "params": [
+            "string",
+            "map?"
+          ],
+          "return": "any"
+        },
+        {
+          "name": "postJson",
+          "index": 208,
+          "params": [
+            "string",
+            "string",
+            "map?"
+          ],
+          "return": "any"
+        },
+        {
+          "name": "options",
+          "index": 209,
+          "params": [
+            "string",
+            "map?"
+          ],
+          "return": "map"
+        }
+      ]
+    },
+    "ffi": {
+      "category": "host_abi",
+      "status": "registered_from_dispatch",
+      "note": "TLL-103: dispatched in host/c/ffi_builtin.c at 210-214, previously undocumented. Names come from the C symbol names builtin_ffi_*; signatures are NOT yet ratified and must be read off the implementation before any public documentation is generated from this block.",
+      "functions": [
+        {
+          "name": "load",
+          "index": 210,
+          "params": [
+            "string"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "symbol",
+          "index": 211,
+          "params": [
+            "int",
+            "string"
+          ],
+          "return": "int"
+        },
+        {
+          "name": "call",
+          "index": 212,
+          "params": [
+            "int",
+            "array"
+          ],
+          "return": "any"
+        },
+        {
+          "name": "cstring",
+          "index": 213,
+          "params": [
+            "int"
+          ],
+          "return": "string"
+        },
+        {
+          "name": "string",
+          "index": 214,
+          "params": [
+            "int"
+          ],
+          "return": "string"
+        }
+      ]
+    }
+  },
+  "reserved": {
+    "agent_workflow": "98-119 (deferred)",
+    "sqlite_range_tail": "159 (区间 150..159 内被 builtin.c 派发，sqlite_builtin_invoke 只实现 150-158，159 命中 default 诊断)",
+    "crypto_range_tail": "167-179 (区间 160..179 内被 builtin.c 派发，crypto_builtin_invoke 只实现 160-166，其余命中 default 诊断)",
+    "password_range_tail": "185-189 (区间 180..189 内被 builtin.c 派发，password_builtin_invoke 只实现 180-184，其余命中 default 诊断)",
+    "hmac_range_tail": "195-199 (区间 190..199 内被 builtin.c 派发，hmac_builtin_invoke 只实现 190-194，其余命中 default 诊断)",
+    "ffi_range_tail": "215-219 (区间 210..219 内被 builtin.c 派发，ffi_builtin_invoke 只实现 210-214，其余命中 default 诊断)"
+  }
+}

@@ -1,0 +1,50 @@
+// Unit tests for routes.tll. No socket is opened.
+
+from "../../src/routes" import healthPayload, greetingPayload, greetingStatus, parsePort
+
+fn fail(what: string, detail: string) {
+    io.eprintln("FAIL - " + what + ": " + detail)
+    process.exit(1)
+}
+
+fn expectStatus(what: string, name: string, expected: int) {
+    let s = greetingStatus(name)
+    if s != expected {
+        fail(what, "expected status [" + convert.toString(expected) + "] got [" + convert.toString(s) + "]")
+    }
+    io.println("ok - " + what)
+}
+
+fn expectPort(what: string, argv: array, expected: int) {
+    let p = parsePort(argv)
+    if p != expected {
+        fail(what, "expected port [" + convert.toString(expected) + "] got [" + convert.toString(p) + "]")
+    }
+    io.println("ok - " + what)
+}
+
+fn main() {
+    if healthPayload()["status"] != "ok" {
+        fail("health payload", "status field is not ok")
+    }
+    io.println("ok - health payload carries status=ok")
+
+    if greetingPayload("Ada")["message"] != "Hello, Ada!" {
+        fail("greeting payload", "message mismatch")
+    }
+    io.println("ok - greeting greets by name")
+
+    if greetingPayload("")["error"] != "name is required" {
+        fail("empty name", "missing error field")
+    }
+    io.println("ok - empty name reports an error")
+
+    expectStatus("name yields 200", "Ada", 200)
+    expectStatus("empty name yields 400", "", 400)
+
+    expectPort("default port", ["vm", "app.tllbc"], 18080)
+    expectPort("explicit port", ["vm", "app.tllbc", "9090"], 9090)
+    expectPort("port 0 falls back", ["vm", "app.tllbc", "0"], 18080)
+    expectPort("port 70000 falls back", ["vm", "app.tllbc", "70000"], 18080)
+    expectPort("junk port falls back", ["vm", "app.tllbc", "abc"], 18080)
+}

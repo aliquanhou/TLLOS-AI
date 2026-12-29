@@ -1,0 +1,40 @@
+// Unit tests for args.tll. argv is built by hand so no subprocess is needed.
+
+from "../../src/args" import parse, parseNumber
+
+fn fail(what: string, detail: string) {
+    io.eprintln("FAIL - " + what + ": " + detail)
+    process.exit(1)
+}
+
+fn expectKind(what: string, argv: array, expected: string) {
+    let r = parse(argv)
+    if r["kind"] != expected {
+        fail(what, "expected kind [" + expected + "] got [" + r["kind"] + "]")
+    }
+    io.println("ok - " + what)
+}
+
+fn expectInt(what: string, text: string, expected: int) {
+    let r = parseNumber(text)
+    if r["value"] != expected {
+        fail(what, "expected [" + convert.toString(expected) + "] got [" + convert.toString(r["value"]) + "]")
+    }
+    io.println("ok - " + what)
+}
+
+fn main() {
+    expectKind("no args is usage", ["vm", "app.tllbc"], "usage")
+    expectKind("--help is help", ["vm", "app.tllbc", "--help"], "help")
+    expectKind("greet without name is error", ["vm", "app.tllbc", "greet"], "error")
+    expectKind("greet with name", ["vm", "app.tllbc", "greet", "Ada"], "greet")
+    expectKind("sum without operands is error", ["vm", "app.tllbc", "sum", "1"], "error")
+    expectKind("sum with operands", ["vm", "app.tllbc", "sum", "1", "2"], "sum")
+    expectKind("unknown command", ["vm", "app.tllbc", "nope"], "unknown")
+
+    expectInt("plain integer", "42", 42)
+    expectInt("negative integer", "-5", -5)
+    expectInt("garbage becomes 0", "x", 0)
+    expectInt("padded number rejected", "007", 0)
+    io.println("core-cli tests: 11/11 passed")
+}

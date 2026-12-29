@@ -1,0 +1,9 @@
+// Negative fixture: the unknown call is not a statement of its own, its result is
+// consumed by two enclosing calls. This shape is what used to hide the defect:
+// the outer calls compiled fine and printed "null"-ish output, so nothing looked
+// broken. It also pins the position of the innermost call (line 9, column 37).
+
+fn main() -> void {
+    io.println(convert.toString(nope(2)))
+}
+

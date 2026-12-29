@@ -1,0 +1,17 @@
+{
+  "cases": [
+    {
+      "name": "serves health, greeting, 400 and 404",
+      "kind": "http",
+      "args": ["18081"],
+      "port": 18081,
+      "waitSeconds": 25,
+      "requests": [
+        { "method": "GET", "path": "/health", "status": 200, "contentType": "application/json", "body": { "status": "ok", "service": "app-http" } },
+        { "method": "GET", "path": "/hello?name=Ada", "status": 200, "body": { "message": "Hello, Ada!" } },
+        { "method": "GET", "path": "/hello", "status": 400, "body": { "error": "name is required" } },
+        { "method": "GET", "path": "/nope", "status": 404 }
+      ]
+    }
+  ]
+}

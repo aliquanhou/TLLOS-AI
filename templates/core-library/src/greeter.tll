@@ -1,0 +1,17 @@
+// greeter.tll — a library module with exported functions.
+//
+// Library rules this file follows:
+//   * every public function is marked export
+//   * no main() and no top-level call, so importing has no side effect
+//   * no dependency on where the project sits on disk
+
+export fn greeting(name: string) -> string {
+    if name == "" {
+        return "Hello, stranger!"
+    }
+    return "Hello, " + name + "!"
+}
+
+export fn exclaim(text: string) -> string {
+    return text + "!"
+}

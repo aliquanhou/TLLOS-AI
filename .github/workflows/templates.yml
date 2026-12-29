@@ -1,0 +1,104 @@
+# Template verification.
+#
+# What this workflow asserts: on a clean checkout, the five READY templates
+# build, their unit tests assert, and their behavioural cases pass — with no
+# state carried over from a developer machine.
+#
+# Honest status: this file has NOT yet been observed green on GitHub-hosted
+# runners. The windows job is the one that must pass; the posix job is allowed
+# to fail (continue-on-error) until someone has actually run it, and a passing
+# posix run here would be the first evidence that scripts/*.sh work at all.
+name: templates
+
+on:
+  push:
+    paths:
+      - 'templates/**'
+      - 'tools/tll.ps1'
+      - 'spec/templates/**'
+      - 'scripts/**'
+      - '.github/workflows/templates.yml'
+  pull_request:
+    paths:
+      - 'templates/**'
+      - 'tools/tll.ps1'
+      - 'spec/templates/**'
+  workflow_dispatch:
+
+concurrency:
+  group: templates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: windows-x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show tool versions
+        shell: pwsh
+        run: |
+          $PSVersionTable.PSVersion
+          gcc --version | Select-Object -First 1
+
+      - name: Build the VM
+        shell: cmd
+        run: scripts\build.bat
+
+      - name: Self-host the compiler
+        shell: cmd
+        run: scripts\bootstrap-tllc.bat
+
+      - name: Verify templates (G1-G8)
+        shell: pwsh
+        run: pwsh -NoProfile -File templates/verify-templates.ps1
+
+      - name: Upload verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: template-reports-windows
+          path: |
+            templates/reports/
+            docs/templates/data/verification_report.csv
+          if-no-files-found: warn
+
+      # A run that produced no report proves nothing, whatever the exit code was.
+      - name: Assert the report exists
+        if: always()
+        shell: pwsh
+        run: |
+          $csv = 'docs/templates/data/verification_report.csv'
+          if (-not (Test-Path $csv)) { throw "verification_report.csv was not produced" }
+          $rows = Import-Csv $csv
+          $rows | Format-Table | Out-String | Write-Host
+          if ($rows.Count -ne 5) { throw "expected 5 template rows, got $($rows.Count)" }
+          $bad = @($rows | Where-Object { $_.build_status -ne 'pass' -or $_.test_status -ne 'pass' -or $_.runtime_status -ne 'pass' })
+          if ($bad.Count -gt 0) { throw "$($bad.Count) template(s) did not pass every stage" }
+
+  posix:
+    name: linux-x64 (informational)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the VM
+        run: bash scripts/build.sh
+
+      - name: Self-host the compiler
+        run: bash scripts/bootstrap-tllc.sh
+
+      - name: Verify templates
+        run: pwsh -NoProfile -File templates/verify-templates.ps1
+
+      - name: Upload verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: template-reports-linux
+          path: |
+            templates/reports/
+            docs/templates/data/verification_report.csv
+          if-no-files-found: warn

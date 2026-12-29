@@ -1,0 +1,18 @@
+// A coroutine-only program: spawn, one yield, deterministic interleaving, no
+// try/catch/finally and no ternary (so no opcode 60-62 is emitted). The historical
+// engine probe runs its bytecode on a real Sep-2026 engine that knows 0-59.
+let order: string = ""
+
+fn worker(id: int) -> void {
+    io.println("worker-enter " + convert.toString(id))
+    coroutine.yield()
+    io.println("worker-resume " + convert.toString(id))
+}
+
+fn main() -> void {
+    coroutine.spawn(worker, 7)
+    io.println("main-start")
+    coroutine.yield()
+    io.println("main-end")
+}
+

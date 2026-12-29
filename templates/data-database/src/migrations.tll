@@ -1,0 +1,28 @@
+// migrations.tll — schema history as data, so it can be reviewed and diffed.
+//
+// Rules this file follows:
+//   * ordered: migration N only ever runs after N-1
+//   * append-only: never edit a migration that has shipped, add a new one
+//   * idempotent: db_migrate records what it applied, so a re-run is a no-op
+
+export fn migrations() -> List {
+    return [
+        {
+            name: "001_create_notes",
+            sql: "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL)"
+        },
+        {
+            name: "002_index_notes_title",
+            sql: "CREATE INDEX IF NOT EXISTS idx_notes_title ON notes (title)"
+        }
+    ]
+}
+
+// Seed rows used by the demo and by the integration case. Kept here, not
+// scattered through main, so the expected output is derived from one place.
+export fn seedNotes() -> List {
+    return [
+        { title: "first", body: "hello" },
+        { title: "second", body: "world" }
+    ]
+}

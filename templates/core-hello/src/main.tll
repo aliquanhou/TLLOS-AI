@@ -1,0 +1,12 @@
+// main.tll — entry point.
+//
+// There is no top-level main() call: the VM runs main() itself.
+// Writing main() at the bottom of the file is legal for a top-level program,
+// but it would then fire whenever this file is imported, so the template
+// leaves it out.
+
+from "./greeting" import greeting
+
+fn main() {
+    io.println(greeting())
+}

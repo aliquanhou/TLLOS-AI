@@ -1,0 +1,10 @@
+// greeting.tll — the library half of the hello template.
+//
+// A file that exports a function and has no main() and no top-level call.
+// Importing this file from a test therefore has no side effect.
+// This rule matters: TLL OS runs top-level statements of an imported file
+// before the importer's main(), so a library must never call main() itself.
+
+export fn greeting() -> string {
+    return "Hello from TLL OS!"
+}

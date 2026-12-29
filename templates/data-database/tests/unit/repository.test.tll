@@ -1,0 +1,64 @@
+// The real test: a throwaway database, migrated, written, read back.
+//
+// This is a file-backed database rather than :memory: on purpose — it also
+// proves that data survives db_close and a second db_open.
+
+from "../../vendor/db" import db_open, db_close, db_migrate, db_exec, db_insert, db_query
+from "../../src/migrations" import migrations
+
+fn fail(what: string, detail: string) {
+    io.eprintln("FAIL - " + what + ": " + detail)
+    process.exit(1)
+}
+
+fn main() {
+    let path = "build/tests/repository.db"
+
+    let h = db_open(path)
+    if h == null {
+        fail("open database", "db_open returned null for " + path)
+    }
+    io.println("ok - opened " + path)
+
+    let r = db_migrate(h, migrations())
+    if r["error"] != null {
+        fail("migrate", convert.toString(r["error"]))
+    }
+    io.println("ok - migrations applied")
+
+    db_exec(h, "DELETE FROM notes", [])
+    db_insert(h, "INSERT INTO notes (title, body) VALUES (?, ?)", ["a", "one"])
+    db_insert(h, "INSERT INTO notes (title, body) VALUES (?, ?)", ["b", "two"])
+    db_close(h)
+
+    // Reopen: the rows must still be there.
+    let h2 = db_open(path)
+    let rows = db_query(h2, "SELECT title FROM notes ORDER BY title", [])
+    if arrays.length(rows) != 2 {
+        fail("row count after reopen", "expected 2 got " + convert.toString(arrays.length(rows)))
+    }
+    io.println("ok - rows survive close and reopen")
+
+    if rows[0]["title"] != "a" or rows[1]["title"] != "b" {
+        fail("order by title", "unexpected order: " + json.stringify(rows))
+    }
+    io.println("ok - ORDER BY title returns a, b")
+
+    // A parameterised query must not be the same as string concatenation.
+    let one = db_query(h2, "SELECT body FROM notes WHERE title = ?", ["a"])
+    if arrays.length(one) != 1 or one[0]["body"] != "one" {
+        fail("parameter binding", json.stringify(one))
+    }
+    io.println("ok - bound parameter selects the right row")
+
+    // A quote in the parameter must not break the statement.
+    db_insert(h2, "INSERT INTO notes (title, body) VALUES (?, ?)", ["quote's ok", "it's fine"])
+    let q = db_query(h2, "SELECT body FROM notes WHERE title = ?", ["quote's ok"])
+    if arrays.length(q) != 1 or q[0]["body"] != "it's fine" {
+        fail("quoting", json.stringify(q))
+    }
+    io.println("ok - apostrophes in parameters are escaped")
+
+    db_close(h2)
+    io.println("repository tests: 7 checks")
+}

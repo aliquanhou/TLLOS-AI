@@ -1,0 +1,18 @@
+// Unit tests for greeter.tll.
+
+from "../../src/greeter" import greeting, exclaim
+
+fn check(what: string, actual: string, expected: string) {
+    if actual != expected {
+        io.eprintln("FAIL - " + what + ": expected [" + expected + "] got [" + actual + "]")
+        process.exit(1)
+    }
+    io.println("ok - " + what)
+}
+
+fn main() {
+    check("named greeting", greeting("Ada"), "Hello, Ada!")
+    check("empty name falls back", greeting(""), "Hello, stranger!")
+    check("exclaim appends one bang", exclaim("ok"), "ok!")
+    check("exclaim does not dedupe", exclaim("ok!"), "ok!!")
+}

@@ -1,0 +1,15 @@
+{
+  "cases": [
+    {
+      "name": "demo prints greeting, geometry and an error value",
+      "args": [],
+      "stdout": [
+        "Hello, TLL OS!!",
+        "rect 3x4 area=12 perimeter=14",
+        "rect -1x4 area=-1"
+      ],
+      "stderr": [],
+      "exit": 0
+    }
+  ]
+}

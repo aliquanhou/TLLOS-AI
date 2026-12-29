@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "name": "core-cli",
+  "version": "0.1.0",
+  "description": "Command-line application with subcommands, argument validation, stderr and meaningful exit codes.",
+  "template_id": "core-cli",
+  "template_version": "0.1.0",
+  "minimum_tllos_version": "0.1.0",
+  "entry": "src/main.tll",
+  "sources": [
+    "src/main.tll",
+    "src/args.tll"
+  ],
+  "tests": [
+    "tests/unit/args.test.tll"
+  ],
+  "dependencies": [],
+  "targets": [
+    "bytecode"
+  ],
+  "build": {
+    "script_windows": "scripts/build.ps1",
+    "script_posix": "scripts/build.sh",
+    "out_dir": "build"
+  },
+  "artifacts": [
+    "build/app.tllbc"
+  ]
+}

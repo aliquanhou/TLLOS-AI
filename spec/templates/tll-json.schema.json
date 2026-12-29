@@ -1,0 +1,160 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://tllos.dev/schema/tll-json-1.0.json",
+  "title": "TLLOS Project Manifest",
+  "description": "TLLOS 官方项目模板清单 tll.json 的 v1.0 严格规范。未知顶层字段一律拒收。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "name",
+    "version",
+    "description",
+    "template_id",
+    "template_version",
+    "minimum_tllos_version"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0",
+      "description": "清单规范版本；主版本不同即拒收"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,62}$",
+      "description": "项目名，小写字母开头，仅小写字母/数字/连字符"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "项目语义化版本 MAJOR.MINOR.PATCH"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "单行描述"
+    },
+    "template_id": {
+      "type": "string",
+      "enum": [
+        "core-hello",
+        "core-cli",
+        "core-library",
+        "app-web",
+        "app-http",
+        "app-desktop",
+        "app-gui",
+        "system-embedded",
+        "system-native",
+        "system-hardware",
+        "data-database",
+        "network-service",
+        "engineering-cad",
+        "ai-app",
+        "ai-agent",
+        "ai-multi-agent",
+        "extension-plugin",
+        "runtime-concurrent"
+      ],
+      "description": "必须取自官方模板分类表的稳定 ID"
+    },
+    "template_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "生成时所用模板版本"
+    },
+    "minimum_tllos_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "最低语言/工具链版本，按语义化比较"
+    },
+    "entry": {
+      "type": "string",
+      "default": "src/main.tll",
+      "description": "入口源文件，相对清单目录；禁止绝对路径与 .. 越界",
+      "pattern": "^(?!.*\\.\\.)(?!/)(?!.*:)[^\\\\]+$"
+    },
+    "sources": {
+      "type": "array",
+      "default": ["src"],
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^(?!.*\\.\\.)(?!/)(?!.*:)[^\\\\]+$"
+      },
+      "description": "参与编译的源根目录"
+    },
+    "tests": {
+      "type": "array",
+      "default": ["tests"],
+      "items": {
+        "type": "string",
+        "pattern": "^(?!.*\\.\\.)(?!/)(?!.*:)[^\\\\]+$"
+      },
+      "description": "测试根目录"
+    },
+    "dependencies": {
+      "type": "array",
+      "default": [],
+      "description": "依赖项；v1.0 仅支持 source=local 且必须通过验证器解析",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "version", "source"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,62}$"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+          },
+          "source": {
+            "type": "string",
+            "enum": ["local", "registry"],
+            "description": "v1.0 仅 local 可用；registry 保留但验证器必须 FAIL"
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^(?!.*\\.\\.)(?!/)(?!.*:)[^\\\\]+$",
+            "description": "source=local 时必填"
+          }
+        },
+        "if": { "properties": { "source": { "const": "local" } } },
+        "then": { "required": ["name", "version", "source", "path"] }
+      }
+    },
+    "targets": {
+      "type": "array",
+      "default": ["bytecode"],
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "enum": ["bytecode", "native"],
+        "description": "v1.0 仅 bytecode 受支持；native 出现即验证器 FAIL"
+      }
+    },
+    "build": {
+      "type": "object",
+      "default": {},
+      "additionalProperties": false,
+      "properties": {
+        "script_windows": { "type": "string", "default": "scripts/build.ps1" },
+        "script_posix": { "type": "string", "default": "scripts/build.sh" },
+        "out_dir": { "type": "string", "default": "build" }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "default": ["build"],
+      "items": {
+        "type": "string",
+        "pattern": "^(?!.*\\.\\.)(?!/)(?!.*:)[^\\\\]+$"
+      },
+      "description": "产物目录"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+// A coroutine that dies from an uncaught exception is fatal for the process:
+// the diagnostic goes to stderr and the exit code is 1. The scheduler is
+// round-robin, so the interleaving below is deterministic and both engines must
+// agree on it byte for byte (see test.json: expectError).
+let order: string = ""
+
+fn badCo() -> void {
+    io.println("badco-enter")
+    coroutine.yield()
+    io.println("badco-resume")
+    throw "co-boom"
+}
+
+fn main() -> void {
+    coroutine.spawn(badCo)
+    io.println("main-start")
+    coroutine.yield()
+    io.println("main-after-yield")
+    coroutine.yield()
+    io.println("main-should-not-print")
+}
+

@@ -1,0 +1,20 @@
+// Clean: lowercase type annotations must resolve to the canonical List/Map types.
+// Regression for the ~272 "expected list, got List" false warnings.
+
+fn takeList(xs: list) -> int {
+    return arrays.length(xs)
+}
+
+fn takeMap(m: map) -> int {
+    return arrays.length(m)
+}
+
+fn main() -> void {
+    let xs = [1, 2, 3]
+    let m = { a: 1 }
+    io.println(convert.toString(takeList(xs)))
+    io.println(convert.toString(takeList([4, 5])))
+    io.println(convert.toString(takeMap(m)))
+    io.println(convert.toString(takeMap({ b: 2 })))
+}
+

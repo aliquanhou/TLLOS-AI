@@ -1,0 +1,8 @@
+// Container-version fixture: the body is deliberately trivial so that every
+// difference observed by scripts\verify-bytecode-version.ps1 comes from the
+// bytecodeVersion header alone, not from program semantics.
+
+fn main() -> void {
+    io.println("BYTECODE_VERSION_FIXTURE")
+}
+

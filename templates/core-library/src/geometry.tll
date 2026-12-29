@@ -1,0 +1,15 @@
+// geometry.tll — a second module, to show that a library is more than one file.
+
+export fn rectArea(width: int, height: int) -> int {
+    if width < 0 or height < 0 {
+        return -1
+    }
+    return width * height
+}
+
+export fn rectPerimeter(width: int, height: int) -> int {
+    if width < 0 or height < 0 {
+        return -1
+    }
+    return 2 * (width + height)
+}

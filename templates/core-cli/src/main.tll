@@ -1,0 +1,56 @@
+// main.tll — dispatch only. Parsing lives in args.tll.
+//
+// Exit codes, which the test cases depend on:
+//   0  success
+//   1  usage or bad arguments
+//   2  unknown command
+
+from "./args" import parse, parseNumber
+
+fn usage() {
+    io.println("Usage: core-cli <command> [args]")
+    io.println("Commands:")
+    io.println("  greet <name>   print a greeting")
+    io.println("  sum <a> <b>    add two integers")
+    io.println("  --help         show this text")
+}
+
+fn fail(message: string, code: int) {
+    io.eprintln(message)
+    process.exit(code)
+}
+
+fn main() {
+    let argv = process.argv
+    let decision = parse(argv)
+    let kind = decision["kind"]
+
+    if kind == "help" {
+        usage()
+        return
+    }
+    if kind == "usage" {
+        usage()
+        fail("error: no command given", 1)
+    }
+    if kind == "error" {
+        // A bad invocation is a usage problem: show the usage text, then say
+        // what was wrong on stderr and exit 1.
+        usage()
+        fail(decision["message"], 1)
+    }
+    if kind == "greet" {
+        io.println("Hello, " + decision["name"] + "!")
+        return
+    }
+    if kind == "sum" {
+        let left = parseNumber(decision["left"])
+        let right = parseNumber(decision["right"])
+        if left["ok"] != true or right["ok"] != true {
+            fail("error: sum needs two integers, got [" + decision["left"] + "] [" + decision["right"] + "]", 1)
+        }
+        io.println(convert.toString(left["value"] + right["value"]))
+        return
+    }
+    fail("error: unknown command [" + decision["command"] + "]", 2)
+}

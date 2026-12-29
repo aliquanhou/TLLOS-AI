@@ -1,0 +1,19 @@
+// Pins the current (known, unfixed) semantics of cross-module calls.
+//
+// `beta` lives in beta_only.tll and is NOT imported here, yet the linker actually
+// resolves it (both modules end up in one flat namespace). The type checker is the
+// only component that notices, because it sees the merged AST where imported names
+// carry their module-internal name and unimported ones do not.
+//
+// So this fixture asserts BOTH facts: the checker reports "undefined identifier
+// 'beta'" AND the program still runs. When the linker is later tightened to reject
+// unimported cross-module calls, this fixture must be updated deliberately — that
+// is the point of pinning it.
+
+from "./helped" import alpha
+
+fn main() -> void {
+    io.println(convert.toString(alpha(1)))
+    io.println(convert.toString(beta(2)))
+}
+

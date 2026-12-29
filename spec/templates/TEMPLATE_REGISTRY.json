@@ -1,0 +1,300 @@
+{
+  "registry_version": "1.0",
+  "updated": "2026-12-29",
+  "spec": "spec/templates/TEMPLATE_SPEC.md",
+  "schema": "spec/templates/tll-json.schema.json",
+  "status_vocabulary": [
+    "READY",
+    "PREVIEW",
+    "PLANNED",
+    "BLOCKED"
+  ],
+  "templates": [
+    {
+      "id": "core-hello",
+      "name": "Hello World",
+      "purpose": "最小可运行程序",
+      "status": "READY",
+      "language_features": [
+        "fn main",
+        "io.println",
+        "退出码"
+      ],
+      "blocked_by": [],
+      "owner": "A",
+      "evidence": "docs/templates/STATUS.md#e-core-hello",
+      "version": "0.1.0"
+    },
+    {
+      "id": "core-cli",
+      "name": "CLI Application",
+      "purpose": "命令行应用",
+      "status": "READY",
+      "language_features": [
+        "fn main",
+        "process.argv",
+        "convert.toString",
+        "退出码"
+      ],
+      "blocked_by": [],
+      "owner": "A",
+      "evidence": "docs/templates/STATUS.md#e-core-cli",
+      "notes": "argv[0]=解释器，argv[1]=脚本，用户参数从索引 2 开始",
+      "version": "0.1.0"
+    },
+    {
+      "id": "core-library",
+      "name": "Library",
+      "purpose": "可复用模块与库",
+      "status": "READY",
+      "language_features": [
+        "export fn",
+        "from \"./x\" import"
+      ],
+      "blocked_by": [],
+      "owner": "A",
+      "evidence": "docs/templates/STATUS.md#e-core-library",
+      "version": "0.1.0"
+    },
+    {
+      "id": "app-web",
+      "name": "Web Application",
+      "purpose": "Web 应用",
+      "status": "PLANNED",
+      "language_features": [
+        "HTTP 服务端"
+      ],
+      "blocked_by": [
+        "无官方 Web 框架与路由层"
+      ],
+      "owner": "A",
+      "evidence": "",
+      "version": "0.0.0"
+    },
+    {
+      "id": "app-http",
+      "name": "HTTP/API Server",
+      "purpose": "HTTP 服务与 API",
+      "status": "READY",
+      "language_features": [
+        "httpd 服务",
+        "路由分发",
+        "JSON 响应",
+        "vendor 副本"
+      ],
+      "blocked_by": [],
+      "owner": "A",
+      "evidence": "templates/VERIFICATION.md#app-http ; docs/templates/data/verification_report.csv",
+      "notes": "examples/http_server.tll 可编译；尚未做请求级验收与长驻服务测试",
+      "version": "0.1.0"
+    },
+    {
+      "id": "app-desktop",
+      "name": "Desktop Application",
+      "purpose": "桌面应用",
+      "status": "BLOCKED",
+      "language_features": [
+        "窗口/事件循环"
+      ],
+      "blocked_by": [
+        "无桌面 GUI 运行时与窗口系统绑定"
+      ],
+      "owner": "—",
+      "evidence": "",
+      "version": "0.0.0"
+    },
+    {
+      "id": "app-gui",
+      "name": "GUI Application",
+      "purpose": "图形用户界面",
+      "status": "BLOCKED",
+      "language_features": [
+        "绘图/控件/布局"
+      ],
+      "blocked_by": [
+        "无 GUI 库；无绘图上下文"
+      ],
+      "owner": "—",
+      "evidence": "",
+      "version": "0.0.0"
+    },
+    {
+      "id": "system-embedded",
+      "name": "Embedded System",
+      "purpose": "嵌入式程序",
+      "status": "PLANNED",
+      "language_features": [
+        "无操作系统环境",
+        "静态内存"
+      ],
+      "blocked_by": [
+        "运行时依赖 POSIX/Win32；无裸机目标"
+      ],
+      "owner": "—",
+      "evidence": "",
+      "version": "0.0.0"
+    },
+    {
+      "id": "system-native",
+      "name": "System Programming",
+      "purpose": "系统级程序",
+      "status": "PLANNED",
+      "language_features": [
+        "FFI",
+        "文件系统",
+        "进程"
+      ],
+      "blocked_by": [
+        "targets 仅 bytecode，无 native 代码生成",
+        "FFI 存在内置实现但尚无实测证据"
+      ],
+      "owner": "—",
+      "evidence": "",
+      "version": "0.0.0"
+    },
+    {
+      "id": "system-hardware",
+      "name": "Hardware Interface",
+      "purpose": "硬件接口",
+      "status": "PLANNED",
+      "language_features": [
+        "串口/GPIO/驱动访问"
+      ],
+      "blocked_by": [
+        "无硬件抽象层"
+      ],
+      "owner": "—",
+      "evidence": "",
+      "version": "0.0.0"
+    },
+    {
+      "id": "data-database",
+      "name": "Database Application",
+      "purpose": "数据库应用",
+      "status": "READY",
+      "language_features": [
+        "db 打开/建表",
+        "迁移",
+        "持久化 reopen",
+        "引号转义"
+      ],
+      "blocked_by": [],
+      "owner": "A",
+      "evidence": "templates/VERIFICATION.md#data-database ; docs/templates/data/verification_report.csv",
+      "notes": "examples/rest_api_sqlite.tll 可编译；未做 CRUD 断言",
+      "version": "0.1.0"
+    },
+    {
+      "id": "network-service",
+      "name": "Network Application",
+      "purpose": "网络服务",
+      "status": "PREVIEW",
+      "language_features": [
+        "TCP/UDP socket",
+        "HTTP client"
+      ],
+      "blocked_by": [],
+      "owner": "A",
+      "evidence": "docs/templates/STATUS.md#e-network-service",
+      "version": "0.0.0"
+    },
+    {
+      "id": "engineering-cad",
+      "name": "Engineering/CAD",
+      "purpose": "工程及 CAD 应用",
+      "status": "PLANNED",
+      "language_features": [
+        "几何计算",
+        "文件格式"
+      ],
+      "blocked_by": [
+        "CAD 能力属于 TLLOS CAD 项目，不在本仓"
+      ],
+      "owner": "—",
+      "evidence": "",
+      "version": "0.0.0"
+    },
+    {
+      "id": "ai-app",
+      "name": "AI Application",
+      "purpose": "AI 应用",
+      "status": "PLANNED",
+      "language_features": [
+        "模型推理接口"
+      ],
+      "blocked_by": [
+        "无官方推理运行时与模型协议"
+      ],
+      "owner": "—",
+      "evidence": "",
+      "version": "0.0.0"
+    },
+    {
+      "id": "ai-agent",
+      "name": "AI Agent",
+      "purpose": "智能体应用",
+      "status": "PLANNED",
+      "language_features": [
+        "工具调用协议",
+        "消息循环"
+      ],
+      "blocked_by": [
+        "工具协议未定稿",
+        "无官方 agent 运行时"
+      ],
+      "owner": "—",
+      "evidence": "",
+      "version": "0.0.0"
+    },
+    {
+      "id": "ai-multi-agent",
+      "name": "Multi-Agent System",
+      "purpose": "多智能体系统",
+      "status": "PLANNED",
+      "language_features": [
+        "调度",
+        "共享状态",
+        "消息总线"
+      ],
+      "blocked_by": [
+        "依赖 ai-agent 先行",
+        "调度语义未定义"
+      ],
+      "owner": "—",
+      "evidence": "",
+      "version": "0.0.0"
+    },
+    {
+      "id": "extension-plugin",
+      "name": "Plugin/Extension",
+      "purpose": "插件与扩展",
+      "status": "PLANNED",
+      "language_features": [
+        "扩展注册",
+        "生命周期钩子"
+      ],
+      "blocked_by": [
+        "扩展机制未成文规范"
+      ],
+      "owner": "—",
+      "evidence": "",
+      "version": "0.0.0"
+    },
+    {
+      "id": "runtime-concurrent",
+      "name": "Concurrent Application",
+      "purpose": "并发应用",
+      "status": "PREVIEW",
+      "language_features": [
+        "协程调度",
+        "channel",
+        "spawn"
+      ],
+      "blocked_by": [],
+      "owner": "A",
+      "evidence": "docs/templates/STATUS.md#e-runtime-concurrent",
+      "notes": "examples/concurrent_tcp.tll 可编译；未做并发正确性断言",
+      "version": "0.0.0"
+    }
+  ]
+}

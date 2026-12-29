@@ -1,0 +1,2651 @@
+// TLL Codegen - Self-hosting Bootstrap (v1.0 Phase 4)
+// AST to bytecode compiler, rewritten from TypeScript
+// Uses parallel lists for maps (TLL map field access is unreliable)
+
+// ============ OpCode constants ============
+let OP_LOAD_CONST = 0
+let OP_LOAD_VAR = 1
+let OP_STORE_VAR = 2
+let OP_ADD = 3
+let OP_SUB = 4
+let OP_MUL = 5
+let OP_DIV = 6
+let OP_MOD = 7
+let OP_POW = 8
+let OP_EQ = 9
+let OP_NEQ = 10
+let OP_LT = 11
+let OP_GT = 12
+let OP_LE = 13
+let OP_GE = 14
+let OP_AND = 15
+let OP_OR = 16
+let OP_NOT = 17
+let OP_NEG = 18
+let OP_JMP = 19
+let OP_JMP_IF_FALSE = 20
+let OP_CALL = 21
+let OP_RET = 22
+let OP_PRINT = 23
+let OP_PRINTLN = 24
+let OP_MAKE_ARRAY = 25
+let OP_MAKE_MAP = 26
+let OP_INDEX_GET = 28
+let OP_INDEX_SET = 29
+let OP_MEMBER_GET = 30
+let OP_MEMBER_SET = 31
+let OP_HALT = 32
+let OP_NOP = 33
+let OP_PUSH = 34
+let OP_CONCAT = 35
+let OP_LOAD_BUILTIN = 36
+let OP_THROW = 37
+let OP_TRY_START = 38
+let OP_TRY_END = 39
+let OP_LOAD_GLOBAL = 40
+let OP_STORE_GLOBAL = 41
+let OP_CLOSURE = 42
+let OP_GET_UPVALUE = 43
+let OP_SET_UPVALUE = 44
+let OP_BOX_LOCAL = 45
+// Bitwise operations (P0-15: blockchain stress test exposed gap)
+let OP_BAND = 46
+let OP_BOR = 47
+let OP_BXOR = 48
+let OP_BNOT = 49
+let OP_SHL = 50
+let OP_SHR = 51
+let OP_ROTR = 52
+let OP_ROTL = 53
+
+// Coroutine opcodes (P0-15.14: VM-level yield/resume)
+let OP_SPAWN = 54
+let OP_YIELD = 55
+// Coroutine sleep (P0-15.15: unified scheduler - timer-aware sleep)
+let OP_SLEEP = 56
+// Coroutine IO wait (P0-15.16: IO-aware unified scheduler)
+let OP_WAIT_READ = 57
+let OP_WAIT_WRITE = 58
+let OP_WAIT_CHANNEL = 59
+// P0-COMPILER-02: register move for ternary/branch result unification
+let OP_MOV = 60
+let OP_CATCH_ENTER = 61
+let OP_FINALLY_END = 62
+
+// ============ Codegen state ============
+let cg_instructions: list = []
+let cg_constants: list = []
+let cg_regCount = 0
+let cg_labelCounter = 0
+let cg_functions: list = []
+let cg_currentFn: map = null
+let cg_loopContexts: list = []
+let cg_currentBreakLabel = -1
+let cg_currentContinueLabel = -1
+let cg_breakPatchList: list = []
+let cg_continuePatchList: list = []
+let cg_mainFnIndex = 0
+let cg_allFnInstructions: list = []
+let cg_allFnLocalCounts: list = []
+let cg_currentLocalCount = 0
+// Closure state
+let cg_upvalueMap: list = []
+let cg_parentUpvalueMap: list = null
+let cg_closureEnvSize = 0
+// Try-finally context: when >= 0, returns inside try body jump to this label
+let cg_tryFinallyLabel = -1
+let cg_pendingReturnReg = -1
+let cg_tryFinallyPatches: list = []  // JMP instructions to patch to finally position
+
+// ============ Source map state (v2) ============
+// Source map entries are [pc, sourceIndex, line, column] and are recorded only
+// when the compile position changes, so the table stays small relative to code.
+let cg_sources: list = []          // interned source file paths, index = sourceIndex
+let cg_curSrc: string = ""         // source file of the node being compiled
+let cg_curSrcId = 0                // interned index of cg_curSrc
+let cg_curLine = 0
+let cg_curCol = 0
+let cg_positions: list = []        // positions of the function currently being compiled
+let cg_allFnPositions: list = []   // positions per function index (parallel to cg_allFnInstructions)
+
+// Calls whose name resolves to nothing: neither a local, a global, an upvalue nor
+// a declared function. These used to fall through to "indirect call of null", which
+// compiled fine and then silently did nothing at run time. They are recorded here
+// and turned into hard compile errors by the linker.
+let cg_unresolved: list = []
+
+// Native maps (map field access is reliable after undefined->null fix)
+let cg_fnMap: map = json.parse("{}")
+let cg_fnDeclMap: map = json.parse("{}")
+let cg_varMap: map = json.parse("{}")
+let cg_globalMap: map = json.parse("{}")
+let cg_enumMap: map = json.parse("{}")  // EnumName -> { variantName: value }
+let cg_methodDispatchMap: map = json.parse("{}")  // TypeName -> { methodName: fnName }
+let cg_anonCounter = 0
+
+// ============ Map helpers ============
+fn cg_fnMapGet(key: string) -> any { return cg_fnMap[key] }
+fn cg_fnMapSet(key: string, value: any) -> void { cg_fnMap[key] = value }
+
+fn cg_varMapGet(key: string) -> any { return cg_varMap[key] }
+fn cg_varMapSet(key: string, value: any) -> void { cg_varMap[key] = value }
+
+fn cg_globalMapGet(key: string) -> any { return cg_globalMap[key] }
+fn cg_globalMapSet(key: string, value: any) -> void { cg_globalMap[key] = value }
+
+// ============ Source map helpers ============
+// Intern a source path; the returned index is what bytecode "maps" entries store.
+fn cg_srcId(path: string) -> int {
+    let i = 0
+    while i < arrays.length(cg_sources) {
+        if arrays.get(cg_sources, i) == path { return i }
+        i = i + 1
+    }
+    arrays.push(cg_sources, path)
+    return arrays.length(cg_sources) - 1
+}
+
+// Adopt the compile position of an AST node. Nodes without position info keep
+// the enclosing position, so every instruction is still attributed to something.
+fn cg_setPos(node: map) -> void {
+    if node == null { return }
+    if node.line != null { cg_curLine = node.line }
+    if node.column != null { cg_curCol = node.column }
+    if node.src != null {
+        if node.src != cg_curSrc {
+            cg_curSrc = node.src
+            cg_curSrcId = cg_srcId(cg_curSrc)
+        }
+    }
+}
+
+// Record a position entry for the instruction at pc, but only when it differs
+// from the previous entry (run-length style compaction).
+fn cg_recordPos(pc: int) -> void {
+    // No position yet (module prologue before the first statement): record nothing
+    // rather than a bogus 0:0 entry. The next lookup falls back to the first entry.
+    if cg_curLine <= 0 { return }
+    let n = arrays.length(cg_positions)
+    if n > 0 {
+        let last = arrays.get(cg_positions, n - 1)
+        if arrays.get(last, 1) == cg_curSrcId {
+            if arrays.get(last, 2) == cg_curLine {
+                if arrays.get(last, 3) == cg_curCol { return }
+            }
+        }
+    }
+    arrays.push(cg_positions, [pc, cg_curSrcId, cg_curLine, cg_curCol])
+}
+
+// ============ Simple helpers ============
+fn cg_emit(opCode: int, opOperands: list) -> void {
+    let inst = { op: opCode, operands: opOperands }
+    let pc = arrays.length(cg_instructions)
+    arrays.push(cg_instructions, inst)
+    cg_recordPos(pc)
+}
+
+fn cg_allocReg() -> int {
+    let r = cg_regCount
+    cg_regCount = cg_regCount + 1
+    return r
+}
+
+fn cg_addConstant(value: any) -> int {
+    arrays.push(cg_constants, value)
+    return arrays.length(cg_constants) - 1
+}
+
+fn cg_newLabel() -> int {
+    let l = cg_labelCounter
+    cg_labelCounter = cg_labelCounter + 1
+    return l
+}
+
+fn cg_patchJump(instrIndex: int) -> void {
+    let inst = arrays.get(cg_instructions, instrIndex)
+    let operands = inst.operands
+    let newOperands: list = []
+    let i = 0
+    while i < arrays.length(operands) - 1 {
+        arrays.push(newOperands, arrays.get(operands, i))
+        i = i + 1
+    }
+    arrays.push(newOperands, arrays.length(cg_instructions))
+    inst.operands = newOperands
+}
+
+fn cg_getOrCreateVar(name: string) -> int {
+    let idx = cg_varMapGet(name)
+    if idx == null {
+        idx = cg_currentLocalCount
+        cg_currentLocalCount = idx + 1
+        cg_varMapSet(name, idx)
+    }
+    return idx
+}
+
+fn cg_resolveVar(name: string) -> map {
+    let localIdx = cg_varMapGet(name)
+    if localIdx != null {
+        return { index: localIdx, isGlobal: false }
+    }
+    let globalIdx = cg_globalMapGet(name)
+    if globalIdx != null {
+        return { index: globalIdx, isGlobal: true }
+    }
+    // P0-15.17 fix: module renaming prefixes top-level symbols as __mod_N__name.
+    // Function bodies (including anonymous FnExpr) may reference the original name.
+    // Fall back to trying common module prefixes directly (map.keys has scope issues in TLL).
+    let prefixIdx = 0
+    while prefixIdx < 10 {
+        let prefixedName = "__mod_" + convert.toString(prefixIdx) + "__" + name
+        let prefixedVal = cg_globalMapGet(prefixedName)
+        if prefixedVal != null {
+            return { index: prefixedVal, isGlobal: true }
+        }
+        prefixIdx = prefixIdx + 1
+    }
+    let idx = cg_currentLocalCount
+    cg_currentLocalCount = idx + 1
+    cg_varMapSet(name, idx)
+    return { index: idx, isGlobal: false }
+}
+
+// ============ Nested function collection ============
+
+// Recursively collect ALL function declarations (top-level + nested)
+// parentName: null for top-level, or internalName of enclosing function
+fn cg_collectFunctions(stmts: auto, parentName: auto, srcPath: auto) -> void {
+    let i = 0
+    while i < arrays.length(stmts) {
+        let stmt = arrays.get(stmts, i)
+        if stmt != null && stmt.kind == "Fn" {
+            let internalName = ""
+            if parentName == null {
+                internalName = stmt.name
+            } else {
+                internalName = parentName + "__" + stmt.name
+            }
+            stmt.internalName = internalName
+            stmt.parentInternalName = parentName
+            // Source map: top-level declarations carry their module path from the
+            // linker; nested declarations inherit the enclosing declaration's file.
+            if srcPath != null { stmt.src = srcPath }
+            let fnIdx = arrays.length(cg_functions)
+            cg_fnMapSet(internalName, fnIdx)
+            cg_fnDeclMap[internalName] = stmt
+            let isTop = false
+            if parentName == null { isTop = true }
+            let fnObj = { name: internalName, paramCount: arrays.length(stmt.params), instructions: [], localCount: 0, decl: stmt, isTopLevel: isTop, parentInternalName: parentName, upvalueMap: null }
+            arrays.push(cg_functions, fnObj)
+            // Recursively collect nested functions
+            if stmt.body != null && stmt.body.statements != null {
+                cg_collectFunctions(stmt.body.statements, internalName, stmt.src)
+            }
+        }
+        if stmt != null && stmt.kind == "Impl" {
+            // Collect impl methods as mangled functions
+            let implMethods = stmt.methods
+            if implMethods != null {
+                let mi = 0
+                while mi < arrays.length(implMethods) {
+                    let mFn = arrays.get(implMethods, mi)
+                    let mangledName = stmt.typeName + "__" + mFn.name
+                    mFn.internalName = mangledName
+                    mFn.name = mangledName
+                    mFn.parentInternalName = null
+                    if stmt.src != null { mFn.src = stmt.src }
+                    let fnIdx = arrays.length(cg_functions)
+                    cg_fnMapSet(mangledName, fnIdx)
+                    cg_fnDeclMap[mangledName] = mFn
+                    let fnObj = { name: mangledName, paramCount: arrays.length(mFn.params), instructions: [], localCount: 0, decl: mFn, isTopLevel: true, parentInternalName: null, upvalueMap: null }
+                    arrays.push(cg_functions, fnObj)
+                    // Register in dispatch map
+                    if cg_methodDispatchMap[stmt.typeName] == null {
+                        cg_methodDispatchMap[stmt.typeName] = json.parse("{}")
+                    }
+                    cg_methodDispatchMap[stmt.typeName][mFn.name] = mangledName
+                    // Recursively collect nested functions in method body
+                    if mFn.body != null && mFn.body.statements != null {
+                        cg_collectFunctions(mFn.body.statements, mangledName, mFn.src)
+                    }
+                    mi = mi + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+}
+
+// ============ Closure capture analysis ============
+
+fn cg_collectIdentsInExpr(expr: any, result: list) -> void {
+    if expr == null { return }
+    if convert.typeOf(expr) == "array" {
+        let i = 0
+        while i < arrays.length(expr) {
+            cg_collectIdentsInExpr(arrays.get(expr, i), result)
+            i = i + 1
+        }
+        return
+    }
+    let t = convert.typeOf(expr)
+    if t != "object" && t != "map" { return }
+    if expr.kind == "Fn" || expr.kind == "FnExpr" {
+        if expr.body != null {
+            cg_collectIdentsInExpr(expr.body, result)
+        }
+        return
+    }
+    if expr.kind == "Ident" {
+        let found = false
+        let ri = 0
+        while ri < arrays.length(result) {
+            if arrays.get(result, ri) == expr.name { found = true }
+            ri = ri + 1
+        }
+        if found == false { arrays.push(result, expr.name) }
+    }
+    let keys = ["left", "right", "operand", "callee", "args", "object", "index",
+        "value", "condition", "body", "elseBody", "statements", "elements", "entries",
+        "expression", "iterable", "block", "catchBlock", "finallyBlock"]
+    let ki = 0
+    while ki < arrays.length(keys) {
+        let k = arrays.get(keys, ki)
+        if expr[k] != null { cg_collectIdentsInExpr(expr[k], result) }
+        ki = ki + 1
+    }
+}
+
+fn cg_listContains(lst: list, name: string) -> bool {
+    let i = 0
+    while i < arrays.length(lst) {
+        if arrays.get(lst, i) == name { return true }
+        i = i + 1
+    }
+    return false
+}
+
+// Recursively collect all FnExpr (anonymous function) nodes in an expression tree
+fn cg_collectFnExprsInExpr(expr: any, result: list) -> void {
+    if expr == null { return }
+    if convert.typeOf(expr) == "array" {
+        let i = 0
+        while i < arrays.length(expr) {
+            cg_collectFnExprsInExpr(arrays.get(expr, i), result)
+            i = i + 1
+        }
+        return
+    }
+    let t = convert.typeOf(expr)
+    if t != "object" && t != "map" { return }
+    if expr.kind == "FnExpr" {
+        arrays.push(result, expr)
+        if expr.body != null {
+            cg_collectFnExprsInExpr(expr.body, result)
+        }
+        return
+    }
+    let keys = ["left", "right", "operand", "callee", "args", "object", "index",
+        "value", "condition", "body", "elseBody", "statements", "elements", "entries",
+        "expression", "iterable", "block", "catchBlock", "finallyBlock", "consequent", "alternate",
+        "declaration", "params", "returnType"]
+    let ki = 0
+    while ki < arrays.length(keys) {
+        let k = arrays.get(keys, ki)
+        if expr[k] != null { cg_collectFnExprsInExpr(expr[k], result) }
+        ki = ki + 1
+    }
+}
+
+fn cg_collectAllParamsAndLocals(fnDecl: map, result: list) -> void {
+    // Add this function's params
+    let pi = 0
+    while pi < arrays.length(fnDecl.params) {
+        let p = arrays.get(fnDecl.params, pi)
+        if cg_listContains(result, p.name) == false { arrays.push(result, p.name) }
+        pi = pi + 1
+    }
+    // Add this function's locals
+    if fnDecl.body != null && fnDecl.body.statements != null {
+        let si = 0
+        while si < arrays.length(fnDecl.body.statements) {
+            let stmt = arrays.get(fnDecl.body.statements, si)
+            if stmt != null && (stmt.kind == "Let" || stmt.kind == "Const") {
+                if cg_listContains(result, stmt.name) == false { arrays.push(result, stmt.name) }
+            }
+            if stmt != null && stmt.kind == "Fn" {
+                if cg_listContains(result, stmt.name) == false { arrays.push(result, stmt.name) }
+                cg_collectAllParamsAndLocals(stmt, result)
+            }
+            si = si + 1
+        }
+    }
+}
+
+fn cg_collectReferencedNames(fnDecl: map) -> list {
+    let result: list = []
+    let allBound: list = []
+    cg_collectAllParamsAndLocals(fnDecl, allBound)
+    let allIdents: list = []
+    if fnDecl.body != null { cg_collectIdentsInExpr(fnDecl.body, allIdents) }
+    let ii = 0
+    while ii < arrays.length(allIdents) {
+        let name = arrays.get(allIdents, ii)
+        if cg_listContains(allBound, name) == false {
+            if cg_listContains(result, name) == false { arrays.push(result, name) }
+        }
+        ii = ii + 1
+    }
+    return result
+}
+
+fn cg_collectCapturedByNested(fnDecl: map) -> list {
+    let result: list = []
+    let boundNames: list = []
+    let pi = 0
+    while pi < arrays.length(fnDecl.params) {
+        let p = arrays.get(fnDecl.params, pi)
+        arrays.push(boundNames, p.name)
+        pi = pi + 1
+    }
+    if fnDecl.body != null && fnDecl.body.statements != null {
+        let si = 0
+        while si < arrays.length(fnDecl.body.statements) {
+            let stmt = arrays.get(fnDecl.body.statements, si)
+            if stmt != null && (stmt.kind == "Let" || stmt.kind == "Const") {
+                arrays.push(boundNames, stmt.name)
+            }
+            if stmt != null && stmt.kind == "Fn" {
+                arrays.push(boundNames, stmt.name)
+            }
+            si = si + 1
+        }
+    }
+    if fnDecl.body == null || fnDecl.body.statements == null { return result }
+    let si = 0
+    while si < arrays.length(fnDecl.body.statements) {
+        let stmt = arrays.get(fnDecl.body.statements, si)
+        if stmt != null && stmt.kind == "Fn" {
+            let refs = cg_collectReferencedNames(stmt)
+            let ri = 0
+            while ri < arrays.length(refs) {
+                let ref = arrays.get(refs, ri)
+                if cg_listContains(boundNames, ref) && cg_listContains(result, ref) == false {
+                    arrays.push(result, ref)
+                }
+                ri = ri + 1
+            }
+        }
+        // Also scan for FnExpr (anonymous functions) in all statement expressions
+        if stmt != null {
+            let fnExprs: list = []
+            cg_collectFnExprsInExpr(stmt, fnExprs)
+            let fi = 0
+            while fi < arrays.length(fnExprs) {
+                let fnExpr = arrays.get(fnExprs, fi)
+                let refs2 = cg_collectReferencedNames(fnExpr)
+                let ri2 = 0
+                while ri2 < arrays.length(refs2) {
+                    let ref2 = arrays.get(refs2, ri2)
+                    if cg_listContains(boundNames, ref2) && cg_listContains(result, ref2) == false {
+                        arrays.push(result, ref2)
+                    }
+                    ri2 = ri2 + 1
+                }
+                fi = fi + 1
+            }
+        }
+        si = si + 1
+    }
+    return result
+}
+
+// ============ Unresolved call diagnostics ============
+// One line per call the linker must reject. The shape is fixed because the
+// compile-diagnostics gate greps for it, quotes included:
+//   <file>:<line>:<col>: unknown function 'name'
+fn cg_recordUnresolvedCall(name: string, node: map) -> void {
+    let line = 0
+    if node.line != null { line = convert.toInt(node.line) }
+    let col = 0
+    if node.column != null { col = convert.toInt(node.column) }
+    arrays.push(cg_unresolved, cg_curSrc + ":" + convert.toString(line) + ":" + convert.toString(col) + ": unknown function '" + name + "'")
+}
+
+export fn unresolvedCount() -> int { return arrays.length(cg_unresolved) }
+
+export fn unresolvedList() -> list { return cg_unresolved }
+
+// ============ Main entry ============
+// 2026-12-29: 判断某个顶层函数是不是"用户自己写的 main"。
+// 注意 linker 在 codegen 之前就把源码里的 main 改名成 __mod_<N>__main，
+// 所以这里不能拿 "main" 精确比对；入口 __main__ 是 codegen 自造的、decl 为 null，
+// 但为稳妥仍然显式排除它。后缀判断用 charAt 拼，避免依赖字符串库的具体 API。
+fn cg_isUserMainName(n: string) -> bool {
+    if n == "__main__" { return false }
+    let ln = strings.length(n)
+    if ln < 6 { return false }
+    let sfx = ""
+    let k = ln - 6
+    while k < ln {
+        sfx = sfx + strings.charAt(n, k)
+        k = k + 1
+    }
+    return sfx == "__main"
+}
+
+export fn compile(program: map) -> map {
+    cg_instructions = []
+    cg_constants = []
+    cg_regCount = 0
+    cg_labelCounter = 0
+    cg_functions = []
+    cg_loopContexts = []
+    cg_currentBreakLabel = -1
+    cg_currentContinueLabel = -1
+    cg_breakPatchList = []
+    cg_allFnInstructions = []
+    cg_allFnLocalCounts = []
+    cg_sources = []
+    cg_positions = []
+    cg_allFnPositions = []
+    cg_curSrc = ""
+    cg_curSrcId = 0
+    cg_curLine = 0
+    cg_curCol = 0
+    cg_currentLocalCount = 0
+    cg_fnMap = json.parse("{}")
+    cg_fnDeclMap = json.parse("{}")
+    cg_varMap = json.parse("{}")
+    cg_globalMap = json.parse("{}")
+    cg_anonCounter = 0
+    cg_unresolved = []
+
+    let stmts = program.statements
+
+    // First pass: recursively collect ALL function declarations (top-level + nested)
+    cg_collectFunctions(stmts, null, null)
+
+    // Collect global variables from top-level statements
+    let globalCounter = 0
+    let p1i = 0
+    while p1i < arrays.length(stmts) {
+        let stmt = arrays.get(stmts, p1i)
+        let kind = stmt.kind
+        if kind == "Let" || kind == "Const" {
+            cg_globalMapSet(stmt.name, globalCounter)
+            globalCounter = globalCounter + 1
+        }
+        p1i = p1i + 1
+    }
+
+    // Register top-level functions as global variables (nested functions are local)
+    let fgi = 0
+    while fgi < arrays.length(cg_functions) {
+        let fnObj = arrays.get(cg_functions, fgi)
+        if fnObj.isTopLevel == true {
+            cg_globalMapSet(fnObj.name, globalCounter)
+            globalCounter = globalCounter + 1
+        }
+        fgi = fgi + 1
+    }
+
+    // Create main function
+    cg_mainFnIndex = arrays.length(cg_functions)
+    let mainFn = { name: "__main__", paramCount: 0, instructions: [], localCount: 0 }
+    arrays.push(cg_functions, mainFn)
+
+    // Collect Enum declarations for variant resolution (must be before function body compilation)
+    cg_enumMap = json.parse("{}")
+    let eci = 0
+    while eci < arrays.length(stmts) {
+        let estmt = arrays.get(stmts, eci)
+        if estmt.kind == "Enum" {
+            let enumName = estmt.name
+            let variantMap = json.parse("{}")
+            let nextValue = 0
+            let evi = 0
+            while evi < arrays.length(estmt.variants) {
+                let v = arrays.get(estmt.variants, evi)
+                let val = nextValue
+                if v.value != null {
+                    if v.value.kind == "Int" {
+                        val = convert.toInt(v.value.value)
+                    }
+                }
+                // ADT: record payload info
+                if v.payload != null && arrays.length(v.payload) > 0 {
+                    variantMap[v.name] = { value: val, hasPayload: true, payloadCount: arrays.length(v.payload) }
+                } else {
+                    variantMap[v.name] = { value: val, hasPayload: false, payloadCount: 0 }
+                }
+                nextValue = val + 1
+                evi = evi + 1
+            }
+            cg_enumMap[enumName] = variantMap
+        }
+        eci = eci + 1
+    }
+
+    // Second pass: compile ALL function bodies (top-level + nested)
+    // IMPORTANT: must push placeholder for main to keep index alignment with cg_functions
+    let p2i = 0
+    while p2i < arrays.length(cg_functions) {
+        let fnObj = arrays.get(cg_functions, p2i)
+        if p2i == cg_mainFnIndex {
+            // Placeholder for main, will be replaced after main compilation
+            arrays.push(cg_allFnInstructions, null)
+            arrays.push(cg_allFnLocalCounts, 0)
+            arrays.push(cg_allFnPositions, [])
+        } else if fnObj.decl != null {
+            cg_compileFunction(fnObj.decl)
+            arrays.push(cg_allFnInstructions, cg_instructions)
+            arrays.push(cg_allFnLocalCounts, cg_currentLocalCount)
+            arrays.push(cg_allFnPositions, cg_positions)
+        } else {
+            arrays.push(cg_allFnInstructions, [])
+            arrays.push(cg_allFnLocalCounts, 0)
+            arrays.push(cg_allFnPositions, [])
+        }
+        p2i = p2i + 1
+    }
+
+    // Compile main
+    cg_currentFn = arrays.get(cg_functions, cg_mainFnIndex)
+    cg_regCount = 0
+    cg_varMap = json.parse("{}")
+    cg_labelCounter = 0
+    cg_instructions = []
+    cg_positions = []
+    cg_curSrc = ""
+    cg_curSrcId = 0
+    cg_curLine = 0
+    cg_curCol = 0
+    cg_currentLocalCount = 0
+    // P0-15.17 fix: reset closure state for main, same as cg_compileFunction does.
+    // Without this, cg_upvalueMap stays as {} (map) instead of [] (list), causing
+    // cg_listContains to misbehave and captured globals to be wrongly emitted as OP_GET_UPVALUE.
+    cg_upvalueMap = []
+    cg_parentUpvalueMap = null
+    cg_closureEnvSize = 0
+
+    // Emit function value initialization: use OP_CLOSURE with 0 captures for TOP-LEVEL functions
+    // This ensures function value comparison works correctly (not map reference comparison)
+    // Nested functions get their Function Value created at runtime in their enclosing function
+    let fvi = 0
+    while fvi < arrays.length(cg_functions) {
+        if fvi != cg_mainFnIndex {
+            let func = arrays.get(cg_functions, fvi)
+            // Skip nested functions
+            if func.isTopLevel != true {
+                fvi = fvi + 1
+                continue
+            }
+            let gIdx = cg_globalMapGet(func.name)
+            let fnValReg = cg_allocReg()
+            cg_emit(OP_CLOSURE, [fnValReg, fvi, 0])
+            cg_emit(OP_STORE_GLOBAL, [gIdx, fnValReg])
+        }
+        fvi = fvi + 1
+    }
+
+    // First pass: collect Enum declarations for variant resolution (Color.Red -> value)
+    let ei = 0
+    while ei < arrays.length(stmts) {
+        let estmt = arrays.get(stmts, ei)
+        if estmt.kind == "Enum" {
+            let enumName = estmt.name
+            let variantMap = json.parse("{}")
+            let nextValue = 0
+            let vi = 0
+            while vi < arrays.length(estmt.variants) {
+                let v = arrays.get(estmt.variants, vi)
+                let val = nextValue
+                if v.value != null {
+                    if v.value.kind == "Int" {
+                        val = convert.toInt(v.value.value)
+                    }
+                }
+                // ADT: record payload info
+                if v.payload != null && arrays.length(v.payload) > 0 {
+                    variantMap[v.name] = { value: val, hasPayload: true, payloadCount: arrays.length(v.payload) }
+                } else {
+                    variantMap[v.name] = { value: val, hasPayload: false, payloadCount: 0 }
+                }
+                nextValue = val + 1
+                vi = vi + 1
+            }
+            cg_enumMap[enumName] = variantMap
+        }
+        ei = ei + 1
+    }
+
+    // 2026-12-29: 用户写的 fn main 以前被整个丢掉。下面这个顶层语句循环明确跳过
+    // kind == "Fn"，所以 main 只被编译成 __mod_N__main 函数、永远没人调用，
+    // 表现为"编译成功、运行不报错、什么都不发生、exit 0"。
+    // 现在先找出它，再在 HALT 之前调用，结果写进 reg0（C 侧据此设置退出码）。
+    let userMainIdx = -1
+    let umi = 0
+    while umi < arrays.length(cg_functions) {
+        let ufn = arrays.get(cg_functions, umi)
+        if umi != cg_mainFnIndex && ufn.isTopLevel == true && ufn.decl != null && cg_isUserMainName(ufn.decl.name) {
+            userMainIdx = umi
+        }
+        umi = umi + 1
+    }
+    let mi = 0
+    while mi < arrays.length(stmts) {
+        let stmt = arrays.get(stmts, mi)
+        let kind = stmt.kind
+        if kind != "Fn" && kind != "Struct" && kind != "Enum" && kind != "Interface" && kind != "Impl" && kind != "Import" && kind != "FromImport" && kind != "Export" {
+            cg_compileStatement(stmt)
+        }
+        mi = mi + 1
+    }
+
+    if userMainIdx >= 0 {
+        // Call the user's main through an explicit register.
+        //
+        // OP_CALL with fnIdx >= 100000 means *indirect* call: the VM reads
+        // frame->registers[fnIdx - 100000] and calls whatever function value sits
+        // there (see do_call in host/c/vm.c). Passing userMainIdx + 100000 was only
+        // correct by coincidence: the registration loop hands out one register per
+        // TOP-LEVEL function while function indices also count nested ones, so the
+        // two numbers diverge as soon as a module contains a nested function. The
+        // call then read a register holding nothing callable, and the entry point
+        // returned null: the program executed, printed nothing and exited 0.
+        // Materialising the function value into a fresh register makes the call
+        // independent of the index/register gap.
+        let mainCallReg = cg_allocReg()
+        cg_emit(OP_CLOSURE, [mainCallReg, userMainIdx, 0])
+        cg_emit(OP_CALL, [0, mainCallReg + 100000, 0])
+    }
+    cg_emit(OP_HALT, [])
+    // Replace main placeholder (keeps index alignment with cg_functions)
+    cg_allFnInstructions[cg_mainFnIndex] = cg_instructions
+    // The frame must own every register the body writes. cg_allocReg() counts
+    // temporaries in cg_regCount while cg_currentLocalCount only tracks declared
+    // locals, so a module with many top-level functions writes r0..rN through
+    // OP_CLOSURE/OP_STORE_GLOBAL while localCount stays 0. The frame is then
+    // allocated with zero registers and those writes corrupt memory, which shows
+    // up as "compiles fine, runs, prints nothing, exit 0".
+    if cg_regCount > cg_currentLocalCount {
+        cg_currentLocalCount = cg_regCount
+    }
+    cg_allFnLocalCounts[cg_mainFnIndex] = cg_currentLocalCount
+    cg_allFnPositions[cg_mainFnIndex] = cg_positions
+    // P0-15.17 fix: save upvalueMap for main so nested closures see [] (not undefined)
+    cg_currentFn.upvalueMap = cg_upvalueMap
+
+    // Compile any dynamically added functions (anonymous functions added during body compilation)
+    // These were added to cg_functions after the second pass loop ended
+    while arrays.length(cg_allFnInstructions) < arrays.length(cg_functions) {
+        let dfi = arrays.length(cg_allFnInstructions)
+        let fnObj = arrays.get(cg_functions, dfi)
+        if fnObj.decl != null {
+            cg_compileFunction(fnObj.decl)
+            arrays.push(cg_allFnInstructions, cg_instructions)
+            arrays.push(cg_allFnLocalCounts, cg_currentLocalCount)
+            arrays.push(cg_allFnPositions, cg_positions)
+        } else {
+            arrays.push(cg_allFnInstructions, [])
+            arrays.push(cg_allFnLocalCounts, 0)
+            arrays.push(cg_allFnPositions, [])
+        }
+    }
+
+    // Rebuild functions list
+    let finalFunctions: list = []
+    let ffi = 0
+    while ffi < arrays.length(cg_functions) {
+        let func = arrays.get(cg_functions, ffi)
+        let instrs = arrays.get(cg_allFnInstructions, ffi)
+        let localCount = arrays.get(cg_allFnLocalCounts, ffi)
+        let newFn = { name: func.name, paramCount: func.paramCount, instructions: instrs, localCount: localCount }
+        arrays.push(finalFunctions, newFn)
+        ffi = ffi + 1
+    }
+
+    return {
+        bytecodeVersion: "1.2",
+        constants: cg_constants,
+        functions: finalFunctions,
+        mainFunctionIndex: cg_mainFnIndex,
+        globalCount: globalCounter,
+        sources: cg_sources,
+        maps: cg_allFnPositions
+    }
+}
+
+// ============ Function compilation ============
+fn cg_compileFunction(fnDecl: map) -> void {
+    // Search cg_functions list by internalName
+    let fnName = ""
+    if fnDecl.internalName != null {
+        fnName = fnDecl.internalName
+    } else {
+        fnName = fnDecl.name
+    }
+    let fnIdx = -1
+    let fi = 0
+    while fi < arrays.length(cg_functions) {
+        let f = arrays.get(cg_functions, fi)
+        if f.name == fnName {
+            fnIdx = fi
+            fi = arrays.length(cg_functions)
+        }
+        fi = fi + 1
+    }
+    cg_currentFn = arrays.get(cg_functions, fnIdx)
+    cg_regCount = 0
+    cg_varMap = json.parse("{}")
+    cg_labelCounter = 0
+    cg_instructions = []
+    cg_positions = []
+    cg_curSrc = ""
+    cg_curSrcId = 0
+    cg_curLine = fnDecl.line
+    cg_curCol = fnDecl.column
+    if fnDecl.src != null {
+        cg_curSrc = fnDecl.src
+        cg_curSrcId = cg_srcId(cg_curSrc)
+    }
+
+    // Save closure state
+    let savedUpvalueMap = cg_upvalueMap
+    let savedParentUpvalueMap = cg_parentUpvalueMap
+    let savedClosureEnvSize = cg_closureEnvSize
+
+    cg_upvalueMap = []
+    cg_closureEnvSize = 0
+    // Get parent's upvalueMap from function object
+    let parentName = cg_currentFn.parentInternalName
+    if parentName != null {
+        let pfi = 0
+        while pfi < arrays.length(cg_functions) {
+            let pf = arrays.get(cg_functions, pfi)
+            if pf.name == parentName {
+                cg_parentUpvalueMap = pf.upvalueMap
+                pfi = arrays.length(cg_functions)
+            }
+            pfi = pfi + 1
+        }
+    } else {
+        cg_parentUpvalueMap = null
+    }
+
+    let params = fnDecl.params
+    let i = 0
+    while i < arrays.length(params) {
+        cg_varMapSet(arrays.get(params, i)["name"], i)
+        i = i + 1
+    }
+    cg_currentLocalCount = arrays.length(params)
+
+    // Pre-register nested function names as local variables
+    if fnDecl.body != null && fnDecl.body.statements != null {
+        let bodyStmts = fnDecl.body.statements
+        let bsi = 0
+        while bsi < arrays.length(bodyStmts) {
+            let bs = arrays.get(bodyStmts, bsi)
+            if bs != null && bs.kind == "Fn" {
+                if cg_varMapGet(bs.name) == null {
+                    cg_varMapSet(bs.name, cg_currentLocalCount)
+                    cg_currentLocalCount = cg_currentLocalCount + 1
+                }
+            }
+            bsi = bsi + 1
+        }
+    }
+
+    // Capture analysis
+    let capturedByNested = cg_collectCapturedByNested(fnDecl)
+    let referencedFromOuter = cg_collectReferencedNames(fnDecl)
+
+    // Assign upvalue slots: first from parent, then captured by nested
+    if cg_parentUpvalueMap != null {
+        let ri = 0
+        while ri < arrays.length(referencedFromOuter) {
+            let name = arrays.get(referencedFromOuter, ri)
+            if cg_listContains(cg_parentUpvalueMap, name) && cg_listContains(cg_upvalueMap, name) == false {
+                arrays.push(cg_upvalueMap, name)
+                cg_closureEnvSize = cg_closureEnvSize + 1
+            }
+            ri = ri + 1
+        }
+    }
+    let ci = 0
+    while ci < arrays.length(capturedByNested) {
+        let name = arrays.get(capturedByNested, ci)
+        if cg_listContains(cg_upvalueMap, name) == false {
+            arrays.push(cg_upvalueMap, name)
+            cg_closureEnvSize = cg_closureEnvSize + 1
+        }
+        ci = ci + 1
+    }
+
+    // Emit BOX_LOCAL for captured parameters
+    let pi = 0
+    while pi < arrays.length(params) {
+        let pname = arrays.get(params, pi)["name"]
+        if cg_listContains(capturedByNested, pname) {
+            // Find upvalue slot
+            let slot = -1
+            let si = 0
+            while si < arrays.length(cg_upvalueMap) {
+                if arrays.get(cg_upvalueMap, si) == pname { slot = si; si = arrays.length(cg_upvalueMap) }
+                si = si + 1
+            }
+            cg_emit(OP_BOX_LOCAL, [pi, slot])
+        }
+        pi = pi + 1
+    }
+
+    cg_compileBlock(fnDecl.body)
+
+    // Implicit return void only if last instruction is not RET
+    let needImplicitRet = true
+    if arrays.length(cg_instructions) > 0 {
+        let lastInst = arrays.get(cg_instructions, arrays.length(cg_instructions) - 1)
+        if lastInst.op == OP_RET { needImplicitRet = false }
+    }
+    if needImplicitRet {
+        let voidReg = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [voidReg, cg_addConstant(null)])
+        cg_emit(OP_RET, [voidReg])
+    }
+
+    // Save upvalueMap for nested functions
+    cg_currentFn.upvalueMap = cg_upvalueMap
+
+    // Restore closure state
+    cg_upvalueMap = savedUpvalueMap
+    cg_parentUpvalueMap = savedParentUpvalueMap
+    cg_closureEnvSize = savedClosureEnvSize
+}
+
+fn cg_compileBlock(block: map) -> void {
+    let stmts = block.statements
+    let i = 0
+    while i < arrays.length(stmts) {
+        cg_compileStatement(arrays.get(stmts, i))
+        i = i + 1
+    }
+}
+
+// ============ Statement compilation ============
+fn cg_compileStatement(stmt: map) -> void {
+    if stmt == null { return }
+    cg_setPos(stmt)
+    let kind = stmt.kind
+
+    if kind == "Fn" {
+        // Nested function definition: create Function Value and store in local variable
+        let internalName = ""
+        if stmt.internalName != null {
+            internalName = stmt.internalName
+        } else {
+            internalName = stmt.name
+        }
+        // Find fnIdx
+        let nestedFnIdx = -1
+        let nfi = 0
+        while nfi < arrays.length(cg_functions) {
+            if arrays.get(cg_functions, nfi).name == internalName {
+                nestedFnIdx = nfi
+                nfi = arrays.length(cg_functions)
+            }
+            nfi = nfi + 1
+        }
+        if nestedFnIdx >= 0 {
+            let fnValReg = 0
+            if cg_closureEnvSize > 0 {
+                // Find which external variables this named function actually references
+                let referencedNames = cg_collectReferencedNames(stmt)
+                let capturedSlots: list = []
+                let ri = 0
+                while ri < arrays.length(referencedNames) {
+                    let rname = arrays.get(referencedNames, ri)
+                    let si = 0
+                    while si < arrays.length(cg_upvalueMap) {
+                        if arrays.get(cg_upvalueMap, si) == rname {
+                            arrays.push(capturedSlots, si)
+                            si = arrays.length(cg_upvalueMap)
+                        }
+                        si = si + 1
+                    }
+                    ri = ri + 1
+                }
+                let actualCaptureCount = arrays.length(capturedSlots)
+                if actualCaptureCount > 0 {
+                    // Has captured variables: use OP_CLOSURE with correct slots
+                    let operands: list = []
+                    fnValReg = cg_allocReg()
+                    arrays.push(operands, fnValReg)
+                    arrays.push(operands, nestedFnIdx)
+                    arrays.push(operands, actualCaptureCount)
+                    let csi = 0
+                    while csi < actualCaptureCount {
+                        arrays.push(operands, arrays.get(capturedSlots, csi))
+                        csi = csi + 1
+                    }
+                    cg_emit(OP_CLOSURE, operands)
+                } else {
+                    // No actual captured variables: use OP_CLOSURE with 0 captures
+                    // This ensures function value comparison works correctly (not map reference comparison)
+                    fnValReg = cg_allocReg()
+                    cg_emit(OP_CLOSURE, [fnValReg, nestedFnIdx, 0])
+                }
+            } else {
+                // No capture: use OP_CLOSURE with 0 captures
+                // This ensures function value comparison works correctly (not map reference comparison)
+                fnValReg = cg_allocReg()
+                cg_emit(OP_CLOSURE, [fnValReg, nestedFnIdx, 0])
+            }
+            // Store to local variable
+            let resolved = cg_resolveVar(stmt.name)
+            if resolved.isGlobal {
+                cg_emit(OP_STORE_GLOBAL, [resolved.index, fnValReg])
+            } else {
+                cg_emit(OP_STORE_VAR, [resolved.index, fnValReg])
+            }
+            // If this function is captured by nested function, box it after initialization
+            if resolved.isGlobal == false && cg_listContains(cg_upvalueMap, stmt.name) {
+                let slot = -1
+                let si = 0
+                while si < arrays.length(cg_upvalueMap) {
+                    if arrays.get(cg_upvalueMap, si) == stmt.name { slot = si; si = arrays.length(cg_upvalueMap) }
+                    si = si + 1
+                }
+                cg_emit(OP_BOX_LOCAL, [resolved.index, slot])
+            }
+        }
+        return
+    }
+
+    if kind == "Let" || kind == "Const" {
+        // Destructuring assignment: let (a, b, c) = tuple
+        if stmt.isDestructuring == true && stmt.names != null {
+            let tupleReg = cg_compileExpression(stmt.value)
+            let di = 0
+            while di < arrays.length(stmt.names) {
+                let dname = arrays.get(stmt.names, di)
+                let dresolved = null
+                if cg_currentFn != null && cg_currentFn.name == "__main__" {
+                    dresolved = cg_resolveVar(dname)
+                } else {
+                    let dlocalIdx = cg_getOrCreateVar(dname)
+                    dresolved = { index: dlocalIdx, isGlobal: false }
+                }
+                let didxReg = cg_allocReg()
+                cg_emit(OP_LOAD_CONST, [didxReg, cg_addConstant(di)])
+                let delemReg = cg_allocReg()
+                cg_emit(OP_INDEX_GET, [delemReg, tupleReg, didxReg])
+                if dresolved.isGlobal {
+                    cg_emit(OP_STORE_GLOBAL, [dresolved.index, delemReg])
+                } else {
+                    cg_emit(OP_STORE_VAR, [dresolved.index, delemReg])
+                }
+                di = di + 1
+            }
+            return
+        }
+        // P0-15.18.4-RUNTIME.3 fix: in non-main functions, let/const must create a NEW local
+        // variable, not fall back to a global with the same name. cg_resolveVar would return
+        // the global, causing function-local assignments to silently overwrite globals.
+        // In main (top-level), variables ARE globals, so cg_resolveVar is correct there.
+        let resolved = null
+        if cg_currentFn != null && cg_currentFn.name == "__main__" {
+            resolved = cg_resolveVar(stmt.name)
+        } else {
+            let localIdx = cg_getOrCreateVar(stmt.name)
+            resolved = { index: localIdx, isGlobal: false }
+        }
+        let isSelfRef = false
+        let selfSlot = -1
+        // Detect self-referencing closure: lambda that captures the variable being assigned.
+        // For `let wrapper = fn(...) { ... wrapper ... }`, the closure needs wrapper's box
+        // to exist BEFORE OP_CLOSURE runs, otherwise the captured self upvalue is NULL.
+        if resolved.isGlobal == false && stmt.value != null && stmt.value.kind == "FnExpr" && cg_listContains(cg_upvalueMap, stmt.name) {
+            isSelfRef = true
+            let si = 0
+            while si < arrays.length(cg_upvalueMap) {
+                if arrays.get(cg_upvalueMap, si) == stmt.name { selfSlot = si; si = arrays.length(cg_upvalueMap) }
+                si = si + 1
+            }
+            // Step 1: Create empty box first (local is null at this point)
+            cg_emit(OP_BOX_LOCAL, [resolved.index, selfSlot])
+        }
+        // Step 2: Compile the lambda (OP_CLOSURE) - self box now exists in closureEnv
+        let valueReg = cg_compileExpression(stmt.value)
+        if isSelfRef {
+            // Step 3: Write closure into self box so closure's env sees the correct identity
+            cg_emit(OP_SET_UPVALUE, [selfSlot, valueReg])
+        }
+        // Step 4: Store to local variable
+        if resolved.isGlobal {
+            cg_emit(OP_STORE_GLOBAL, [resolved.index, valueReg])
+        } else {
+            cg_emit(OP_STORE_VAR, [resolved.index, valueReg])
+        }
+        // If this local is captured by nested function (but not self-ref, already boxed above)
+        if isSelfRef == false && resolved.isGlobal == false && cg_listContains(cg_upvalueMap, stmt.name) {
+            let slot = -1
+            let si = 0
+            while si < arrays.length(cg_upvalueMap) {
+                if arrays.get(cg_upvalueMap, si) == stmt.name { slot = si; si = arrays.length(cg_upvalueMap) }
+                si = si + 1
+            }
+            cg_emit(OP_BOX_LOCAL, [resolved.index, slot])
+        }
+        return
+    }
+
+    if kind == "Return" {
+        if stmt.value != null {
+            let reg = cg_compileExpression(stmt.value)
+            cg_setPos(stmt)
+            if cg_tryFinallyLabel == -2 {
+                cg_pendingReturnReg = reg
+                let jmpIdx = arrays.length(cg_instructions)
+                cg_emit(OP_JMP, [-1])
+                arrays.push(cg_tryFinallyPatches, jmpIdx)
+            } else if cg_tryFinallyLabel >= 0 {
+                cg_pendingReturnReg = reg
+                cg_emit(OP_JMP, [cg_tryFinallyLabel])
+            } else {
+                cg_emit(OP_RET, [reg])
+            }
+        } else {
+            let reg = cg_allocReg()
+            cg_emit(OP_LOAD_CONST, [reg, cg_addConstant(null)])
+            if cg_tryFinallyLabel == -2 {
+                cg_pendingReturnReg = reg
+                let jmpIdx = arrays.length(cg_instructions)
+                cg_emit(OP_JMP, [-1])
+                arrays.push(cg_tryFinallyPatches, jmpIdx)
+            } else if cg_tryFinallyLabel >= 0 {
+                cg_pendingReturnReg = reg
+                cg_emit(OP_JMP, [cg_tryFinallyLabel])
+            } else {
+                cg_emit(OP_RET, [reg])
+            }
+        }
+        return
+    }
+
+    if kind == "If" { cg_compileIf(stmt); return }
+    if kind == "While" { cg_compileWhile(stmt); return }
+    if kind == "For" { cg_compileFor(stmt); return }
+    if kind == "Break" {
+        let breakIdx = arrays.length(cg_instructions)
+        cg_emit(OP_JMP, [-1])
+        arrays.push(cg_breakPatchList, breakIdx)
+        return
+    }
+    if kind == "Continue" {
+        if cg_currentContinueLabel == -2 {
+            // For loop: forward reference to increment point
+            let contIdx = arrays.length(cg_instructions)
+            cg_emit(OP_JMP, [-1])
+            arrays.push(cg_continuePatchList, contIdx)
+        } else {
+            cg_emit(OP_JMP, [cg_currentContinueLabel])
+        }
+        return
+    }
+    if kind == "Throw" { let r = cg_compileExpression(stmt.value); cg_setPos(stmt); cg_emit(OP_THROW, [r]); return }
+    if kind == "Try" { cg_compileTry(stmt); return }
+    if kind == "Match" { cg_compileMatch(stmt); return }
+    if kind == "Block" { cg_compileBlock(stmt); return }
+    if kind == "ExpressionStatement" { cg_compileExpression(stmt.expression); return }
+    if kind == "Export" { cg_compileStatement(stmt.declaration); return }
+}
+
+fn cg_compileTernary(expr: map) -> int {
+    let condReg = cg_compileExpression(expr.condition)
+    let resultReg = cg_allocReg()
+    let jmpFalseIdx = arrays.length(cg_instructions)
+    cg_emit(OP_JMP_IF_FALSE, [condReg, -1])
+    let consequentReg = cg_compileExpression(expr.consequent)
+    cg_emit(OP_MOV, [resultReg, consequentReg])
+    let jmpEndIdx = arrays.length(cg_instructions)
+    cg_emit(OP_JMP, [-1])
+    cg_patchJump(jmpFalseIdx)
+    let alternateReg = cg_compileExpression(expr.alternate)
+    cg_emit(OP_MOV, [resultReg, alternateReg])
+    cg_patchJump(jmpEndIdx)
+    return resultReg
+}
+
+fn cg_compileIf(stmt: map) -> void {
+    let condReg = cg_compileExpression(stmt.condition)
+    let jmpFalseIdx = arrays.length(cg_instructions)
+    cg_emit(OP_JMP_IF_FALSE, [condReg, -1])
+    cg_compileBlock(stmt.consequent)
+    if stmt.alternate != null {
+        let jmpEndIdx = arrays.length(cg_instructions)
+        cg_emit(OP_JMP, [-1])
+        cg_patchJump(jmpFalseIdx)
+        let alt = stmt.alternate
+        if alt.kind == "If" { cg_compileIf(alt) } else { cg_compileBlock(alt) }
+        cg_patchJump(jmpEndIdx)
+    } else {
+        cg_patchJump(jmpFalseIdx)
+    }
+}
+
+fn cg_compileMatch(stmt: map) -> void {
+    // Compile match value
+    let valueReg = cg_compileExpression(stmt.value)
+    let endJumpList: list = []
+    let armCount = arrays.length(stmt.arms)
+    let i = 0
+    while i < armCount {
+        let arm = arrays.get(stmt.arms, i)
+        let isLast = (i == armCount - 1)
+        if arm.patternType == "wildcard" {
+            // Wildcard: always matches, execute body
+            cg_compileStatement(arm.body)
+        } else {
+            // Compile pattern expression
+            let patternReg = cg_compileExpression(arm.pattern)
+            // Compare value == pattern
+            let eqReg = cg_allocReg()
+            cg_emit(OP_EQ, [eqReg, valueReg, patternReg])
+            // If not equal, jump to next arm (or end)
+            let jmpFalseIdx = arrays.length(cg_instructions)
+            cg_emit(OP_JMP_IF_FALSE, [eqReg, -1])
+            // Execute body
+            cg_compileStatement(arm.body)
+            // Jump to end of match
+            let jmpEndIdx = arrays.length(cg_instructions)
+            cg_emit(OP_JMP, [-1])
+            arrays.push(endJumpList, jmpEndIdx)
+            // Patch the false jump to here (next arm)
+            cg_patchJump(jmpFalseIdx)
+        }
+        i = i + 1
+    }
+    // Patch all end jumps to current position
+    let j = 0
+    while j < arrays.length(endJumpList) {
+        cg_patchJump(arrays.get(endJumpList, j))
+        j = j + 1
+    }
+}
+
+fn cg_compileTry(stmt: map) -> void {
+    // Save old try-finally context
+    let oldTryFinallyLabel = cg_tryFinallyLabel
+    let oldPendingReturnReg = cg_pendingReturnReg
+    let oldPatches = cg_tryFinallyPatches
+    cg_pendingReturnReg = -1
+
+    let hasFinally = stmt.finallyBlock != null
+    if hasFinally {
+        cg_tryFinallyLabel = -2  // special: use forward reference patches
+        cg_tryFinallyPatches = []
+    }
+
+    // TRY_START with catch label placeholder
+    let tryStartIdx = arrays.length(cg_instructions)
+    cg_emit(OP_TRY_START, [-1])
+
+    // Compile try body (returns will JMP to finally via forward refs)
+    cg_compileBlock(stmt.block)
+
+    // TRY_END
+    cg_emit(OP_TRY_END, [])
+
+    // Jump over catch block (to finally or end)
+    let jmpOverCatchIdx = arrays.length(cg_instructions)
+    cg_emit(OP_JMP, [-1])
+
+    // Patch TRY_START catch label to current position
+    cg_patchJump(tryStartIdx)
+
+    // Catch block
+    if stmt.catchBlock != null {
+        cg_emit(OP_CATCH_ENTER, [])
+        if stmt.catchParam != null && stmt.catchParam != "" {
+            let errVarIdx = cg_getOrCreateVar(stmt.catchParam)
+            cg_emit(OP_STORE_VAR, [errVarIdx, 0])
+        }
+        cg_compileBlock(stmt.catchBlock)
+    }
+
+    // Finally block
+    if hasFinally {
+        // Patch jump-over-catch to land at finally
+        cg_patchJump(jmpOverCatchIdx)
+        // Patch all forward-reference JMPs from returns in try body
+        let finallyPos = arrays.length(cg_instructions)
+        let pi = 0
+        while pi < arrays.length(cg_tryFinallyPatches) {
+            let patchIdx = arrays.get(cg_tryFinallyPatches, pi)
+            let inst = arrays.get(cg_instructions, patchIdx)
+            inst.operands = [finallyPos]
+            pi = pi + 1
+        }
+        // Compile finally body
+        cg_compileBlock(stmt.finallyBlock)
+        // Mark end of finally: rethrow if exception is pending
+        cg_emit(OP_FINALLY_END, [])
+        // If there was a pending return from try body, execute it now
+        if cg_pendingReturnReg >= 0 {
+            cg_emit(OP_RET, [cg_pendingReturnReg])
+        }
+    } else {
+        cg_patchJump(jmpOverCatchIdx)
+    }
+
+    // Restore old context
+    cg_tryFinallyLabel = oldTryFinallyLabel
+    cg_pendingReturnReg = oldPendingReturnReg
+    cg_tryFinallyPatches = oldPatches
+}
+
+fn cg_compileForRange(stmt: map) -> void {
+    // for x in start..end { body } or for x in start..=end { body }
+    let range = stmt.iterable
+    let startVar = cg_getOrCreateVar("__for_start_" + convert.toString(cg_labelCounter))
+    let endVar = cg_getOrCreateVar("__for_end_" + convert.toString(cg_labelCounter))
+    cg_labelCounter = cg_labelCounter + 1
+    // Compile start and end
+    let startReg = cg_compileExpression(range.start)
+    cg_emit(OP_STORE_VAR, [startVar, startReg])
+    let endReg = cg_compileExpression(range.end)
+    cg_emit(OP_STORE_VAR, [endVar, endReg])
+    // Save loop context
+    let oldBreak = cg_currentBreakLabel
+    let oldContinue = cg_currentContinueLabel
+    let oldBreakPatchList = cg_breakPatchList
+    let oldContinuePatchList = cg_continuePatchList
+    let startIdx = arrays.length(cg_instructions)
+    cg_currentContinueLabel = -2
+    cg_breakPatchList = []
+    cg_continuePatchList = []
+    // Condition: idx < end (exclusive) or idx <= end (inclusive)
+    let idxReg = cg_allocReg()
+    cg_emit(OP_LOAD_VAR, [idxReg, startVar])
+    let endLoadReg = cg_allocReg()
+    cg_emit(OP_LOAD_VAR, [endLoadReg, endVar])
+    let cmpReg = cg_allocReg()
+    if range.inclusive == true {
+        cg_emit(OP_LE, [cmpReg, idxReg, endLoadReg])
+    } else {
+        cg_emit(OP_LT, [cmpReg, idxReg, endLoadReg])
+    }
+    let jmpEndIdx = arrays.length(cg_instructions)
+    cg_emit(OP_JMP_IF_FALSE, [cmpReg, -1])
+    // Set loop variable: x = idx
+    let loopVar = cg_getOrCreateVar(stmt.variable)
+    cg_emit(OP_STORE_VAR, [loopVar, idxReg])
+    // Compile body
+    cg_compileBlock(stmt.body)
+    // Patch continue statements to increment point
+    let incIdx = arrays.length(cg_instructions)
+    let ci = 0
+    while ci < arrays.length(cg_continuePatchList) {
+        let patchIdx = arrays.get(cg_continuePatchList, ci)
+        let inst = arrays.get(cg_instructions, patchIdx)
+        inst.operands = [incIdx]
+        ci = ci + 1
+    }
+    // Increment: idx = idx + 1
+    let idxLoadReg = cg_allocReg()
+    cg_emit(OP_LOAD_VAR, [idxLoadReg, startVar])
+    let oneReg = cg_allocReg()
+    cg_emit(OP_LOAD_CONST, [oneReg, cg_addConstant(1)])
+    let addReg = cg_allocReg()
+    cg_emit(OP_ADD, [addReg, idxLoadReg, oneReg])
+    cg_emit(OP_STORE_VAR, [startVar, addReg])
+    // Jump back to condition
+    cg_emit(OP_JMP, [startIdx])
+    // Patch break statements
+    let endIdx = arrays.length(cg_instructions)
+    let bi = 0
+    while bi < arrays.length(cg_breakPatchList) {
+        let patchIdx = arrays.get(cg_breakPatchList, bi)
+        let inst = arrays.get(cg_instructions, patchIdx)
+        inst.operands = [endIdx]
+        bi = bi + 1
+    }
+    cg_patchJump(jmpEndIdx)
+    // Restore loop context
+    cg_currentBreakLabel = oldBreak
+    cg_currentContinueLabel = oldContinue
+    cg_breakPatchList = oldBreakPatchList
+    cg_continuePatchList = oldContinuePatchList
+}
+
+fn cg_compileFor(stmt: map) -> void {
+    // for x in iterable { body }
+    // Special case: Range iteration (for x in start..end)
+    if stmt.iterable.kind == "Range" {
+        cg_compileForRange(stmt)
+        return
+    }
+    // Compile iterable to array
+    let iterReg = cg_compileExpression(stmt.iterable)
+    // Allocate index and length variables
+    let idxVar = cg_getOrCreateVar("__for_idx_" + convert.toString(cg_labelCounter))
+    let lenVar = cg_getOrCreateVar("__for_len_" + convert.toString(cg_labelCounter))
+    cg_labelCounter = cg_labelCounter + 1
+    // Get array length via builtin
+    let lenReg = cg_allocReg()
+    cg_emit(OP_LOAD_BUILTIN, [lenReg, 49])  // arrays.length
+    cg_emit(OP_PUSH, [iterReg])
+    cg_emit(OP_CALL, [lenReg, lenReg + 100000, 1])
+    cg_emit(OP_STORE_VAR, [lenVar, lenReg])
+    // Initialize index to 0
+    let zeroReg = cg_allocReg()
+    cg_emit(OP_LOAD_CONST, [zeroReg, cg_addConstant(0)])
+    cg_emit(OP_STORE_VAR, [idxVar, zeroReg])
+    // Save loop context
+    let oldBreak = cg_currentBreakLabel
+    let oldContinue = cg_currentContinueLabel
+    let oldBreakPatchList = cg_breakPatchList
+    let oldContinuePatchList = cg_continuePatchList
+    let startIdx = arrays.length(cg_instructions)
+    cg_currentContinueLabel = -2  // forward reference: patched at increment point
+    cg_breakPatchList = []
+    cg_continuePatchList = []
+    // Condition: idx < len
+    let idxReg = cg_allocReg()
+    cg_emit(OP_LOAD_VAR, [idxReg, idxVar])
+    let lenLoadReg = cg_allocReg()
+    cg_emit(OP_LOAD_VAR, [lenLoadReg, lenVar])
+    let cmpReg = cg_allocReg()
+    cg_emit(OP_LT, [cmpReg, idxReg, lenLoadReg])
+    let jmpEndIdx = arrays.length(cg_instructions)
+    cg_emit(OP_JMP_IF_FALSE, [cmpReg, -1])
+    // Set loop variable: x = iterable[idx]
+    let elemReg = cg_allocReg()
+    cg_emit(OP_LOAD_BUILTIN, [elemReg, 50])  // arrays.get
+    cg_emit(OP_PUSH, [iterReg])
+    cg_emit(OP_PUSH, [idxReg])
+    cg_emit(OP_CALL, [elemReg, elemReg + 100000, 2])
+    let loopVar = cg_getOrCreateVar(stmt.variable)
+    cg_emit(OP_STORE_VAR, [loopVar, elemReg])
+    // Compile body
+    cg_compileBlock(stmt.body)
+    // Patch all continue statements to jump to increment point
+    let continueTarget = arrays.length(cg_instructions)
+    let ci = 0
+    while ci < arrays.length(cg_continuePatchList) {
+        let contIdx = arrays.get(cg_continuePatchList, ci)
+        let inst = arrays.get(cg_instructions, contIdx)
+        inst.operands = [continueTarget]
+        ci = ci + 1
+    }
+    // Increment index
+    let idxLoadReg = cg_allocReg()
+    cg_emit(OP_LOAD_VAR, [idxLoadReg, idxVar])
+    let oneReg = cg_allocReg()
+    cg_emit(OP_LOAD_CONST, [oneReg, cg_addConstant(1)])
+    let addReg = cg_allocReg()
+    cg_emit(OP_ADD, [addReg, idxLoadReg, oneReg])
+    cg_emit(OP_STORE_VAR, [idxVar, addReg])
+    // Patch all break statements to jump to after the loop
+    let breakTarget = arrays.length(cg_instructions) + 1
+    let bi = 0
+    while bi < arrays.length(cg_breakPatchList) {
+        let breakIdx = arrays.get(cg_breakPatchList, bi)
+        let inst = arrays.get(cg_instructions, breakIdx)
+        inst.operands = [breakTarget]
+        bi = bi + 1
+    }
+    // Jump back to start
+    cg_emit(OP_JMP, [startIdx])
+    // Patch end
+    cg_patchJump(jmpEndIdx)
+    cg_currentBreakLabel = oldBreak
+    cg_currentContinueLabel = oldContinue
+    cg_breakPatchList = oldBreakPatchList
+    cg_continuePatchList = oldContinuePatchList
+}
+
+fn cg_compileWhile(stmt: map) -> void {
+    let startIdx = arrays.length(cg_instructions)
+    let condReg = cg_compileExpression(stmt.condition)
+    let jmpEndIdx = arrays.length(cg_instructions)
+    cg_emit(OP_JMP_IF_FALSE, [condReg, -1])
+
+    // Save old loop context
+    let oldBreakLabel = cg_currentBreakLabel
+    let oldContinueLabel = cg_currentContinueLabel
+    let oldBreakPatchList = cg_breakPatchList
+
+    // Set new loop context
+    cg_currentBreakLabel = -1
+    cg_currentContinueLabel = startIdx
+    cg_breakPatchList = []
+
+    cg_compileBlock(stmt.body)
+
+    // Patch all break statements to jump to after the loop
+    let breakTarget = arrays.length(cg_instructions) + 1
+    let bi = 0
+    while bi < arrays.length(cg_breakPatchList) {
+        let breakIdx = arrays.get(cg_breakPatchList, bi)
+        let inst = arrays.get(cg_instructions, breakIdx)
+        inst.operands = [breakTarget]
+        bi = bi + 1
+    }
+
+    // Restore old loop context
+    cg_currentBreakLabel = oldBreakLabel
+    cg_currentContinueLabel = oldContinueLabel
+    cg_breakPatchList = oldBreakPatchList
+
+    cg_emit(OP_JMP, [startIdx])
+    cg_patchJump(jmpEndIdx)
+}
+
+// ============ Expression compilation ============
+fn cg_compileExpression(expr: map) -> int {
+    if expr == null {
+        let reg = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [reg, cg_addConstant(null)])
+        return reg
+    }
+    cg_setPos(expr)
+    let kind = expr.kind
+
+    if kind == "Int" {
+        let reg = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [reg, cg_addConstant(cg_parseInt(expr.value))])
+        return reg
+    }
+    if kind == "Float" {
+        let reg = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [reg, cg_addConstant(convert.toFloat(expr.value))])
+        return reg
+    }
+    if kind == "String" {
+        let reg = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [reg, cg_addConstant(expr.value)])
+        return reg
+    }
+    if kind == "Bool" {
+        let reg = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [reg, cg_addConstant(expr.value)])
+        return reg
+    }
+    if kind == "Null" {
+        let reg = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [reg, cg_addConstant(null)])
+        return reg
+    }
+    if kind == "Ident" { return cg_compileIdent(expr) }
+    if kind == "Binary" { return cg_compileBinary(expr) }
+    if kind == "Unary" { return cg_compileUnary(expr) }
+    if kind == "UpdateExpr" { return cg_compileUpdateExpr(expr) }
+    if kind == "Ternary" { return cg_compileTernary(expr) }
+    if kind == "Call" { return cg_compileCall(expr) }
+    if kind == "Member" {
+        // Enum variant access: Color.Red -> constant integer value (no payload)
+        // For ADT variants with payload, return tag string for constructor detection
+        if expr.object["kind"] == "Ident" {
+            let enumName = expr.object["name"]
+            if cg_enumMap[enumName] != null {
+                let variantMap = cg_enumMap[enumName]
+                let variantInfo = variantMap[expr.property]
+                if variantInfo != null {
+                    let reg = cg_allocReg()
+                    if variantInfo.hasPayload == true {
+                        // ADT constructor: return special marker string "EnumName.Variant"
+                        cg_emit(OP_LOAD_CONST, [reg, cg_addConstant(enumName + "." + expr.property)])
+                    } else {
+                        // Simple enum: return integer value
+                        cg_emit(OP_LOAD_CONST, [reg, cg_addConstant(variantInfo.value)])
+                    }
+                    return reg
+                }
+            }
+        }
+        // Special: process.argv -> call builtin 121 (returns argv array)
+        if expr.object["kind"] == "Ident" && expr.object["name"] == "process" && expr.property == "argv" {
+            let fnReg = cg_allocReg()
+            cg_emit(OP_LOAD_BUILTIN, [fnReg, 121])
+            let reg = cg_allocReg()
+            cg_emit(OP_CALL, [reg, fnReg + 100000, 0])
+            return reg
+        }
+        // Special: process.env -> call builtin 122 (returns env map)
+        if expr.object["kind"] == "Ident" && expr.object["name"] == "process" && expr.property == "env" {
+            let fnReg = cg_allocReg()
+            cg_emit(OP_LOAD_BUILTIN, [fnReg, 122])
+            let reg = cg_allocReg()
+            cg_emit(OP_CALL, [reg, fnReg + 100000, 0])
+            return reg
+        }
+        let objReg = cg_compileExpression(expr.object)
+        let propStr = expr.property
+        // Numeric property: p.0 -> arrays.get(p, 0)
+        let isNumeric = true
+        let npi = 0
+        while npi < strings.length(propStr) {
+            let npc = strings.charAt(propStr, npi)
+            if npc < "0" || npc > "9" { isNumeric = false; npi = strings.length(propStr) }
+            npi = npi + 1
+        }
+        let reg = cg_allocReg()
+        if isNumeric && strings.length(propStr) > 0 {
+            let idxReg = cg_allocReg()
+            cg_emit(OP_LOAD_CONST, [idxReg, cg_addConstant(convert.toInt(propStr))])
+            cg_emit(OP_INDEX_GET, [reg, objReg, idxReg])
+        } else {
+            cg_emit(OP_MEMBER_GET, [reg, objReg, cg_addConstant(expr.property)])
+        }
+        return reg
+    }
+    if kind == "Index" {
+        let objReg = cg_compileExpression(expr.object)
+        let idxReg = cg_compileExpression(expr.index)
+        let reg = cg_allocReg()
+        cg_emit(OP_INDEX_GET, [reg, objReg, idxReg])
+        return reg
+    }
+    if kind == "Array" { return cg_compileArray(expr) }
+    if kind == "Tuple" { return cg_compileArray(expr) }
+    if kind == "Map" { return cg_compileMap(expr) }
+    if kind == "StructLiteral" {
+        // Struct literal: TypeName { field: value, ... }
+        // Compile as map with __struct field for type identification
+        let entryCount = arrays.length(expr.entries)
+        // Push __struct key
+        let k0 = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [k0, cg_addConstant("__struct")])
+        let v0 = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [v0, cg_addConstant(expr.structName)])
+        cg_emit(OP_PUSH, [k0])
+        cg_emit(OP_PUSH, [v0])
+        let ei = 0
+        while ei < entryCount {
+            let entry = arrays.get(expr.entries, ei)
+            let kReg = cg_allocReg()
+            cg_emit(OP_LOAD_CONST, [kReg, cg_addConstant(entry.key)])
+            let vReg = cg_compileExpression(entry.value)
+            cg_emit(OP_PUSH, [kReg])
+            cg_emit(OP_PUSH, [vReg])
+            ei = ei + 1
+        }
+        let reg = cg_allocReg()
+        cg_emit(OP_MAKE_MAP, [reg, entryCount + 1])
+        return reg
+    }
+    if kind == "FnExpr" {
+        // Anonymous function: register as function, create Function Value
+        let anonName = "__anon_" + convert.toString(cg_anonCounter)
+        cg_anonCounter = cg_anonCounter + 1
+        expr.internalName = anonName
+        // Source map: the lambda body lives in the file of its enclosing code.
+        expr.src = cg_curSrc
+        // Determine parent function name
+        let parentName = null
+        if cg_currentFn != null { parentName = cg_currentFn.name }
+        expr.parentInternalName = parentName
+        // Register function (will be compiled in the dynamic function loop)
+        let fnIdx = arrays.length(cg_functions)
+        cg_fnMapSet(anonName, fnIdx)
+        cg_fnDeclMap[anonName] = expr
+        let isTop = false
+        if parentName == null { isTop = true }
+        let fnObj = { name: anonName, paramCount: arrays.length(expr.params), instructions: [], localCount: 0, decl: expr, isTopLevel: isTop, parentInternalName: parentName, upvalueMap: null }
+        arrays.push(cg_functions, fnObj)
+        // Create Function Value: use OP_CLOSURE if there are captured variables
+        let fnValReg = 0
+        if cg_closureEnvSize > 0 {
+            // Find which external variables this anonymous lambda actually references
+            let referencedNames = cg_collectReferencedNames(expr)
+            let capturedSlots: list = []
+            let ri = 0
+            while ri < arrays.length(referencedNames) {
+                let rname = arrays.get(referencedNames, ri)
+                // Find this variable's slot in parent's upvalueMap
+                let si = 0
+                while si < arrays.length(cg_upvalueMap) {
+                    if arrays.get(cg_upvalueMap, si) == rname {
+                        arrays.push(capturedSlots, si)
+                        si = arrays.length(cg_upvalueMap)
+                    }
+                    si = si + 1
+                }
+                ri = ri + 1
+            }
+            let actualCaptureCount = arrays.length(capturedSlots)
+            if actualCaptureCount > 0 {
+                // Has captured variables: use OP_CLOSURE with correct slots
+                let operands: list = []
+                fnValReg = cg_allocReg()
+                arrays.push(operands, fnValReg)
+                arrays.push(operands, fnIdx)
+                arrays.push(operands, actualCaptureCount)
+                let csi = 0
+                while csi < actualCaptureCount {
+                    arrays.push(operands, arrays.get(capturedSlots, csi))
+                    csi = csi + 1
+                }
+                cg_emit(OP_CLOSURE, operands)
+            } else {
+                // References external names but none are in upvalueMap (e.g., globals)
+                // Use OP_CLOSURE with 0 captures to create TLL_FUNCTION value (env=empty)
+                // This ensures function value comparison works correctly (not map reference comparison)
+                fnValReg = cg_allocReg()
+                cg_emit(OP_CLOSURE, [fnValReg, fnIdx, 0])
+            }
+        } else {
+            // No capture: use OP_CLOSURE with 0 captures to create TLL_FUNCTION value
+            // This ensures function value comparison works correctly (not map reference comparison)
+            fnValReg = cg_allocReg()
+            cg_emit(OP_CLOSURE, [fnValReg, fnIdx, 0])
+        }
+        return fnValReg
+    }
+
+    let reg = cg_allocReg()
+    cg_emit(OP_LOAD_CONST, [reg, cg_addConstant(null)])
+    return reg
+}
+
+fn cg_compileIdent(expr: map) -> int {
+    let reg = cg_allocReg()
+    // Check upvalue first (closure capture)
+    if cg_listContains(cg_upvalueMap, expr.name) {
+        let slot = -1
+        let si = 0
+        while si < arrays.length(cg_upvalueMap) {
+            if arrays.get(cg_upvalueMap, si) == expr.name { slot = si; si = arrays.length(cg_upvalueMap) }
+            si = si + 1
+        }
+        cg_emit(OP_GET_UPVALUE, [reg, slot])
+        return reg
+    }
+    let resolved = cg_resolveVar(expr.name)
+    if resolved.isGlobal {
+        cg_emit(OP_LOAD_GLOBAL, [reg, resolved.index])
+    } else {
+        cg_emit(OP_LOAD_VAR, [reg, resolved.index])
+    }
+    return reg
+}
+
+fn cg_compileBinary(expr: map) -> int {
+    let op = expr.operator
+    // Assignment: compile right side first, do NOT compile left side as expression
+    if op == "=" {
+        let rightReg = cg_compileExpression(expr.right)
+        let leftKind = expr.left["kind"]
+        if leftKind == "Ident" {
+            if cg_listContains(cg_upvalueMap, expr.left["name"]) {
+                let slot = -1
+                let si = 0
+                while si < arrays.length(cg_upvalueMap) {
+                    if arrays.get(cg_upvalueMap, si) == expr.left["name"] { slot = si; si = arrays.length(cg_upvalueMap) }
+                    si = si + 1
+                }
+                cg_emit(OP_SET_UPVALUE, [slot, rightReg])
+                return rightReg
+            }
+            let resolved = cg_resolveVar(expr.left["name"])
+            if resolved.isGlobal { cg_emit(OP_STORE_GLOBAL, [resolved.index, rightReg]) }
+            else { cg_emit(OP_STORE_VAR, [resolved.index, rightReg]) }
+            return rightReg
+        }
+        if leftKind == "Member" {
+            let objReg = cg_compileExpression(expr.left["object"])
+            let propConst = cg_addConstant(expr.left["property"])
+            cg_emit(OP_MEMBER_SET, [objReg, propConst, rightReg])
+            return rightReg
+        }
+        if leftKind == "Index" {
+            let objReg = cg_compileExpression(expr.left["object"])
+            let idxReg = cg_compileExpression(expr.left["index"])
+            cg_emit(OP_INDEX_SET, [objReg, idxReg, rightReg])
+            return rightReg
+        }
+        let resultReg = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
+        return resultReg
+    }
+    // Compound assignment: +=, -=, *=, /=, %=, &=, |=, ^=, <<=, >>=
+    if op == "+=" || op == "-=" || op == "*=" || op == "/=" || op == "%=" || op == "&=" || op == "|=" || op == "^=" || op == "<<=" || op == ">>=" {
+        let leftKind = expr.left["kind"]
+        if leftKind == "Ident" {
+            let varName = expr.left["name"]
+            let resolved = cg_resolveVar(varName)
+            let leftReg = cg_allocReg()
+            if resolved.isGlobal { cg_emit(OP_LOAD_GLOBAL, [leftReg, resolved.index]) }
+            else { cg_emit(OP_LOAD_VAR, [leftReg, resolved.index]) }
+            let rightReg = cg_compileExpression(expr.right)
+            let resultReg = cg_allocReg()
+            if op == "+=" { cg_emit(OP_ADD, [resultReg, leftReg, rightReg]) }
+            else if op == "-=" { cg_emit(OP_SUB, [resultReg, leftReg, rightReg]) }
+            else if op == "*=" { cg_emit(OP_MUL, [resultReg, leftReg, rightReg]) }
+            else if op == "/=" { cg_emit(OP_DIV, [resultReg, leftReg, rightReg]) }
+            else if op == "%=" { cg_emit(OP_MOD, [resultReg, leftReg, rightReg]) }
+            else if op == "&=" { cg_emit(OP_BAND, [resultReg, leftReg, rightReg]) }
+            else if op == "|=" { cg_emit(OP_BOR, [resultReg, leftReg, rightReg]) }
+            else if op == "^=" { cg_emit(OP_BXOR, [resultReg, leftReg, rightReg]) }
+            else if op == "<<=" { cg_emit(OP_SHL, [resultReg, leftReg, rightReg]) }
+            else if op == ">>=" { cg_emit(OP_SHR, [resultReg, leftReg, rightReg]) }
+            if resolved.isGlobal { cg_emit(OP_STORE_GLOBAL, [resolved.index, resultReg]) }
+            else { cg_emit(OP_STORE_VAR, [resolved.index, resultReg]) }
+            return resultReg
+        }
+    }
+    let leftReg = cg_compileExpression(expr.left)
+    // Short-circuit AND/OR: handle before right operand compilation
+    if op == "&&" {
+        let scResultReg = cg_allocReg()
+        let scJmpFalseIdx = arrays.length(cg_instructions)
+        cg_emit(OP_JMP_IF_FALSE, [leftReg, -1])
+        let scRightReg = cg_compileExpression(expr.right)
+        cg_emit(OP_MOV, [scResultReg, scRightReg])
+        let scJmpEndIdx = arrays.length(cg_instructions)
+        cg_emit(OP_JMP, [-1])
+        cg_patchJump(scJmpFalseIdx)
+        let scFalseReg = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [scFalseReg, cg_addConstant(false)])
+        cg_emit(OP_MOV, [scResultReg, scFalseReg])
+        cg_patchJump(scJmpEndIdx)
+        return scResultReg
+    }
+    if op == "||" {
+        let scResultReg = cg_allocReg()
+        let scNotReg = cg_allocReg()
+        cg_emit(OP_NOT, [scNotReg, leftReg])
+        let scJmpFalseIdx = arrays.length(cg_instructions)
+        cg_emit(OP_JMP_IF_FALSE, [scNotReg, -1])
+        let scRightReg = cg_compileExpression(expr.right)
+        cg_emit(OP_MOV, [scResultReg, scRightReg])
+        let scJmpEndIdx = arrays.length(cg_instructions)
+        cg_emit(OP_JMP, [-1])
+        cg_patchJump(scJmpFalseIdx)
+        let scTrueReg = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [scTrueReg, cg_addConstant(true)])
+        cg_emit(OP_MOV, [scResultReg, scTrueReg])
+        cg_patchJump(scJmpEndIdx)
+        return scResultReg
+    }
+    // Null coalescing ??: if left is not null, return left; else return right
+    if op == "??" {
+        let ncResultReg = cg_allocReg()
+        let ncNullReg = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [ncNullReg, cg_addConstant(null)])
+        let ncEqReg = cg_allocReg()
+        cg_emit(OP_EQ, [ncEqReg, leftReg, ncNullReg])
+        // ncEqReg true means left IS null; if false (not null), jump to return left
+        let ncJmpNotNullIdx = arrays.length(cg_instructions)
+        cg_emit(OP_JMP_IF_FALSE, [ncEqReg, -1])
+        // left IS null: compile and return right
+        let ncRightReg = cg_compileExpression(expr.right)
+        cg_emit(OP_MOV, [ncResultReg, ncRightReg])
+        let ncJmpEndIdx = arrays.length(cg_instructions)
+        cg_emit(OP_JMP, [-1])
+        // left is NOT null: return left
+        cg_patchJump(ncJmpNotNullIdx)
+        cg_emit(OP_MOV, [ncResultReg, leftReg])
+        cg_patchJump(ncJmpEndIdx)
+        return ncResultReg
+    }
+    let rightReg = cg_compileExpression(expr.right)
+    let resultReg = cg_allocReg()
+
+    if op == "+" { cg_emit(OP_ADD, [resultReg, leftReg, rightReg]) }
+    else if op == "-" { cg_emit(OP_SUB, [resultReg, leftReg, rightReg]) }
+    else if op == "*" { cg_emit(OP_MUL, [resultReg, leftReg, rightReg]) }
+    else if op == "/" { cg_emit(OP_DIV, [resultReg, leftReg, rightReg]) }
+    else if op == "%" { cg_emit(OP_MOD, [resultReg, leftReg, rightReg]) }
+    else if op == "**" { cg_emit(OP_POW, [resultReg, leftReg, rightReg]) }
+    else if op == "==" { cg_emit(OP_EQ, [resultReg, leftReg, rightReg]) }
+    else if op == "!=" { cg_emit(OP_NEQ, [resultReg, leftReg, rightReg]) }
+    else if op == "<" { cg_emit(OP_LT, [resultReg, leftReg, rightReg]) }
+    else if op == ">" { cg_emit(OP_GT, [resultReg, leftReg, rightReg]) }
+    else if op == "<=" { cg_emit(OP_LE, [resultReg, leftReg, rightReg]) }
+    else if op == ">=" { cg_emit(OP_GE, [resultReg, leftReg, rightReg]) }
+    else if op == "&&" { cg_emit(OP_AND, [resultReg, leftReg, rightReg]) }
+    else if op == "||" { cg_emit(OP_OR, [resultReg, leftReg, rightReg]) }
+    else if op == "&" { cg_emit(OP_BAND, [resultReg, leftReg, rightReg]) }
+    else if op == "|" { cg_emit(OP_BOR, [resultReg, leftReg, rightReg]) }
+    else if op == "^" { cg_emit(OP_BXOR, [resultReg, leftReg, rightReg]) }
+    else if op == "<<" { cg_emit(OP_SHL, [resultReg, leftReg, rightReg]) }
+    else if op == ">>" { cg_emit(OP_SHR, [resultReg, leftReg, rightReg]) }
+    else {
+        cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
+    }
+    return resultReg
+}
+
+fn cg_compileUnary(expr: map) -> int {
+    let operandReg = cg_compileExpression(expr.operand)
+    let resultReg = cg_allocReg()
+    let op = expr.operator
+    if op == "-" { cg_emit(OP_NEG, [resultReg, operandReg]) }
+    else if op == "!" { cg_emit(OP_NOT, [resultReg, operandReg]) }
+    else if op == "~" { cg_emit(OP_BNOT, [resultReg, operandReg]) }
+    else { cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)]) }
+    return resultReg
+}
+
+fn cg_compileUpdateExpr(expr: map) -> int {
+    // ++i, --i (prefix) or i++, i-- (postfix)
+    let isInc = expr.operator == "++"
+    let isPrefix = expr.prefix == true
+    if expr.argument.kind == "Ident" {
+        let varName = expr.argument.name
+        let resolved = cg_resolveVar(varName)
+        let oldValReg = cg_allocReg()
+        if resolved.isGlobal {
+            cg_emit(OP_LOAD_GLOBAL, [oldValReg, resolved.index])
+        } else {
+            cg_emit(OP_LOAD_VAR, [oldValReg, resolved.index])
+        }
+        let oneReg = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [oneReg, cg_addConstant(1)])
+        let newValReg = cg_allocReg()
+        if isInc {
+            cg_emit(OP_ADD, [newValReg, oldValReg, oneReg])
+        } else {
+            cg_emit(OP_SUB, [newValReg, oldValReg, oneReg])
+        }
+        if resolved.isGlobal {
+            cg_emit(OP_STORE_GLOBAL, [resolved.index, newValReg])
+        } else {
+            cg_emit(OP_STORE_VAR, [resolved.index, newValReg])
+        }
+        if isPrefix {
+            return newValReg
+        } else {
+            return oldValReg
+        }
+    }
+    let argReg = cg_compileExpression(expr.argument)
+    return argReg
+}
+
+fn cg_compileCall(expr: map) -> int {
+    let resultReg = cg_allocReg()
+    let args = expr.args
+    let callee = expr.callee
+
+    // Special handling: io.println -> PRINTLN opcode
+    if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "io" && callee["property"] == "println" {
+        if arrays.length(args) > 0 {
+            let argReg = cg_compileExpression(arrays.get(args, 0))
+            cg_emit(OP_PRINTLN, [argReg])
+        } else {
+            let reg = cg_allocReg()
+            cg_emit(OP_LOAD_CONST, [reg, cg_addConstant("")])
+            cg_emit(OP_PRINTLN, [reg])
+        }
+        cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
+        return resultReg
+    }
+
+    // Special handling: io.print -> PRINT opcode
+    if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "io" && callee["property"] == "print" {
+        if arrays.length(args) > 0 {
+            let argReg = cg_compileExpression(arrays.get(args, 0))
+            cg_emit(OP_PRINT, [argReg])
+        }
+        cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
+        return resultReg
+    }
+
+    // Special handling: coroutine.yield -> YIELD opcode
+    if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "yield" {
+        cg_emit(OP_YIELD, [resultReg])
+        return resultReg
+    }
+
+    // Special handling: coroutine.spawn(fn, args...) -> SPAWN opcode
+    if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "spawn" {
+        if arrays.length(args) > 0 {
+            let fnReg = cg_compileExpression(arrays.get(args, 0))
+            let ai = 1
+            while ai < arrays.length(args) {
+                let argReg = cg_compileExpression(arrays.get(args, ai))
+                cg_emit(OP_PUSH, [argReg])
+                ai = ai + 1
+            }
+            cg_emit(OP_SPAWN, [fnReg, arrays.length(args) - 1])
+            // result is in fnReg after SPAWN
+            cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
+            // use OP_ADD with 0 to move value? No, just leave result in fnReg
+            // Actually we need to move fnReg to resultReg. Use a temp approach:
+            // Store fnReg to a local and load to resultReg? Too complex.
+            // Instead, just return fnReg as the result register.
+            return fnReg
+        } else {
+            cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(-1)])
+        }
+        return resultReg
+    }
+
+    // Special handling: coroutine.sleep(ms) -> SLEEP opcode (P0-15.15 unified scheduler)
+    if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "sleep" {
+        if arrays.length(args) > 0 {
+            let msReg = cg_compileExpression(arrays.get(args, 0))
+            cg_emit(OP_SLEEP, [msReg])
+        }
+        cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
+        return resultReg
+    }
+
+    // P0-15.16: coroutine.waitRead(fd) -> WAIT_READ opcode (timeout=0, no deadline)
+    if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "waitRead" {
+        if arrays.length(args) > 0 {
+            let fdReg = cg_compileExpression(arrays.get(args, 0))
+            cg_emit(OP_WAIT_READ, [fdReg, 0])
+        }
+        cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
+        return resultReg
+    }
+
+    // P0-RUNTIME-08-R2: coroutine.waitReadWithTimeout(fd, timeoutMs) -> WAIT_READ with deadline
+    if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "waitReadWithTimeout" {
+        if arrays.length(args) > 0 {
+            let fdReg = cg_compileExpression(arrays.get(args, 0))
+            let timeoutReg = 0
+            if arrays.length(args) > 1 {
+                timeoutReg = cg_compileExpression(arrays.get(args, 1))
+            } else {
+                timeoutReg = cg_addConstant(0)
+            }
+            cg_emit(OP_WAIT_READ, [fdReg, timeoutReg])
+            // P0-RUNTIME-08-R2-FINAL-CLOSURE-3: OP_WAIT_READ returns waitResult in fdReg (1=ready, 0=timeout)
+            let zeroReg = cg_addConstant(0)
+            cg_emit(OP_ADD, [resultReg, fdReg, zeroReg])
+        } else {
+            cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
+        }
+        return resultReg
+    }
+
+    // P0-15.16: coroutine.waitWrite(fd) -> WAIT_WRITE opcode
+    if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "waitWrite" {
+        if arrays.length(args) > 0 {
+            let fdReg = cg_compileExpression(arrays.get(args, 0))
+            cg_emit(OP_WAIT_WRITE, [fdReg])
+        }
+        cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
+        return resultReg
+    }
+
+    // P0-RUNTIME-08-R2: coroutine.waitWriteWithTimeout(fd, timeoutMs) -> WAIT_WRITE with deadline
+    if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "waitWriteWithTimeout" {
+        if arrays.length(args) > 0 {
+            let fdReg = cg_compileExpression(arrays.get(args, 0))
+            let timeoutReg = 0
+            if arrays.length(args) > 1 {
+                timeoutReg = cg_compileExpression(arrays.get(args, 1))
+            } else {
+                timeoutReg = cg_addConstant(0)
+            }
+            cg_emit(OP_WAIT_WRITE, [fdReg, timeoutReg])
+            // P0-RUNTIME-08-R2-FINAL-CLOSURE-3: OP_WAIT_WRITE returns waitResult in fdReg (1=ready, 0=timeout)
+            let zeroReg2 = cg_addConstant(0)
+            cg_emit(OP_ADD, [resultReg, fdReg, zeroReg2])
+        } else {
+            cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
+        }
+        return resultReg
+    }
+
+    // P0-15.16: coroutine.waitChannel(channelMap) -> WAIT_CHANNEL opcode
+    if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "waitChannel" {
+        if arrays.length(args) > 0 {
+            let chReg = cg_compileExpression(arrays.get(args, 0))
+            cg_emit(OP_WAIT_CHANNEL, [chReg])
+        }
+        cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
+        return resultReg
+    }
+
+    // Method dispatch: if callee is Member access and property is a known interface method
+    if callee["kind"] == "Member" {
+        let propName = callee["property"]
+        // Direct traversal of cg_functions: find functions ending with "__propName"
+        let hasImpl = false
+        let implTypes: list = []
+        let implFns: list = []
+        let suffix = "__" + propName
+        let suffixLen = strings.length(suffix)
+        let fi = 0
+        while fi < arrays.length(cg_functions) {
+            let fdef = arrays.get(cg_functions, fi)
+            let fname = fdef.name
+            let fnameLen = strings.length(fname)
+            if fnameLen > suffixLen {
+                let ending = strings.substring(fname, fnameLen - suffixLen, fnameLen)
+                if ending == suffix {
+                    hasImpl = true
+                    let typeName = strings.substring(fname, 0, fnameLen - suffixLen)
+                    arrays.push(implTypes, typeName)
+                    arrays.push(implFns, fname)
+                }
+            }
+            fi = fi + 1
+        }
+        if hasImpl {
+            let selfReg = cg_compileExpression(callee["object"])
+            // Get __struct type field
+            let typeReg = cg_allocReg()
+            cg_emit(OP_MEMBER_GET, [typeReg, selfReg, cg_addConstant("__struct")])
+            let argRegs: list = []
+            let ai = 0
+            while ai < arrays.length(args) {
+                let ar = cg_compileExpression(arrays.get(args, ai))
+                arrays.push(argRegs, ar)
+                ai = ai + 1
+            }
+            let endJumpIdxs: list = []
+            let ti = 0
+            while ti < arrays.length(implTypes) {
+                let tname = arrays.get(implTypes, ti)
+                let fname = arrays.get(implFns, ti)
+                // Compare typeReg == tname
+                let cmpReg = cg_allocReg()
+                let nameReg = cg_allocReg()
+                cg_emit(OP_LOAD_CONST, [nameReg, cg_addConstant(tname)])
+                cg_emit(OP_EQ, [cmpReg, typeReg, nameReg])
+                // If false, jump to next type
+                let jmpFalseIdx = arrays.length(cg_instructions)
+                cg_emit(OP_JMP_IF_FALSE, [cmpReg, -1])
+                // Push self + args
+                cg_emit(OP_PUSH, [selfReg])
+                let pi = 0
+                while pi < arrays.length(argRegs) {
+                    cg_emit(OP_PUSH, [arrays.get(argRegs, pi)])
+                    pi = pi + 1
+                }
+                // Find function index
+                let fnIdx = -1
+                let fi2 = 0
+                while fi2 < arrays.length(cg_functions) {
+                    let fdef2 = arrays.get(cg_functions, fi2)
+                    if fdef2.name == fname {
+                        fnIdx = fi2
+                        break
+                    }
+                    fi2 = fi2 + 1
+                }
+                if fnIdx >= 0 {
+                    cg_emit(OP_CALL, [resultReg, fnIdx, arrays.length(args) + 1])
+                } else {
+                    cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
+                }
+                // Jump to end
+                let jmpEndIdx = arrays.length(cg_instructions)
+                cg_emit(OP_JMP, [-1])
+                arrays.push(endJumpIdxs, jmpEndIdx)
+                // Patch false jump to here (next type)
+                cg_patchJump(jmpFalseIdx)
+                ti = ti + 1
+            }
+            // Fallback: no type matched - try normal member access (for map/other types)
+            let fnReg = cg_allocReg()
+            cg_emit(OP_MEMBER_GET, [fnReg, selfReg, cg_addConstant(propName)])
+            let pi2 = 0
+            while pi2 < arrays.length(argRegs) {
+                cg_emit(OP_PUSH, [arrays.get(argRegs, pi2)])
+                pi2 = pi2 + 1
+            }
+            cg_emit(OP_CALL, [resultReg, fnReg + 100000, arrays.length(args)])
+            // Patch all end jumps to here
+            let ei = 0
+            while ei < arrays.length(endJumpIdxs) {
+                cg_patchJump(arrays.get(endJumpIdxs, ei))
+                ei = ei + 1
+            }
+            return resultReg
+        }
+    }
+
+    // Standard library function call (module.function) -> LOAD_BUILTIN + CALL
+    if callee["kind"] == "Member" && callee.object["kind"] == "Ident" {
+        let modName = callee.object["name"]
+        let fnName = callee["property"]
+        let builtinIdx = cg_getBuiltinIndex(modName, fnName)
+        if builtinIdx >= 0 {
+            let argRegs: list = []
+            let ai = 0
+            while ai < arrays.length(args) {
+                let argReg = cg_compileExpression(arrays.get(args, ai))
+                arrays.push(argRegs, argReg)
+                cg_emit(OP_PUSH, [argReg])
+                ai = ai + 1
+            }
+            let fnReg = cg_allocReg()
+            cg_emit(OP_LOAD_BUILTIN, [fnReg, builtinIdx])
+            cg_emit(OP_CALL, [resultReg, fnReg + 100000, arrays.length(args)])
+            return resultReg
+        }
+    }
+
+    // ADT constructor call: Result.Ok(42) -> { tag: "Ok", value: 42, __enum: "Result" }
+    if callee["kind"] == "Member" && callee.object["kind"] == "Ident" {
+        let adtEnumName = callee.object["name"]
+        let adtVariantName = callee["property"]
+        if cg_enumMap[adtEnumName] != null {
+            let adtVariantMap = cg_enumMap[adtEnumName]
+            let adtVariantInfo = adtVariantMap[adtVariantName]
+            if adtVariantInfo != null && adtVariantInfo.hasPayload == true {
+                // Compile payload args
+                let payloadRegs = []
+                let ai = 0
+                while ai < arrays.length(args) {
+                    let argReg = cg_compileExpression(arrays.get(args, ai))
+                    arrays.push(payloadRegs, argReg)
+                    ai = ai + 1
+                }
+                // Create map: { tag: "Variant", value: payload, __enum: "Enum" }
+                // Use OP_MAKE_MAP with entries pushed as key, value pairs
+                let tagKeyReg = cg_allocReg()
+                cg_emit(OP_LOAD_CONST, [tagKeyReg, cg_addConstant("tag")])
+                let tagValReg = cg_allocReg()
+                cg_emit(OP_LOAD_CONST, [tagValReg, cg_addConstant(adtVariantName)])
+                cg_emit(OP_PUSH, [tagKeyReg])
+                cg_emit(OP_PUSH, [tagValReg])
+                let valueKeyReg = cg_allocReg()
+                cg_emit(OP_LOAD_CONST, [valueKeyReg, cg_addConstant("value")])
+                cg_emit(OP_PUSH, [valueKeyReg])
+                if arrays.length(payloadRegs) == 1 {
+                    cg_emit(OP_PUSH, [arrays.get(payloadRegs, 0)])
+                } else if arrays.length(payloadRegs) > 1 {
+                    // Multiple payload: wrap in array
+                    let pi = 0
+                    while pi < arrays.length(payloadRegs) {
+                        cg_emit(OP_PUSH, [arrays.get(payloadRegs, pi)])
+                        pi = pi + 1
+                    }
+                    let tupleReg = cg_allocReg()
+                    cg_emit(OP_MAKE_ARRAY, [tupleReg, arrays.length(payloadRegs)])
+                    cg_emit(OP_PUSH, [tupleReg])
+                } else {
+                    let nullReg = cg_allocReg()
+                    cg_emit(OP_LOAD_CONST, [nullReg, cg_addConstant(null)])
+                    cg_emit(OP_PUSH, [nullReg])
+                }
+                let enumKeyReg = cg_allocReg()
+                cg_emit(OP_LOAD_CONST, [enumKeyReg, cg_addConstant("__enum")])
+                let enumValReg = cg_allocReg()
+                cg_emit(OP_LOAD_CONST, [enumValReg, cg_addConstant(adtEnumName)])
+                cg_emit(OP_PUSH, [enumKeyReg])
+                cg_emit(OP_PUSH, [enumValReg])
+                cg_emit(OP_MAKE_MAP, [resultReg, 3])
+                return resultReg
+            }
+        }
+    }
+
+    // Push args for user function / indirect calls
+    let i = 0
+    while i < arrays.length(args) {
+        let argReg = cg_compileExpression(arrays.get(args, i))
+        cg_emit(OP_PUSH, [argReg])
+        i = i + 1
+    }
+
+    // Check for direct function call - use function name map for O(1) lookup
+    if callee["kind"] == "Ident" {
+        let calleeName = callee["name"]
+        // First check if this is a local/global/upvalue variable (indirect call via Function Value)
+        let isVar = false
+        if cg_varMapGet(calleeName) != null { isVar = true }
+        if isVar == false && cg_globalMapGet(calleeName) != null { isVar = true }
+        if isVar == false && cg_listContains(cg_upvalueMap, calleeName) { isVar = true }
+        if isVar == false {
+            let foundIdx = cg_fnMapGet(calleeName)
+            if foundIdx != null {
+                cg_emit(OP_CALL, [resultReg, foundIdx, arrays.length(args)])
+                return resultReg
+            }
+            // Fallback: linear search in cg_functions (handles renamed imports)
+            let fi = 0
+            while fi < arrays.length(cg_functions) {
+                let fdef = arrays.get(cg_functions, fi)
+                if fdef.name == calleeName {
+                    cg_emit(OP_CALL, [resultReg, fi, arrays.length(args)])
+                    return resultReg
+                }
+                // Match imported function: __mod_N__calleeName
+                if strings.endsWith(fdef.name, "__" + calleeName) && strings.startsWith(fdef.name, "__mod_") {
+                    cg_emit(OP_CALL, [resultReg, fi, arrays.length(args)])
+                    return resultReg
+                }
+                fi = fi + 1
+            }
+            // Nothing in scope carries this name: the call cannot be resolved.
+            // Recording it turns a silent no-op into a compile error.
+            cg_recordUnresolvedCall(calleeName, expr)
+        }
+    }
+
+    // Indirect call
+    let calleeReg = cg_compileExpression(callee)
+    cg_emit(OP_CALL, [resultReg, calleeReg + 100000, arrays.length(args)])
+    return resultReg
+}
+
+// Builtin function index lookup (auto-generated to match TypeScript stdlib registration order)
+fn cg_getBuiltinIndex(modName: string, fnName: string) -> int {
+    if modName == "io" {
+        if fnName == "println" { return 0 }
+        if fnName == "print" { return 1 }
+        if fnName == "readLine" { return 2 }
+        if fnName == "eprint" { return 129 }
+        if fnName == "eprintln" { return 130 }
+    }
+    if modName == "json" {
+        if fnName == "parse" { return 3 }
+        if fnName == "stringify" { return 4 }
+    }
+    if modName == "math" {
+        if fnName == "sqrt" { return 5 }
+        if fnName == "abs" { return 6 }
+        if fnName == "floor" { return 7 }
+        if fnName == "ceil" { return 8 }
+        if fnName == "round" { return 9 }
+        if fnName == "min" { return 10 }
+        if fnName == "max" { return 11 }
+        if fnName == "pow" { return 12 }
+        if fnName == "sin" { return 13 }
+        if fnName == "cos" { return 14 }
+        if fnName == "tan" { return 15 }
+        if fnName == "log" { return 16 }
+        if fnName == "log2" { return 17 }
+        if fnName == "log10" { return 18 }
+        if fnName == "exp" { return 19 }
+        if fnName == "pi" { return 20 }
+        if fnName == "e" { return 21 }
+        if fnName == "random" { return 22 }
+        if fnName == "randomInt" { return 23 }
+    }
+    if modName == "strings" {
+        if fnName == "length" { return 24 }
+        if fnName == "toUpper" { return 25 }
+        if fnName == "toLower" { return 26 }
+        if fnName == "trim" { return 27 }
+        if fnName == "trimStart" { return 28 }
+        if fnName == "trimEnd" { return 29 }
+        if fnName == "split" { return 30 }
+        if fnName == "join" { return 31 }
+        if fnName == "contains" { return 32 }
+        if fnName == "startsWith" { return 33 }
+        if fnName == "endsWith" { return 34 }
+        if fnName == "substring" { return 35 }
+        if fnName == "replace" { return 36 }
+        if fnName == "replaceAll" { return 37 }
+        if fnName == "repeat" { return 38 }
+        if fnName == "padStart" { return 39 }
+        if fnName == "padEnd" { return 40 }
+        if fnName == "charAt" { return 41 }
+        if fnName == "charCodeAt" { return 42 }
+        if fnName == "indexOf" { return 43 }
+        if fnName == "lastIndexOf" { return 44 }
+        if fnName == "isEmpty" { return 45 }
+        if fnName == "reverse" { return 46 }
+        if fnName == "lines" { return 47 }
+        if fnName == "words" { return 48 }
+        if fnName == "concatMany" { return 132 }
+    }
+    if modName == "arrays" {
+        if fnName == "length" { return 49 }
+        if fnName == "get" { return 50 }
+        if fnName == "push" { return 51 }
+        if fnName == "pop" { return 52 }
+        if fnName == "shift" { return 53 }
+        if fnName == "unshift" { return 54 }
+        if fnName == "concat" { return 55 }
+        if fnName == "slice" { return 56 }
+        if fnName == "includes" { return 57 }
+        if fnName == "indexOf" { return 58 }
+        if fnName == "join" { return 59 }
+        if fnName == "reverse" { return 60 }
+        if fnName == "sort" { return 61 }
+        if fnName == "filter" { return 62 }
+        if fnName == "map" { return 63 }
+        if fnName == "reduce" { return 64 }
+        if fnName == "forEach" { return 65 }
+        if fnName == "find" { return 66 }
+        if fnName == "some" { return 67 }
+        if fnName == "every" { return 68 }
+        if fnName == "flat" { return 69 }
+        if fnName == "fill" { return 70 }
+        if fnName == "range" { return 71 }
+    }
+    if modName == "convert" {
+        if fnName == "toInt" { return 72 }
+        if fnName == "toFloat" { return 73 }
+        if fnName == "toString" { return 74 }
+        if fnName == "toBool" { return 75 }
+        if fnName == "toChar" { return 76 }
+        if fnName == "charCode" { return 77 }
+        if fnName == "typeOf" { return 78 }
+    }
+    if modName == "fs" {
+        if fnName == "readFile" { return 79 }
+        if fnName == "writeFile" { return 80 }
+        if fnName == "appendFile" { return 81 }
+        if fnName == "exists" { return 82 }
+        if fnName == "mkdir" { return 83 }
+        if fnName == "remove" { return 84 }
+        if fnName == "listDir" { return 85 }
+        if fnName == "isFile" { return 86 }
+        if fnName == "isDir" { return 87 }
+        if fnName == "fileSize" { return 88 }
+        if fnName == "copyFile" { return 89 }
+        if fnName == "rename" { return 90 }
+        if fnName == "readRange" { return 223 }
+        if fnName == "readTail" { return 224 }
+    }
+    /* 2026-12-29 删除旧 http 块（getText=92 / post=93 / postJson=94 / request=95 /
+       getStatus=96 / download=97）。它与 host/c/builtin.c:1343-1345 的实际派发错位：
+       C 侧注释写死 "http.get / http.post / http.request"，且 (idx==92) ? "POST" : "GET"。
+       该块在 if 链里位置更靠前、内部直接 return，导致 92-97 六个名字全被发到错误索引。
+       唯一权威映射见下方 http 块（get=91 post=92 request=93 serve=94 encodeURI=95
+       decodeURI=96 parseJSON=97）。 */
+    if modName == "tcp" {
+        if fnName == "listen" { return 133 }
+        if fnName == "accept" { return 134 }
+        if fnName == "connect" { return 135 }
+        if fnName == "send" { return 136 }
+        if fnName == "recv" { return 137 }
+        if fnName == "close" { return 138 }
+        if fnName == "setTimeout" { return 139 }
+        if fnName == "tryAccept" { return 140 }
+        if fnName == "select" { return 141 }
+        if fnName == "tryRecv" { return 142 }
+        if fnName == "trySend" { return 143 }
+        if fnName == "connectNonBlocking" { return 221 }
+        if fnName == "getSocketError" { return 222 }
+    }
+    if modName == "coroutine" {
+        if fnName == "wakeChannel" { return 144 }
+    }
+    if modName == "agent" {
+        if fnName == "run" { return 98 }
+        if fnName == "chat" { return 99 }
+        if fnName == "setApiKey" { return 100 }
+        if fnName == "setBaseUrl" { return 101 }
+        if fnName == "setModel" { return 102 }
+        if fnName == "getModel" { return 103 }
+        if fnName == "runWithTools" { return 104 }
+        if fnName == "saveMemory" { return 105 }
+        if fnName == "loadMemory" { return 106 }
+        if fnName == "hasMemory" { return 107 }
+        if fnName == "clearMemory" { return 108 }
+        if fnName == "clearAllMemory" { return 109 }
+        if fnName == "listMemory" { return 110 }
+        if fnName == "getMemoryCount" { return 111 }
+    }
+    if modName == "workflow" {
+        if fnName == "define" { return 112 }
+        if fnName == "start" { return 113 }
+        if fnName == "getState" { return 114 }
+        if fnName == "transition" { return 115 }
+        if fnName == "canTransition" { return 116 }
+        if fnName == "list" { return 117 }
+        if fnName == "getHistory" { return 118 }
+        if fnName == "getStates" { return 119 }
+    }
+    if modName == "process" {
+        if fnName == "exit" { return 120 }
+        if fnName == "cwd" { return 127 }
+        if fnName == "chdir" { return 128 }
+        if fnName == "platform" { return 131 }
+    }
+    if modName == "time" {
+        if fnName == "now" { return 123 }
+        if fnName == "nowMs" { return 124 }
+        if fnName == "sleep" { return 125 }
+        if fnName == "date" { return 126 }
+    }
+    if modName == "http" {
+        if fnName == "get" { return 91 }
+        if fnName == "post" { return 92 }
+        if fnName == "request" { return 93 }
+        if fnName == "serve" { return 94 }
+        if fnName == "encodeURI" { return 95 }
+        if fnName == "decodeURI" { return 96 }
+        if fnName == "parseJSON" { return 97 }
+    }
+    if modName == "sqlite" {
+        if fnName == "open" { return 150 }
+        if fnName == "close" { return 151 }
+        if fnName == "exec" { return 152 }
+        if fnName == "query" { return 153 }
+        if fnName == "lastInsertRowid" { return 154 }
+        if fnName == "changes" { return 155 }
+        if fnName == "version" { return 156 }
+        if fnName == "tableExists" { return 157 }
+        if fnName == "columns" { return 158 }
+    }
+    if modName == "crypto" {
+        if fnName == "secureRandomHex" { return 160 }
+        if fnName == "secureRandomBase64" { return 161 }
+        if fnName == "secureRandomInt" { return 162 }
+        if fnName == "uuid4" { return 163 }
+        if fnName == "randomHex" { return 164 }
+        if fnName == "secureRandomBytes" { return 165 }
+        if fnName == "randomBytes" { return 166 }
+    }
+    if modName == "password" {
+        if fnName == "hash" { return 180 }
+        if fnName == "hashWithCost" { return 181 }
+        if fnName == "verify" { return 182 }
+        if fnName == "needsRehash" { return 183 }
+        if fnName == "hashInfo" { return 184 }
+    }
+    if modName == "hmac" {
+        if fnName == "sha256" { return 190 }
+        if fnName == "sha256Raw" { return 191 }
+        if fnName == "verify" { return 194 }
+    }
+    if modName == "sha256" {
+        if fnName == "hash" { return 192 }
+        if fnName == "hashRaw" { return 193 }
+    }
+    if modName == "httpc" {
+        if fnName == "get" { return 200 }
+        if fnName == "post" { return 201 }
+        if fnName == "put" { return 202 }
+        if fnName == "delete" { return 203 }
+        if fnName == "head" { return 204 }
+        if fnName == "patch" { return 205 }
+        if fnName == "request" { return 206 }
+        if fnName == "getJson" { return 207 }
+        if fnName == "postJson" { return 208 }
+        if fnName == "options" { return 209 }
+    }
+    if modName == "ffi" {
+        if fnName == "load" { return 210 }
+        if fnName == "symbol" { return 211 }
+        if fnName == "call" { return 212 }
+        if fnName == "cstring" { return 213 }
+        if fnName == "string" { return 214 }
+    }
+    return -1
+}
+
+fn cg_compileArray(expr: map) -> int {
+    let reg = cg_allocReg()
+    let elements = expr.elements
+    let i = 0
+    while i < arrays.length(elements) {
+        let elemReg = cg_compileExpression(arrays.get(elements, i))
+        cg_emit(OP_PUSH, [elemReg])
+        i = i + 1
+    }
+    cg_emit(OP_MAKE_ARRAY, [reg, arrays.length(elements)])
+    return reg
+}
+
+fn cg_compileMap(expr: map) -> int {
+    let reg = cg_allocReg()
+    let entries = expr.entries
+    let i = 0
+    while i < arrays.length(entries) {
+        let entry = arrays.get(entries, i)
+        // key is stored as a string by parser, load it as constant
+        let kReg = cg_allocReg()
+        cg_emit(OP_LOAD_CONST, [kReg, cg_addConstant(entry.key)])
+        let vReg = cg_compileExpression(entry.value)
+        cg_emit(OP_PUSH, [kReg])
+        cg_emit(OP_PUSH, [vReg])
+        i = i + 1
+    }
+    cg_emit(OP_MAKE_MAP, [reg, arrays.length(entries)])
+    return reg
+}
+
+// ============ Utility ============
+fn cg_hexDigit(c: string) -> int {
+    let code = strings.charCodeAt(c, 0)
+    if code >= 48 && code <= 57 { return code - 48 }
+    if code >= 97 && code <= 102 { return code - 97 + 10 }
+    if code >= 65 && code <= 70 { return code - 65 + 10 }
+    return 0
+}
+
+fn cg_parseInt(value: string) -> int {
+    if strings.length(value) >= 2 {
+        let prefix = strings.charAt(value, 0) + strings.charAt(value, 1)
+        if prefix == "0x" || prefix == "0X" {
+            let result = 0
+            let i = 2
+            while i < strings.length(value) {
+                result = result * 16 + cg_hexDigit(strings.charAt(value, i))
+                i = i + 1
+            }
+            return result
+        }
+        if prefix == "0o" || prefix == "0O" {
+            let result = 0
+            let i = 2
+            while i < strings.length(value) {
+                result = result * 8 + (convert.toInt(strings.charAt(value, i)))
+                i = i + 1
+            }
+            return result
+        }
+        if prefix == "0b" || prefix == "0B" {
+            let result = 0
+            let i = 2
+            while i < strings.length(value) {
+                result = result * 2 + (convert.toInt(strings.charAt(value, i)))
+                i = i + 1
+            }
+            return result
+        }
+    }
+    return convert.toInt(value, 10)
+}
+

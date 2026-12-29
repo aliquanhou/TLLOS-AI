@@ -1,0 +1,13 @@
+// Positive fixture: calling a function *value* is a legal indirect call and must
+// keep compiling. The unresolved-call check only rejects names that resolve to
+// nothing at all, so this guards against over-rejection.
+
+fn add(a: int, b: int) -> int {
+    return a + b
+}
+
+fn main() -> void {
+    let f = add
+    io.println(convert.toString(f(2, 3)))
+}
+
