@@ -31,7 +31,8 @@ application logic are TLL.
 | `fn main` as the entry point | works | the VM calls it exactly once; its return value becomes the exit code |
 | Official templates | 5 READY | G1–G8 verifier, 5/5 PASS |
 | Project generator | works | `tools/tll.ps1 new`, `templates list`, `templates info`, `templates verify` |
-| Linux / macOS | **unverified** | build and test scripts exist and are wired into CI; no green run recorded |
+| CI on a clean checkout | green on Windows | `CI` and `templates` workflows both pass on `windows-latest` |
+| Linux / macOS | **unverified** | build and test scripts exist; the `linux-x64` CI job fails, and no green run is recorded |
 
 The full per-capability ledger is
 [docs/templates/STATUS.md](docs/templates/STATUS.md). Read it before trusting any

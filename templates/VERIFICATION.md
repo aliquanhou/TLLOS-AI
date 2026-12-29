@@ -68,15 +68,24 @@ A suite that runs but asserts nothing is also caught: the summary line reports
 
 ## What this record does NOT prove
 
-- **Linux and macOS.** Never executed. `scripts/build.sh` and `test.sh` exist and
-  are wired into the CI workflow, but no green run exists.
-- **CI.** `.github/workflows/templates.yml` is written; it has not been observed
-  green on GitHub-hosted runners.
-- **Native target.** `native` codegen exists in the kernel but no template
+- **Linux and macOS.** The `linux-x64 (informational)` CI job fails today;
+  `scripts/build.sh` and `scripts/bootstrap-tllc.sh` exist but have never produced
+  a green run. No report claims those platforms.
+- **The native target.** `native` codegen exists in the kernel but no template
   reproduces it, so every manifest declares `targets: ["bytecode"]` only.
 - **Exhaustive language coverage.** These five templates exercise what they
   exercise. A passing template says nothing about the rest of the standard
   library.
+
+## What CI proved
+
+On a GitHub-hosted `windows-latest` runner, from a clean checkout:
+
+| Workflow | Job | Result |
+| --- | --- | --- |
+| CI | `gates (windows-latest)` — build, bootstrap, compile-tests, run-tests | success |
+| templates | `windows-x64` — build, bootstrap, G1–G8 on all five | success |
+| templates | `linux-x64 (informational)` — allowed to fail | failure |
 
 ## Kernel defects found while building the templates
 
