@@ -4,7 +4,7 @@ param([int]$Port = 18191)
 
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-$Vm = Join-Path $ProjectRoot 'host/c/tllvm.exe'
+$Vm = if ($env:TLL_VM) { $env:TLL_VM } else { Join-Path $ProjectRoot 'host/c/tllvm.exe' }
 $Driver = Join-Path $ProjectRoot 'tools/TLLC/tllc.tllbc'
 $Source = Join-Path $PSScriptRoot 'main.tll'
 $Output = Join-Path $PSScriptRoot 'main.tllbc'

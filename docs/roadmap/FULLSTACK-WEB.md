@@ -160,7 +160,7 @@ Evidence:
 - app-http unit suite: 10 assertions passed.
 - app-http live HTTP integration: 4/4 routes passed.
 - Kernel/scope suite on the newly compiled Windows host: 46/46 passed and 95/95 scope assertions passed, with the same cyclic-import fixture excluded for the documented non-terminating recursion issue. Full 47/47 remains unclaimed.
-- Latest source was compiled into the alternate host executable `host/c/tllvm-webtest4.exe` (1,136,187 bytes; SHA-256 `3C056F458A56B97EB8E478A702B2847CFD8E1C7AE905FE1A8DEC61447ED8AC96`); the normal `tllvm.exe` was not overwritten because of the previously observed Windows file-lock/permission issue.
+- Latest source was compiled into the alternate host executable `host/c/tllvm-webtest7.exe` (1,137,397 bytes; SHA-256 `70B1D9316C0EE0C977D8B883FFB3F86B5D2B4470363478102E02AEF5FE3D6204`); the normal `tllvm.exe` was not overwritten because of the previously observed Windows file-lock/permission issue.
 
 Remaining W1 work:
 - Standards-compliant percent decoding for query/path parameters and consistent header lookup.
@@ -180,7 +180,7 @@ Implemented in the HTTP host boundary:
 
 Evidence:
 - app-http live socket integration now verifies health, greeting, percent-encoded spaces, plus-to-space behavior, malformed escape rejection, missing-name 400 and unknown-route 404.
-- The request parser, response framing and kernel/scope suites remain covered by the preceding test records. Re-run the complete current suite after this change before the next integration milestone.
+- After query decoding, the current Windows host was rebuilt and retested: request suite 12/12, response suite 5/5, app-http unit 10/10, app-http live routes 7/7, and kernel/scope 46/46 plus 95/95 scope assertions (excluding the documented non-terminating cycle fixture).
 
 Remaining URL work:
 - Path-segment decoding and explicit encoded-slash policy are not implemented.
@@ -210,3 +210,49 @@ Evidence on Windows (MinGW-w64 GCC 16.2.0, `host/c/tllvm.exe` 1,136,775 bytes):
 This is the reason query decoding, static assets and routing cannot be called
 done from a single happy-path request: a response can look correct while
 silently dropping data the application set.
+
+## Progress log — 2026-12-29: static assets, path decoding, method handling, error boundary
+
+W1 items closed in this branch, all verified on Windows with real sockets:
+
+- **Percent-decoded request paths at the boundary.** `req["path"]` is now the
+  decoded form; `req["rawPath"]` keeps the untouched target. Malformed escapes,
+  control characters, NUL and encoded separators (`%2f`, `%5c`) are rejected
+  with 400, because an encoded separator would smuggle an extra path segment
+  past any segment-level check.
+- **Binary-safe response bodies from files.** A response map may carry
+  `file: <absolute path>`; the host streams the file in 64 KiB chunks with an
+  exact `Content-Length`. The TLL text ABI cannot carry NUL, so serving
+  images/fonts/wasm through a string body was never possible. The host also
+  refuses any `..` in that path as a second line of defence.
+- **`httpd_static` / `httpd_serveFile` / `httpd_mimeType`.** MIME is chosen from
+  an explicit table with `application/octet-stream` as the fallback — never a
+  guessed `text/html`. Path resolution refuses `..`, backslashes and `:` before
+  touching the filesystem, and `/` maps to `index.html`.
+- **405 instead of 404 for a path that exists under another method**, with an
+  `Allow` header; static assets answer GET/HEAD only.
+- **Error boundary.** A handler that throws now yields 500 for that request; the
+  server keeps serving. Previously an uncaught throw ended the process.
+- **Vendor-drift gate (G1.vendor-sync).** `templates/verify-templates.ps1` now
+  compares the code body of every `vendor/*.tll` against `stdlib/`, ignoring a
+  leading provenance banner. The gate immediately found real drift:
+  `data-database/vendor/db.tll` was a stale copy. `app-http/vendor/httpd.tll`
+  was re-synced to the new library.
+
+Evidence:
+- `tests/integration/http-static/test.ps1` (new) — 9/9 PASS: index page,
+  byte-exact 16-byte binary asset containing `0x00`, `0xFF`, `0x80`, 404 for a
+  missing file, three traversal attempts refused (raw `..`, `%2e%2e`,
+  `x/../../`), `%2f` rejected with 400, POST on a GET route 405 with `Allow`,
+  throwing handler 500 followed by a successful request.
+- `tests/integration/http-request/test.ps1` 11/11 PASS;
+  `tests/integration/http-response/test.ps1` 5/5 PASS.
+- `scripts/compile-tests.bat` 0 failures; `scripts/run-tests.bat` 47/47 and
+  scope 95/95.
+- `templates/verify-templates.ps1` — 5/5 templates PASS, 163 checks, report CSV
+  regenerated.
+
+Still open in W1 before `app-web` can be called READY: no request/response
+timeouts, no concurrency test, no HEAD-specific body suppression, no ETag or
+conditional requests, no TLS. Chunked transfer coding remains unsupported and
+must stay undescribed as implemented.

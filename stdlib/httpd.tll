@@ -175,6 +175,95 @@ fn httpd_matchPattern(pattern: string, path: string) -> map {
     return { matched: true, params: params }
 }
 
+// === Static assets ===
+
+// Content type for a file path. Unknown extensions are served as bytes, never
+// guessed as HTML: guessing text/html for an unknown type invites XSS.
+fn httpd_mimeType(p: string) -> string {
+    let lower = strings.toLower(p)
+    if strings.endsWith(lower, ".html") { return "text/html; charset=utf-8" }
+    if strings.endsWith(lower, ".htm") { return "text/html; charset=utf-8" }
+    if strings.endsWith(lower, ".css") { return "text/css; charset=utf-8" }
+    if strings.endsWith(lower, ".js") { return "text/javascript; charset=utf-8" }
+    if strings.endsWith(lower, ".mjs") { return "text/javascript; charset=utf-8" }
+    if strings.endsWith(lower, ".json") { return "application/json; charset=utf-8" }
+    if strings.endsWith(lower, ".txt") { return "text/plain; charset=utf-8" }
+    if strings.endsWith(lower, ".svg") { return "image/svg+xml" }
+    if strings.endsWith(lower, ".png") { return "image/png" }
+    if strings.endsWith(lower, ".jpg") { return "image/jpeg" }
+    if strings.endsWith(lower, ".jpeg") { return "image/jpeg" }
+    if strings.endsWith(lower, ".gif") { return "image/gif" }
+    if strings.endsWith(lower, ".webp") { return "image/webp" }
+    if strings.endsWith(lower, ".ico") { return "image/x-icon" }
+    if strings.endsWith(lower, ".woff") { return "font/woff" }
+    if strings.endsWith(lower, ".woff2") { return "font/woff2" }
+    if strings.endsWith(lower, ".wasm") { return "application/wasm" }
+    if strings.endsWith(lower, ".pdf") { return "application/pdf" }
+    return "application/octet-stream"
+}
+
+// Resolve a decoded URL path under a web root. Returns { ok, path }.
+// The request path arrives already percent-decoded, so a decoded ".." segment
+// is visible here and is refused before any filesystem call is made.
+fn httpd_resolveStatic(root: string, urlPath: string) -> map {
+    if strings.contains(urlPath, "..") { return { ok: false, path: "" } }
+    if strings.contains(urlPath, "\\") { return { ok: false, path: "" } }
+    if strings.contains(urlPath, ":") { return { ok: false, path: "" } }
+    let parts = strings.split(urlPath, "/")
+    let rel = ""
+    let i = 0
+    while i < arrays.length(parts) {
+        let seg = convert.toString(arrays.get(parts, i))
+        if seg != "" && seg != "." {
+            if rel == "" {
+                rel = seg
+            } else {
+                rel = rel + "/" + seg
+            }
+        }
+        i = i + 1
+    }
+    if rel == "" {
+        rel = "index.html"
+    }
+    let base = root
+    if strings.endsWith(base, "/") {
+        base = strings.substring(base, 0, arrays.length(base) - 1)
+    }
+    return { ok: true, path: base + "/" + rel }
+}
+
+// Serve one static file. Returns null when the path is refused or missing, so
+// the caller can fall through to its own 404 page instead of leaking layout.
+fn httpd_serveFile(root: string, urlPath: string, cacheControl: string) -> any {
+    let resolved = httpd_resolveStatic(root, urlPath)
+    if resolved["ok"] != true {
+        return null
+    }
+    let filePath = convert.toString(resolved["path"])
+    if fs.exists(filePath) == false {
+        return null
+    }
+    let headers: map = {}
+    headers["Cache-Control"] = cacheControl
+    return {
+        status: 200,
+        file: filePath,
+        contentType: httpd_mimeType(filePath),
+        headers: headers
+    }
+}
+
+// Register a static asset root on the router. `prefix` is stripped first, so
+// a prefix of "" serves the whole tree from `root`.
+fn httpd_static(router: map, prefix: string, root: string) -> void {
+    router["static"] = {
+        prefix: prefix,
+        root: root,
+        cacheControl: "public, max-age=3600"
+    }
+}
+
 // The router a request is dispatched against. http.serve only passes the
 // request, so the active router is held here between listen() and dispatch.
 let httpd_activeRouter = null
@@ -187,21 +276,50 @@ fn httpd_route(req: map) -> any {
     let method = httpd_method(req)
     let path = httpd_path(req)
     let routes = router["routes"]
+    let methodMismatch = false
 
     let i = 0
     while i < arrays.length(routes) {
         let route = arrays.get(routes, i)
-        if route["method"] == method {
-            let matchResult = httpd_matchPattern(convert.toString(route["pattern"]), path)
-            if matchResult["matched"] == true {
-                // Attach params to request
+        let matchResult = httpd_matchPattern(convert.toString(route["pattern"]), path)
+        if matchResult["matched"] == true {
+            if route["method"] == method {
                 req["params"] = matchResult["params"]
                 let handler = route["handler"]
-                // Call handler with request
-                return handler(req)
+                // Error boundary: a throwing handler must produce a 500 for that
+                // one request, never take the server process down with it.
+                let result: any = null
+                try {
+                    result = handler(req)
+                } catch e {
+                    return httpd_serverError("handler failed: " + convert.toString(e))
+                }
+                return result
             }
+            methodMismatch = true
         }
         i = i + 1
+    }
+
+    // Static assets answer GET/HEAD only; a POST to /app.css is not a file read.
+    let staticConfig = router["static"]
+    if staticConfig != null {
+        if method == "GET" || method == "HEAD" {
+            let asset = httpd_serveFile(convert.toString(staticConfig["root"]), path,
+                                        convert.toString(staticConfig["cacheControl"]))
+            if asset != null {
+                return asset
+            }
+        }
+    }
+
+    if methodMismatch {
+        return {
+            status: 405,
+            body: "405 Method Not Allowed",
+            contentType: "text/plain; charset=utf-8",
+            headers: { "Allow": "GET, POST, PUT, DELETE" }
+        }
     }
 
     // Not found

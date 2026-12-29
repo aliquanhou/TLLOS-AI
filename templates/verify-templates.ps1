@@ -218,6 +218,33 @@ function Test-DirectoryLayout {
         if ($text -match 'C:\\Users\\') { $bad += "$rel (C:\Users path)" }
     }
     Add-Check 'G1.no-absolute' "$Id contains no absolute paths" ($bad.Count -eq 0) ($bad -join '; ')
+
+    # A vendored standard-library file must stay identical to the library it
+    # claims to vendor. Without this, a fixed library function keeps shipping
+    # with a template's stale copy and the template still passes every gate.
+    $vendorDir = Join-Path $Dir 'vendor'
+    if (Test-Path -LiteralPath $vendorDir) {
+        $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+        $stdlibDir = Join-Path $repoRoot 'stdlib'
+        $drift = @()
+        foreach ($v in Get-ChildItem -LiteralPath $vendorDir -File -Filter *.tll) {
+            $source = Join-Path $stdlibDir $v.Name
+            if (-not (Test-Path -LiteralPath $source)) { $drift += "$($v.Name) (no stdlib source)"; continue }
+            # A vendored copy may prepend a provenance banner, but the code body
+            # after the leading comment block must be identical.
+            $bodyOf = {
+                param($path)
+                $lines = (([IO.File]::ReadAllText($path)) -replace "`r`n", "`n") -split "`n"
+                $i = 0
+                while ($i -lt $lines.Count -and ($lines[$i] -match '^\s*$' -or $lines[$i] -match '^\s*//')) { $i++ }
+                return ($lines[$i..($lines.Count - 1)] -join "`n")
+            }
+            $a = & $bodyOf $v.FullName
+            $b = & $bodyOf $source
+            if ($a -ne $b) { $drift += "$($v.Name) (code body differs from stdlib)" }
+        }
+        Add-Check 'G1.vendor-sync' "$Id vendor copies match stdlib" ($drift.Count -eq 0) ($drift -join '; ')
+    }
 }
 
 # ---------------------------------------------------------------- G2

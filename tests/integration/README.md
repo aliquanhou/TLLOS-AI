@@ -24,4 +24,4 @@ port 18191. Ensure those ports are free before running the tests.
 These suites do not yet establish full HTTP/1.1 conformance, TLS, chunked
 transfer support, static-file safety, browser behavior or production readiness.
 
-The kernel/scope run evidence is in kernel-run-webtest4.log. It records 46/46 tests and 95/95 scope assertions; the non-terminating cyclic-import fixture is deliberately excluded and is documented in the roadmap.
+The kernel/scope run evidence is in kernel-run-webtest7.log. It records 46/46 tests and 95/95 scope assertions; the non-terminating cyclic-import fixture is deliberately excluded and is documented in the roadmap.

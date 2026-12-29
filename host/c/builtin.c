@@ -312,6 +312,33 @@ static int http_header_value_valid(const char *value) {
     return 1;
 }
 
+/* Framing headers belong to the server, never to the application. */
+static int http_header_is_reserved(const char *name) {
+    return http_ascii_case_equal(name, "Content-Length") ||
+           http_ascii_case_equal(name, "Transfer-Encoding") ||
+           http_ascii_case_equal(name, "Connection") ||
+           http_ascii_case_equal(name, "Content-Type");
+}
+
+/* Append application headers that are safe to emit. Returns 1 on success. */
+static int http_append_app_headers(char *buf, size_t cap, size_t *used, TLLValue headers) {
+    if (headers.type != TLL_MAP) return 1;
+    for (int b = 0; b < headers.as.map->bucketCount; b++) {
+        TLLMapEntry *e = headers.as.map->buckets[b];
+        while (e) {
+            if (e->value.type == TLL_STRING && e->key &&
+                http_header_name_valid(e->key) && http_header_value_valid(e->value.as.string) &&
+                !http_header_is_reserved(e->key)) {
+                int w = snprintf(buf + *used, cap - *used, "%s: %s\r\n", e->key, e->value.as.string);
+                if (w < 0 || (size_t)w >= cap - *used) return 0;
+                *used += (size_t)w;
+            }
+            e = e->next;
+        }
+    }
+    return 1;
+}
+
 static int http_send_all(SOCKET fd, const char *data, size_t length) {
     size_t sent = 0;
     while (sent < length) {
@@ -323,6 +350,27 @@ static int http_send_all(SOCKET fd, const char *data, size_t length) {
     }
     return 1;
 }
+/* Move file bytes out as the response body. The TLL layer decides which file
+   is legal to serve; this layer only moves bytes and must stay binary safe
+   (static assets are not text and may contain NUL). */
+static int http_send_file_body(SOCKET fd, const char *path, size_t expected) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    char chunk[65536];
+    size_t sent_total = 0;
+    int ok = 1;
+    while (sent_total < expected) {
+        size_t want = expected - sent_total;
+        if (want > sizeof(chunk)) want = sizeof(chunk);
+        size_t got = fread(chunk, 1, want, f);
+        if (got == 0) { ok = 0; break; }
+        if (!http_send_all(fd, chunk, got)) { ok = 0; break; }
+        sent_total += got;
+    }
+    fclose(f);
+    return ok;
+}
+
 #define HTTP_MAX_HEADER_BYTES (64u * 1024u)
 #define HTTP_MAX_BODY_BYTES (1024u * 1024u)
 
@@ -413,6 +461,30 @@ static int http_hex_digit(unsigned char c) {
     return -1;
 }
 
+/* Decode a percent-encoded request path. Rejects an encoded separator so a
+   client cannot smuggle an extra segment past segment-level checks. */
+static int http_decode_url_path(const char *src, char *dst, size_t dst_size) {
+    if (!src || !dst || dst_size == 0) return 0;
+    size_t out = 0;
+    for (size_t i = 0; src[i]; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '%') {
+            if (!src[i + 1] || !src[i + 2]) return 0;
+            int hi = http_hex_digit((unsigned char)src[i + 1]);
+            int lo = http_hex_digit((unsigned char)src[i + 2]);
+            if (hi < 0 || lo < 0) return 0;
+            c = (unsigned char)((hi << 4) | lo);
+            i += 2;
+            if (c == '/' || c == '\\') return 0;
+        }
+        if (c == 0 || c < 0x20 || c == 0x7f) return 0;
+        if (out + 1 >= dst_size) return 0;
+        dst[out++] = (char)c;
+    }
+    dst[out] = '\0';
+    return 1;
+}
+
 static int http_decode_query_component(const char *source, size_t source_len,
                                         char *destination, size_t destination_size) {
     if (!source || !destination || destination_size == 0 || source_len >= destination_size) return 0;
@@ -435,8 +507,7 @@ static int http_decode_query_component(const char *source, size_t source_len,
     destination[out] = '\0';
     return 1;
 }
-static void http_process_task(HttpTask *data) {
-    SOCKET client_fd = (SOCKET)data->client_fd;
+static void http_process_task(HttpTask *data) {    SOCKET client_fd = (SOCKET)data->client_fd;
     TLLVM *vm = data->vm;
     TLLValue handlerFn = data->handler_fn;
 
@@ -564,6 +635,19 @@ static void http_process_task(HttpTask *data) {
     } else {
         strncpy(path, rawPath, 1023); path[1023] = '\0';
     }
+    /* Percent-decode the path now, so routing and static serving only ever see
+       the decoded form. The raw target remains available as req["rawPath"]. */
+    {
+        char decoded[1024];
+        if (!http_decode_url_path(path, decoded, sizeof(decoded))) {
+            http_send_simple_error(client_fd, 400);
+            free(req_buf);
+            closesocket(client_fd);
+            return;
+        }
+        strncpy(path, decoded, sizeof(path) - 1);
+        path[sizeof(path) - 1] = '\0';
+    }
     /* Parse headers into map */
     TLLValue headersMap = tll_map();
     char *header_start = line_end ? line_end + 2 : req_buf;
@@ -649,6 +733,7 @@ static void http_process_task(HttpTask *data) {
     int status = 200;
     const char *body = "";
     const char *content_type = "text/html; charset=utf-8";
+    const char *file_path = NULL;
     TLLValue respHeaders = tll_null();
     if (resp.type == TLL_MAP) {
         TLLValue sv = map_get(resp.as.map, "status");
@@ -657,6 +742,8 @@ static void http_process_task(HttpTask *data) {
         if (bv.type == TLL_STRING) body = bv.as.string;
         TLLValue cv = map_get(resp.as.map, "contentType");
         if (cv.type == TLL_STRING) content_type = cv.as.string;
+        TLLValue fv = map_get(resp.as.map, "file");
+        if (fv.type == TLL_STRING && fv.as.string && fv.as.string[0]) file_path = fv.as.string;
         TLLValue hv = map_get(resp.as.map, "headers");
         if (hv.type == TLL_MAP) respHeaders = hv;
     } else if (resp.type == TLL_STRING) {
@@ -686,13 +773,42 @@ static void http_process_task(HttpTask *data) {
     else if (status == 503) reason = "Service Unavailable";
 
     size_t body_len = strlen(body);
-    size_t capacity = body_len + strlen(content_type) + 512;
+    long long file_size = 0;
+    if (file_path) {
+        /* Defense in depth: the TLL layer resolves and validates the path, but a
+           traversal segment must never reach the filesystem from here either. */
+        if (strstr(file_path, "..") != NULL) {
+            http_send_simple_error(client_fd, 500);
+            free(req_buf);
+            closesocket(client_fd);
+            return;
+        }
+        FILE *probe = fopen(file_path, "rb");
+        if (!probe) {
+            http_send_simple_error(client_fd, 404);
+            free(req_buf);
+            closesocket(client_fd);
+            return;
+        }
+        if (fseek(probe, 0, SEEK_END) == 0) file_size = (long long)ftell(probe);
+        fclose(probe);
+        if (file_size < 0) {
+            http_send_simple_error(client_fd, 500);
+            free(req_buf);
+            closesocket(client_fd);
+            return;
+        }
+        body_len = (size_t)file_size;
+    }
+
+    size_t capacity = (file_path ? 0 : body_len) + strlen(content_type) + 512;
     if (respHeaders.type == TLL_MAP) {
         for (int b = 0; b < respHeaders.as.map->bucketCount; b++) {
             TLLMapEntry *e = respHeaders.as.map->buckets[b];
             while (e) {
                 if (e->value.type == TLL_STRING && e->key && http_header_name_valid(e->key) &&
-                    http_header_value_valid(e->value.as.string)) {
+                    http_header_value_valid(e->value.as.string) &&
+                    !http_header_is_reserved(e->key)) {
                     size_t add = strlen(e->key) + strlen(e->value.as.string) + 4;
                     if (capacity > SIZE_MAX - add) { capacity = 0; break; }
                     capacity += add;
@@ -712,34 +828,29 @@ static void http_process_task(HttpTask *data) {
                 "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n",
                 status, reason, content_type, body_len);
             int valid = hdr_len > 0 && (size_t)hdr_len < capacity;
-            if (valid && respHeaders.type == TLL_MAP) {
-                for (int b = 0; b < respHeaders.as.map->bucketCount && valid; b++) {
-                    TLLMapEntry *e = respHeaders.as.map->buckets[b];
-                    while (e) {
-                        if (e->value.type == TLL_STRING && e->key &&
-                            http_header_name_valid(e->key) && http_header_value_valid(e->value.as.string) &&
-                            http_ascii_case_equal(e->key, "Content-Length") == 0 &&
-                            http_ascii_case_equal(e->key, "Transfer-Encoding") == 0 &&
-                            http_ascii_case_equal(e->key, "Connection") == 0 &&
-                            http_ascii_case_equal(e->key, "Content-Type") == 0) {
-                            int w = snprintf(resp_buf + hdr_len, capacity - (size_t)hdr_len,
-                                             "%s: %s\r\n", e->key, e->value.as.string);
-                            if (w < 0 || (size_t)w >= capacity - (size_t)hdr_len) { valid = 0; break; }
-                            hdr_len += w;
-                        }
-                        e = e->next;
-                    }
+            size_t used = (size_t)hdr_len;
+            if (valid && !http_append_app_headers(resp_buf, capacity, &used, respHeaders)) valid = 0;
+            if (valid) {
+                int w = snprintf(resp_buf + used, capacity - used, "\r\n");
+                if (w < 0 || (size_t)w >= capacity - used) valid = 0;
+                else used += (size_t)w;
+            }
+            hdr_len = (int)used;
+            if (valid) {
+                if (file_path) {
+                    /* Headers are already on the wire here, so a failure while
+                       streaming can only close the connection short; the client
+                       sees an incomplete response instead of a wrong body. */
+                    http_send_all(client_fd, resp_buf, (size_t)hdr_len);
+                    http_send_file_body(client_fd, file_path, body_len);
+                } else if (body_len <= capacity - (size_t)hdr_len) {
+                    memcpy(resp_buf + hdr_len, body, body_len);
+                    http_send_all(client_fd, resp_buf, (size_t)hdr_len + body_len);
+                } else {
+                    valid = 0;
                 }
             }
-            if (valid) {
-                int w = snprintf(resp_buf + hdr_len, capacity - (size_t)hdr_len, "\r\n");
-                if (w < 0 || (size_t)w >= capacity - (size_t)hdr_len) valid = 0;
-                else hdr_len += w;
-            }
-            if (valid && body_len <= capacity - (size_t)hdr_len) {
-                memcpy(resp_buf + hdr_len, body, body_len);
-                http_send_all(client_fd, resp_buf, (size_t)hdr_len + body_len);
-            } else {
+            if (!valid) {
                 const char *fallback = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                 http_send_all(client_fd, fallback, strlen(fallback));
             }
