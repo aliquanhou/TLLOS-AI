@@ -1,0 +1,13 @@
+bytes_ascii=3
+bytes_cjk=6
+bytes_empty=0
+chars_ascii=3
+chars_cjk=2
+chars_mixed=3
+chars_empty=0
+chars_emoji=1
+bytes_emoji=4
+ok_bytes_cjk
+ok_chars_cjk
+ok_chars_emoji
+ok_bytes_emoji

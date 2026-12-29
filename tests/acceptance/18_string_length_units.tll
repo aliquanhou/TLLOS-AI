@@ -1,0 +1,37 @@
+// Acceptance Test 1.18: the length unit is explicit.
+// Scope: strings.length returns UTF-8 bytes (a documented property, not a guess),
+// and stdlib/string offers string_byteLength / string_charLength so a caller
+// never has to remember which one the raw builtin returns.
+from "../../stdlib/string" import string_byteLength, string_charLength
+
+fn main() -> void {
+    io.println("bytes_ascii=" + convert.toString(string_byteLength("abc")))
+    io.println("bytes_cjk=" + convert.toString(string_byteLength("中文")))
+    io.println("bytes_empty=" + convert.toString(string_byteLength("")))
+    io.println("chars_ascii=" + convert.toString(string_charLength("abc")))
+    io.println("chars_cjk=" + convert.toString(string_charLength("中文")))
+    io.println("chars_mixed=" + convert.toString(string_charLength("a中b")))
+    io.println("chars_empty=" + convert.toString(string_charLength("")))
+    io.println("chars_emoji=" + convert.toString(string_charLength("😀")))
+    io.println("bytes_emoji=" + convert.toString(string_byteLength("😀")))
+    if string_byteLength("中文") == 6 {
+        io.println("ok_bytes_cjk")
+    } else {
+        io.println("bad_bytes_cjk")
+    }
+    if string_charLength("中文") == 2 {
+        io.println("ok_chars_cjk")
+    } else {
+        io.println("bad_chars_cjk")
+    }
+    if string_charLength("😀") == 1 {
+        io.println("ok_chars_emoji")
+    } else {
+        io.println("bad_chars_emoji")
+    }
+    if string_byteLength("😀") == 4 {
+        io.println("ok_bytes_emoji")
+    } else {
+        io.println("bad_bytes_emoji")
+    }
+}

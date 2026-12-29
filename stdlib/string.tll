@@ -2,8 +2,23 @@
 // Implemented in TLL itself
 
 // Get string length
+// NOTE: this is the number of UTF-8 bytes, not characters. "中文" is 6, not 2.
+// The named forms below say which unit they mean; prefer them in new code.
 fn string_len(s: string) -> int {
     return strings.length(s)
+}
+
+// Length in UTF-8 bytes. Same value as strings.length / string_len, given a name
+// that cannot be mistaken for a character count.
+fn string_byteLength(s: string) -> int {
+    return strings.length(s)
+}
+
+// Length in characters (code points), not bytes. O(n): the string is decoded
+// instead of trusting a byte count, so an invalid byte sequence counts as the
+// bytes it consumes rather than as one invented character.
+fn string_charLength(s: string) -> int {
+    return string_runeCount(s)
 }
 
 // Convert to uppercase (basic ASCII)

@@ -42,7 +42,7 @@
 | CORE-003 | 自举确定性（编译器编译自身同哈希） | E1 | `bootstrap-tllc.bat` | 只 windows/linux 双跑过 | 把自举哈希写进 CI 日志断言 |
 | CORE-004 | 内置函数三向一致性（spec ↔ 编译器 ↔ 宿主） | E1 | `verify-builtin-spec-conformance.ps1`（191/191/191，22 条 deferred） | deferred 项只登记不校验 | deferred 清单逐条落地或降级为 E0 |
 | CORE-005 | 类型检查器 | **E0** | 打印 `[TypeChecker] N site(s) with an uninferable type (not errors, not checked)` 后静默继续 | 数量随编译单元变化（自举自编译 1075 处、单个 HTTP fixture 69 处），全部不推断即跳过，等于没有类型系统 | 未推断站点必须可枚举、可按文件白名单豁免 |
-| CORE-006 | 字节索引语义统一（`strings.length` 返回字节数） | **E0** | 已实测：CJK 字符 `length`=3、`charCodeAt` 返回首字节 | 文档未声明，调用方极易误判 | 在 `spec/` 明示"string = UTF-8 字节序列"，或提供 `strings.byteLength`/`charLength` 双口径 |
+| CORE-006 | 字节/字符双口径已定名并落文档 | E1 | `tests/acceptance/18_string_length_units`（ASCII/CJK/emoji 双向断言）+ `docs/language/string-semantics.md` | `strings.length` 仍是字节数（兼容保留）；`string_len` 同为字节口径，属历史名 | 新代码一律用 `string_byteLength` / `string_charLength`；`string_len` 待弃用 |
 
 ## 4. 标准库（TLL 侧，无新增 C）
 
@@ -55,6 +55,7 @@
 | STD-005 | `stdlib/events.tll` 可编译 | E1 | 同上 | 曾带 UTF-8 BOM，词法第 1 行即报错 | — |
 | STD-006 | `stdlib/tool.tll` | **E0** | 显式 `SKIP`：import `stdlib/capability.tll` 但该文件不存在 | 无法编译，任何模板都不会用到 | 先定 capability 契约再实现 |
 | STD-007 | `stdlib/httpd.tll` 路由/静态/JSON | E1 | `tests/integration/http-{static,crud,response,request}` | 静态服务无缓存头、无 `Range` | 见 §5 |
+| STD-008 | 具名长度 API：`string_byteLength` / `string_charLength` | E1 | 同 CORE-006 | `charLength` 为 O(n)；非法字节按消耗字节计，不造替换字符 | 压测长文本 |
 
 ## 5. HTTP 宿主与协议（`host/c/builtin.c`）
 
@@ -99,7 +100,8 @@
 
 | 日期 | 提交 | 内容 | 证据 |
 |---|---|---|---|
-| 2026-12-29 | （本提交） | 请求目标上限改为显式 8 KiB，超出回 414；path/query 不再静默截断；新增 `tests/integration/http-target`（10 条断言）；新增 `scripts/run-integration.ps1` 并接入 CI；建立本台账 | `http-target` 全绿、5 套集成全绿、注入探针退出 1 |
+| 2026-12-29 | （v0.2.2 第二个提交） | 具名长度 API + `docs/language/string-semantics.md` + 验收 18；CORE-006 由 E0 升 E1 | 验收 18（191 字节逐字节一致）、run-tests 50/50、集成 5 套全绿 |
+| 2026-12-29 | `1fc8bd8` | 请求目标上限改为显式 8 KiB，超出回 414；path/query 不再静默截断；新增 `tests/integration/http-target`（10 条断言）；新增 `scripts/run-integration.ps1` 并接入 CI；建立本台账 | `http-target` 全绿、5 套集成全绿、注入探针退出 1 |
 | 2026-12-29 | `8a27392` | stdlib rune 层 17 函数 + 三个 Web 编解码；stdlib 进入编译门禁；`string.tll` 保留字缺陷、`events.tll` BOM 缺陷 | 验收 17（548 字节逐字节一致）、CI #10 绿、templates #13 三平台绿、Release v0.2.1 |
 | 2026-12-29 | `70bd190` | Linux 构建补 `stdint.h`、fixture 末尾换行 | templates 作业绿 |
 | 2026-12-29 | `6568b30` | `strings.fromCharCode` + 三向一致性门禁 | 191/191/191 |
