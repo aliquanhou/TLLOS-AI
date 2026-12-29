@@ -6,10 +6,16 @@ static void skip_ws(const char **p) {
     while (**p && isspace((unsigned char)**p)) (*p)++;
 }
 
+/* Malformed input must degrade to "not JSON", never to a crash: this parser is
+   reachable from an HTTP request body, so a client controls the bytes. */
+static int g_json_failed = 0;
+static int g_json_depth = 0;
+#define JSON_MAX_DEPTH 128
+
 static TLLValue parse_json_value(const char **p);
 
 static char *parse_json_string(const char **p) {
-    if (**p != '"') return NULL;
+    if (**p != '"') { g_json_failed = 1; return NULL; }
     (*p)++;
     int cap = 64, len = 0;
     char *buf = (char*)malloc(cap);
@@ -63,7 +69,11 @@ static char *parse_json_string(const char **p) {
         }
         (*p)++;
     }
-    if (**p == '"') (*p)++;
+    if (**p == '"') {
+        (*p)++;
+    } else {
+        g_json_failed = 1; /* unterminated string */
+    }
     buf[len] = '\0';
     return buf;
 }
@@ -98,6 +108,7 @@ static TLLValue parse_json_array(const char **p) {
     TLLValue arr = tll_array();
     skip_ws(p);
     if (**p == ']') { (*p)++; return arr; }
+    if (++g_json_depth > JSON_MAX_DEPTH) { g_json_failed = 1; g_json_depth--; return arr; }
     while (1) {
         skip_ws(p);
         TLLValue v = parse_json_value(p);
@@ -105,8 +116,10 @@ static TLLValue parse_json_array(const char **p) {
         skip_ws(p);
         if (**p == ',') { (*p)++; continue; }
         if (**p == ']') { (*p)++; break; }
+        g_json_failed = 1;
         break;
     }
+    g_json_depth--;
     return arr;
 }
 
@@ -115,11 +128,14 @@ static TLLValue parse_json_object(const char **p) {
     TLLValue map = tll_map();
     skip_ws(p);
     if (**p == '}') { (*p)++; return map; }
+    if (++g_json_depth > JSON_MAX_DEPTH) { g_json_failed = 1; g_json_depth--; return map; }
     while (1) {
         skip_ws(p);
         char *key = parse_json_string(p);
+        if (!key) { g_json_failed = 1; break; }
         skip_ws(p);
-        if (**p == ':') (*p)++;
+        if (**p != ':') { g_json_failed = 1; free(key); break; }
+        (*p)++;
         skip_ws(p);
         TLLValue v = parse_json_value(p);
         map_set(map.as.map, key, v);
@@ -127,8 +143,10 @@ static TLLValue parse_json_object(const char **p) {
         skip_ws(p);
         if (**p == ',') { (*p)++; continue; }
         if (**p == '}') { (*p)++; break; }
+        g_json_failed = 1;
         break;
     }
+    g_json_depth--;
     return map;
 }
 
@@ -137,6 +155,7 @@ static TLLValue parse_json_value(const char **p) {
     char c = **p;
     if (c == '"') {
         char *s = parse_json_string(p);
+        if (!s) return tll_null();
         TLLValue v = tll_string(s);
         free(s);
         return v;
@@ -147,11 +166,21 @@ static TLLValue parse_json_value(const char **p) {
     if (strncmp(*p, "true", 4) == 0) { *p += 4; return tll_bool(1); }
     if (strncmp(*p, "false", 5) == 0) { *p += 5; return tll_bool(0); }
     if (strncmp(*p, "null", 4) == 0) { *p += 4; return tll_null(); }
+    g_json_failed = 1;
     return tll_null();
 }
 
 TLLValue tll_parse_json(const char **json) {
-    return parse_json_value(json);
+    g_json_failed = 0;
+    g_json_depth = 0;
+    TLLValue v = parse_json_value(json);
+    skip_ws(json);
+    if (**json != '\0') g_json_failed = 1;
+    if (g_json_failed) {
+        tll_value_free(v);
+        return tll_null();
+    }
+    return v;
 }
 
 static TLLInstruction *parse_instructions(TLLValue arr, int *count) {

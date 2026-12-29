@@ -256,3 +256,46 @@ Still open in W1 before `app-web` can be called READY: no request/response
 timeouts, no concurrency test, no HEAD-specific body suppression, no ETag or
 conditional requests, no TLS. Chunked transfer coding remains unsupported and
 must stay undescribed as implemented.
+
+## Progress log — 2026-12-29: persistent CRUD over HTTP, and a JSON parser that cannot be crashed
+
+Two findings, both reachable by any client, both now fixed and tested.
+
+**1. Malformed JSON crashed the whole VM (access violation).** The parser assumed
+well-formed input: `parse_json_string` returned NULL for a non-string token, and
+the object parser then fed that NULL key straight into `map_set`. A single
+`POST` with body `{oops` killed the server process with exit code `0xC0000005`.
+Because `json.parse` is exposed to request bodies, that is a remote
+denial-of-service in one byte sequence.
+
+Fix in `host/c/json.c`: a failure flag plus a depth counter (128) are tracked
+through the parse, `NULL` keys and missing colons are rejected instead of being
+used, unterminated strings and trailing garbage mark the parse failed, and a
+failed parse frees the partial value and returns null. `json.parse` therefore
+answers "not JSON" as null; `httpd_parseJsonBody` maps that to 400.
+
+**2. A full CRUD application now runs on the stack.** `tests/integration/http-crud`
+implements create/list/read/update/delete over SQLite with routes in TLL:
+`POST /notes`, `GET /notes`, `GET /notes/:id`, `PUT /notes/:id`,
+`DELETE /notes/:id`.
+
+Evidence (`tests/integration/http-crud/test.ps1`, 9/9 PASS):
+- POST returns 201 with the inserted id; GET returns the stored row.
+- A title of `x'); DROP TABLE notes; --` is stored byte-identically and the
+  table still answers afterwards, i.e. the value was data, not SQL.
+- PUT is visible on re-read; unknown id is 404.
+- Invalid JSON is 400, missing title is 422, and the server keeps serving.
+- Trailing garbage, an unterminated string, 200-deep nesting and an empty value
+  all return 400 instead of crashing.
+- DELETE removes the row; after a full process restart the remaining row is
+  still readable (SQLite persistence).
+
+Regression on the same host build (`host/c/tllvm.exe` 1,137,972 bytes):
+`http-request` 12/12, `http-response` 5/5, `http-static` 9/9, `compile-tests`
+0 failures, `run-tests` 47/47, scope 95/95.
+
+Honest limits of this step: `db.tll` builds SQL by escaping values and
+substituting them into the statement, so it is not a true prepared-statement
+binding; the escape path is now tested against one injection shape, not proven
+against all of them. There is still no transaction test over HTTP, no concurrent
+write test, and no request timeout.

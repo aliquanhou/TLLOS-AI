@@ -1,0 +1,94 @@
+// Integration fixture: persistent CRUD over HTTP with SQLite.
+//
+// Start: tllvm main.tllbc <db-path> <addr>
+//   POST   /notes        {"title","body"} -> 201 {"id","title","body"}
+//   GET    /notes                          -> 200 [{id,title,body}, ...]
+//   GET    /notes/:id                      -> 200 | 404
+//   PUT    /notes/:id    {"title","body"}  -> 200 | 404
+//   DELETE /notes/:id                      -> 200 {"deleted":true} | 404
+//
+// The point of this fixture is that the rows survive a restart, that a title
+// shaped like SQL injection is stored as data, and that a bad request produces
+// a 400/422 rather than a crashed server.
+
+from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_post, httpd_put, httpd_delete, httpd_listen, httpd_json, httpd_parseJsonBody
+from "../../../stdlib/db" import db_open, db_exec, db_insert, db_query, db_queryOne
+
+let noteDb = null
+
+fn openNoteDb(path: string) {
+    noteDb = db_open(path)
+    db_exec(noteDb, "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL)", [])
+}
+
+fn createNote(req: map) -> map {
+    let payload = httpd_parseJsonBody(req)
+    if payload == null {
+        return httpd_json({ error: "invalid json body" }, 400)
+    }
+    if payload["title"] == null {
+        return httpd_json({ error: "title is required" }, 422)
+    }
+    let title = convert.toString(payload["title"])
+    let bodyText = convert.toString(payload["body"])
+    if title == "" {
+        return httpd_json({ error: "title must not be empty" }, 422)
+    }
+    let id = db_insert(noteDb, "INSERT INTO notes (title, body) VALUES (?, ?)", [title, bodyText])
+    return httpd_json({ id: id, title: title, body: bodyText }, 201)
+}
+
+fn listNotes(req: map) -> map {
+    let rows = db_query(noteDb, "SELECT id, title, body FROM notes ORDER BY id", [])
+    return httpd_json(rows, 200)
+}
+
+fn getNote(req: map) -> map {
+    let id = convert.toString(req["params"]["id"])
+    let row = db_queryOne(noteDb, "SELECT id, title, body FROM notes WHERE id = ?", [id])
+    if row == null {
+        return httpd_json({ error: "note not found" }, 404)
+    }
+    return httpd_json(row, 200)
+}
+
+fn updateNote(req: map) -> map {
+    let id = convert.toString(req["params"]["id"])
+    let existing = db_queryOne(noteDb, "SELECT id FROM notes WHERE id = ?", [id])
+    if existing == null {
+        return httpd_json({ error: "note not found" }, 404)
+    }
+    let payload = httpd_parseJsonBody(req)
+    if payload == null {
+        return httpd_json({ error: "invalid json body" }, 400)
+    }
+    let title = convert.toString(payload["title"])
+    let bodyText = convert.toString(payload["body"])
+    db_exec(noteDb, "UPDATE notes SET title = ?, body = ? WHERE id = ?", [title, bodyText, id])
+    return httpd_json({ id: id, title: title, body: bodyText }, 200)
+}
+
+fn deleteNote(req: map) -> map {
+    let id = convert.toString(req["params"]["id"])
+    let existing = db_queryOne(noteDb, "SELECT id FROM notes WHERE id = ?", [id])
+    if existing == null {
+        return httpd_json({ error: "note not found" }, 404)
+    }
+    db_exec(noteDb, "DELETE FROM notes WHERE id = ?", [id])
+    return httpd_json({ deleted: true, id: id }, 200)
+}
+
+fn main() {
+    let args = process.argv
+    let dbPath = convert.toString(arrays.get(args, 2))
+    let addr = convert.toString(arrays.get(args, 3))
+    openNoteDb(dbPath)
+    let router = httpd_newRouter()
+    httpd_post(router, "/notes", createNote)
+    httpd_get(router, "/notes", listNotes)
+    httpd_get(router, "/notes/:id", getNote)
+    httpd_put(router, "/notes/:id", updateNote)
+    httpd_delete(router, "/notes/:id", deleteNote)
+    io.println("crud fixture listening on " + addr)
+    httpd_listen(router, addr)
+}
