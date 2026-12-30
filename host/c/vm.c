@@ -3,6 +3,12 @@
  */
 #include "tllvm.h"
 #include <stdint.h>
+/* Frame-freelist 锁在非 Windows 平台用 pthread（见本文件 FRAME_POOL_LOCK）。
+   以前只靠别的头文件顺手带上 <pthread.h>，Linux 上 gcc 一收紧特性宏就报
+   PTHREAD_MUTEX_INITIALIZER undeclared。这里显式引入，不依赖传递包含。 */
+#ifndef _WIN32
+#include <pthread.h>
+#endif
 
 /* Debug counters for Heisenbug diagnosis */
 static long long dbg_yield_calls = 0;
