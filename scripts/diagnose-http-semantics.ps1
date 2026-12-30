@@ -46,10 +46,10 @@ try {
 
     # Reads one response and stops at Content-Length instead of EOF: the host now
     # keeps connections alive (WEB-001), so waiting for EOF would wait forever.
-    function Send-Raw([string]$Text) {
+    function Send-Raw([string]$Text, [int]$ReadMs = 10000) {
         $c = [Net.Sockets.TcpClient]::new()
         $c.Connect('127.0.0.1', $Port)
-        $c.ReceiveTimeout = 3000
+        $c.ReceiveTimeout = $ReadMs
         $s = $c.GetStream()
         $b = [Text.Encoding]::ASCII.GetBytes($Text)
         $s.Write($b, 0, $b.Length)
@@ -89,6 +89,24 @@ try {
     }
 
     Write-Output "=== TLL HTTP protocol semantics (port $Port) ==="
+
+    # Readiness means "answers an HTTP request", not "accepted a TCP connection":
+    # the accept loop can be up while the workers that serve it are still
+    # starting, and on a loaded 2-core runner the first request then misses a
+    # short read timeout (measured 2026-12-31, CI run 52824519249). Waiting here
+    # costs nothing a claim depends on; a server that never answers still fails.
+    $warm = $null
+    foreach ($attempt in 1..20) {
+        try {
+            $warm = Send-Raw ("GET /api/ping HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + $CRLF) 2000
+            if ((Get-Status ((Split-Head $warm).head)) -match " 200 ") { break }
+        } catch { }
+        Start-Sleep -Milliseconds 250
+    }
+    if (-not $warm -or -not ((Get-Status ((Split-Head $warm).head)) -match " 200 ")) {
+        Write-Output 'diagnose: server accepted the TCP connection but never answered an HTTP request'
+        exit 2
+    }
 
     # 1/2. HEAD
     $headPing = Send-Raw ("HEAD /api/ping HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + $CRLF)
@@ -164,19 +182,24 @@ try {
     $null = Invoke-WebRequest -Uri $slowUri -UseBasicParsing -TimeoutSec 30
     $single.Stop()
     $par = [Diagnostics.Stopwatch]::StartNew()
-    1..8 | ForEach-Object -Parallel {
-        $c = [Net.Sockets.TcpClient]::new()
-        $c.Connect('127.0.0.1', $using:Port)
-        $s = $c.GetStream()
-        $b = [Text.Encoding]::ASCII.GetBytes("GET /slow HTTP/1.1`r`nHost: localhost`r`nConnection: close`r`n`r`n")
-        $s.Write($b, 0, $b.Length)
-        $buf = New-Object byte[] 8192
-        while ($s.Read($buf, 0, $buf.Length) -gt 0) { }
-        $c.Close()
+    $probe = 1..8 | ForEach-Object -Parallel {
+        try {
+            $c = [Net.Sockets.TcpClient]::new()
+            $c.Connect('127.0.0.1', $using:Port)
+            $c.ReceiveTimeout = 10000
+            $s = $c.GetStream()
+            $b = [Text.Encoding]::ASCII.GetBytes("GET /slow HTTP/1.1`r`nHost: localhost`r`nConnection: close`r`n`r`n")
+            $s.Write($b, 0, $b.Length)
+            $buf = New-Object byte[] 8192
+            while ($s.Read($buf, 0, $buf.Length) -gt 0) { }
+            $c.Close()
+            'ok'
+        } catch { 'reset' }
     } -ThrottleLimit 8
     $par.Stop()
     $ratio = [math]::Round($par.ElapsedMilliseconds / [math]::Max($single.ElapsedMilliseconds, 1), 1)
-    Write-Output ("concurrency           -> 1 req: $($single.ElapsedMilliseconds) ms   8 req: $($par.ElapsedMilliseconds) ms   ratio=$($ratio)x  [gap HTTP-010: ratio ~1 means parallel, ~8 means serialised by g_vm_lock]")
+    $resets = @($probe | Where-Object { $_ -ne 'ok' }).Count
+    Write-Output ("concurrency           -> 1 req: $($single.ElapsedMilliseconds) ms   8 req: $($par.ElapsedMilliseconds) ms   ratio=$($ratio)x  resets=$resets/8  [gap HTTP-010: ratio ~1 means parallel, ~8 means serialised by g_vm_lock]")
 
     Write-Output '=== end (observation only; no assertions) ==='
 }
