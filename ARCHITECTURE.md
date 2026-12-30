@@ -12,7 +12,7 @@
         |                             |
         +--------------+--------------+
                        |
-            compiler/compiler.tllbc   <- seed, tracked in the repository
+            tools/TLLC/tllc.tllbc   <- committed bootstrap artifact (stage 0)
                        |
                        v
                   Self-host chain
@@ -89,22 +89,30 @@ source file**, never against the working directory. Consequences:
 ## Bootstrap
 
 ```
-seed (compiler/compiler.tllbc)
-  -> compiles bootstrap_tllc.tll        [stage 1]
-  -> compiler_self_compiled.tllbc
-  -> compiles tools/TLLC/*.tll          [stage 2]
-  -> tools/TLLC/tllc.tllbc
+stage 0: committed tools/TLLC/tllc.tllbc   (in the repository, byte-checked)
+  -> compiles compiler/bootstrap_tllc.tll  [stage 1]
+  -> .tmp/stage1.tllbc
+  -> compiles tools/TLLC/*.tll             [stage 2]
+  -> tools/TLLC/tllc.tllbc                 (must equal stage 0, byte for byte)
 ```
 
-Both stages run under `tllvm`. The result is deterministic: two consecutive runs
-produce byte-identical `tllc.tllbc`. The seed is tracked because it is the only way a
-clean clone can start; everything after it is regenerated from source.
+The build is a fixed point: the committed `tllc.tllbc` rebuilds itself from
+`compiler/` source. `scripts/bootstrap-tllc.*` fails if the rebuilt file differs
+from the committed one by a single byte. The old binary seed
+`compiler/compiler.tllbc` was retired and deleted on 2026-12-31 (see
+`genesis/DISPOSAL-2026-12-30.md`).
 
-`scripts/bootstrap-tllc.bat` swaps `compiler.tll` with `bootstrap_tllc.tll` during the
-run and restores it afterwards, using a `.bootstrap_backup` file. If that backup is
-left behind by an interrupted run, the next run restores from it first — otherwise the
-bootstrap entry would be backed up as if it were the original and the compiler entry
-would be lost permanently.
+Both stages run under `tllvm`. The result is deterministic: the rebuilt file must
+match the committed `tllc.tllbc` byte for byte. That committed artifact is tracked
+because it is the only way a clean clone can start; everything after it is
+regenerated from source.
+
+`scripts/bootstrap-tllc.bat` no longer swaps files: it compiles
+`compiler/bootstrap_tllc.tll` with the committed `tllc.tllbc`, runs the result,
+and compares the new `tllc.tllbc` against a snapshot of the old one (`fc /b` on
+Windows, `sha256sum` on POSIX). On a mismatch it restores the snapshot and exits
+non-zero, so a non-reproducible build fails the gate instead of silently
+replacing the committed compiler.
 
 ## Template relationship
 

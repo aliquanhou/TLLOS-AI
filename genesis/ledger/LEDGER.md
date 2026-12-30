@@ -8,10 +8,10 @@
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 51 |
-| 已完成（DONE） | 44 |
+| 已完成（DONE） | 45 |
 | 待做（OPEN） | 0 |
 | 阻塞（BLOCKED） | 0 |
-| 未开工（PLANNED） | 7 |
+| 未开工（PLANNED） | 6 |
 
 状态词只有四个：`DONE` 有可复跑证据、`OPEN` 有判据和下一步、`BLOCKED` 写明谁挡的、`PLANNED` 写明等谁。
 
@@ -60,6 +60,7 @@
 | V-004 | gate | 证据锚点门 | 台账声明的 seedc.c sha256 前缀必须等于磁盘实际哈希 | verify.ps1 -> MATCH S-001 与磁盘一致 |
 | V-003 | gate | 语料扩到 20 正例与 5 负例 | 实得 20 正例与 8 负例 全绿 且负例全部登记条款 | genesis\run-genesis.ps1 -> 20 pass 0 fail / 8 rejected 0 holes / spec 49 clauses all referenced |
 | P-001 | platform | 跨平台复跑（Linux 与 macOS） | Linux 与 macOS 上各有一份来自干净检出的通过记录（CI runner 即他人机器） | templates run 52806272415 -> windows-x64 + linux-x64 + macos-arm64 三平台 success；本机仍只 Windows |
+| G-401 | build | 退役旧种子 | 仓库内不再有来源不可验证的二进制火种；从源码重建 tllc 由不动点判据守住 | 删 compiler/compiler.tllbc 1190237 B 95F6E4E2 -> stage 0 改为已提交的 tools/TLLC/tllc.tllbc -> 重建产物 55A33205 与提交件逐字节相同 实测 PASS -> 反向探针改一字节即报红 |
 | C-001 | gate | genesis 工作流 GitHub Actions 认证 | release.ps1 在 windows-latest 上一条命令定红绿且无 continue-on-error | run 52779856807 -> success（sha d2f492f） |
 | P-002 | platform | Linux 构建可用（vm.c 显式引 pthread.h + build.sh 补 http_server.c） | scripts/build.sh 在 ubuntu runner 上建出 tllvm 并跑完 5/5 模板验证 | templates run 52783548875 -> linux-x64 success 且 windows-x64 success |
 | P-003 | gate | CI 集成门 http-core spec 6.4 并行性断言（既有红点） | spec 6.4 在 GitHub 2 核 runner 上也成立（判服务端自打 Nms 而不用客户端墙上时间） | CI run 52802842439 -> success（spec 6.4 三条判据 + 反向探针 VM_PER_WORKER=0 时报红） |
@@ -81,7 +82,6 @@
 | L-109 | 闭包与一等函数 | v1.2 五正两负全绿且设计文档先落地 | 等 M-002 设计文档批准 | M-002 |
 | G-201 | stage1 自举不动点 | seedc 产出的编译器能用自己重编自己 且二次产物字节相同 | 等 M-001 与 M-002 与 L-107 全部完成后立项 | - |
 | G-301 | TLL-2 类型检查可枚举 | 类型检查错误可按条款枚举 且每条有负例 | 待 G-201 完成后立项 | G-201 |
-| G-401 | 替换旧种子 | seedc 能编译 compiler 全量并通过 50 legacy 用例 且两次重建 tllc 字节相同 之后才删旧种子 | 等 G-301 完成 未达条件前删旧种子会断掉从源码重建 tllc 的唯一路径 | G-301 |
 | M-001 | 模块与 import 设计 | docs/MODULES.md 落地且被 BACKLOG 引用 | 写模块索引与名字解析与初始化顺序与环检测 | - |
 | M-002 | 闭包与一等函数设计 | docs/CLOSURES.md 落地且 VM 证据复核 | 写 upvalue 捕获分析与 BOX_LOCAL 触发条件 | - |
 

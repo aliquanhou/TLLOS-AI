@@ -1,8 +1,7 @@
 # TLL OS — ignore rules
 #
 # Tracked on purpose, do not add these to the list below:
-#   compiler/compiler.tllbc   the compiler seed a clean clone bootstraps from
-#   tools/TLLC/tllc.tllbc     the stage-2 compiler CLI
+#   tools/TLLC/tllc.tllbc     the compiler CLI a clean clone bootstraps from
 #   host/c/sqlite3.c/.h       the SQLite amalgamation built into tllvm
 #   fsrange/                  data files the filesystem range tests read
 
@@ -19,9 +18,8 @@ host/c/tcc/
 host/c/tcc.zip
 
 # Bytecode is a build product: regenerate from source.
-# The two bootstrap artifacts named above are the exception.
+# The bootstrap artifact named above is the exception.
 *.tllbc
-!compiler/compiler.tllbc
 !tools/TLLC/tllc.tllbc
 
 # SQLite source archive (the amalgamation itself is tracked)

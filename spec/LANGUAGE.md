@@ -243,7 +243,7 @@ A VM implementation is **TLL v1.1 Conformant** if it passes:
 5. Exception tests (6 categories)
 6. Module system tests
 7. Package system tests
-8. Self-hosting test (compiler.tllbc compiles itself)
+8. Self-hosting test (tllc.tllbc rebuilds itself from `compiler/` source)
 9. Deterministic build test (A==B==C)
 
 **Reference Implementation**: `semantic-vm/vm.tll` (pure TLL, executable specification)

@@ -38,14 +38,16 @@ scripts\bootstrap-tllc.bat
 ```
 
 ```
-Stage 1: seed compiles bootstrap compiler...
-Stage 2: bootstrap compiler compiles tllc...
-SUCCESS: tllc.tllbc built
+Stage 1: stage 0 compiles compiler\bootstrap_tllc.tll...
+Stage 2: stage 1 compiles tools/TLLC/main.tll...
+SUCCESS: fixed point reached - source rebuild reproduces tllc.tllbc exactly
 ```
 
-Run it twice and compare `tools/TLLC/tllc.tllbc`; the SHA-256 must be identical both
-times (`8372DAA4…` for the 0.1.0 tree). If it changes, the bootstrap is not
-reproducible and that is a bug, not noise.
+The build is a fixed point: stage 0 is the committed `tools/TLLC/tllc.tllbc`
+itself, and the rebuilt file must match it byte for byte (the script compares
+them and exits non-zero on any difference). SHA-256 of the committed file is
+`55A33205…`. If a rebuild stops matching, the compiler is not reproducible and
+that is a bug, not noise.
 
 Finally, prove the kernel:
 
@@ -217,11 +219,11 @@ C compiler (Stage 0, once)
 tllvm — bytecode VM + OS boundary (C)
       |
       v
-compiler/compiler.tllbc — seed
+compiler/ source (lexer, parser, typechecker, codegen, linker)
       |
       v
-tllc — compiler written in TLL, rebuilds itself deterministically
-      |
+tllc — compiler written in TLL, committed as tools/TLLC/tllc.tllbc
+      |  (rebuilds itself from source; the rebuild must match byte for byte)
       v
 user.tll -> user.tllbc -> tllvm
 ```

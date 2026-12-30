@@ -15,7 +15,7 @@
 | 编译器 | gcc MinGW-w64 16.2.0（`D:\Tools\mingw64`） |
 | `tllvm.exe` | 1,133,219 bytes / `sha256 612475F53DEA46C1D9E9A8A20247BC5423140F0796B807D46419B68924D0DEE6`（2026-12-29 快照，非当前值） |
 | `tllc.tllbc` | 1,130,158 bytes / `sha256 8372DAA4C2CE8EBC8A8CB5229147F53D02DEE6F6B7E1960916055E5B2290CF44`（2026-12-29 快照，非当前值） |
-| 种子 | `compiler/compiler.tllbc` 1,190,237 bytes / `sha256 95F6E4E236F66465AA9F1240664D2C6392D062F46B78B1CBB05081205C82F93F` |
+| 种子 | `compiler/compiler.tllbc` 1,190,237 bytes / `sha256 95F6E4E236F66465AA9F1240664D2C6392D062F46B78B1CBB05081205C82F93F`（2026-12-29 快照；该文件已于 2026-12-31 从仓库删除，此处只记当日事实） |
 | 仓库提交 | 见本文件所在提交（`git log -1`）；模板报告 CSV 的 `repository_commit` 字段记录取证时的 SHA |
 | 编译/运行方式 | `tllvm.exe tools\TLLC\tllc.tllbc compile <src> -o <out>` → `tllvm.exe <out>` |
 

@@ -153,7 +153,6 @@ Verification record: [`templates/VERIFICATION.md`](templates/VERIFICATION.md)
 
 ```
 compiler/      lexer, parser, typechecker, codegen, linker — all in TLL
-               compiler.tllbc is the seed a clean clone bootstraps from
 stdlib/        TLL standard library (arrays, strings, json, db, httpd, task, stream…)
 host/c/        native launcher: bytecode VM + OS-boundary builtins (C)
 runtime/       C runtime fragments shared by the launcher
@@ -175,10 +174,10 @@ C compiler (once)
 tllvm (native launcher: bytecode VM + OS boundary, in C)
       |
       v
-compiler/compiler.tllbc  (seed)
+compiler/ source  (tools/TLLC/tllc.tllbc is the committed bootstrap artifact)
       |
       v
-tllc  (compiler written in TLL, rebuilds itself deterministically)
+tllc  (compiler written in TLL, rebuilds itself from source byte for byte)
       |
       v
 your .tll  ->  .tllbc  ->  tllvm

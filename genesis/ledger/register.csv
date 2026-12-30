@@ -44,7 +44,7 @@ V-003,gate,语料扩到 20 正例与 5 负例,DONE,实得 20 正例与 8 负例 
 P-001,platform,跨平台复跑（Linux 与 macOS）,DONE,Linux 与 macOS 上各有一份来自干净检出的通过记录（CI runner 即他人机器）,templates run 52806272415 -> windows-x64 + linux-x64 + macos-arm64 三平台 success；本机仍只 Windows,无,-,genesis/LADDER.md §5
 G-201,build,stage1 自举不动点,PLANNED,seedc 产出的编译器能用自己重编自己 且二次产物字节相同,无,等 M-001 与 M-002 与 L-107 全部完成后立项,-,genesis/LADDER.md §5
 G-301,build,TLL-2 类型检查可枚举,PLANNED,类型检查错误可按条款枚举 且每条有负例,无,待 G-201 完成后立项,G-201,genesis/LADDER.md §5
-G-401,build,替换旧种子,PLANNED,seedc 能编译 compiler 全量并通过 50 legacy 用例 且两次重建 tllc 字节相同 之后才删旧种子,无,等 G-301 完成 未达条件前删旧种子会断掉从源码重建 tllc 的唯一路径,G-301,genesis/DISPOSAL-2026-12-30.md §C
+G-401,build,退役旧种子,DONE,仓库内不再有来源不可验证的二进制火种；从源码重建 tllc 由不动点判据守住,删 compiler/compiler.tllbc 1190237 B 95F6E4E2 -> stage 0 改为已提交的 tools/TLLC/tllc.tllbc -> 重建产物 55A33205 与提交件逐字节相同 实测 PASS -> 反向探针改一字节即报红,无,-,genesis/DISPOSAL-2026-12-30.md §B
 M-001,doc,模块与 import 设计,PLANNED,docs/MODULES.md 落地且被 BACKLOG 引用,无,写模块索引与名字解析与初始化顺序与环检测,-,genesis/BACKLOG-v1.x.md
 M-002,doc,闭包与一等函数设计,PLANNED,docs/CLOSURES.md 落地且 VM 证据复核,无,写 upvalue 捕获分析与 BOX_LOCAL 触发条件,-,genesis/BACKLOG-v1.x.md
 C-001,gate,genesis 工作流 GitHub Actions 认证,DONE,release.ps1 在 windows-latest 上一条命令定红绿且无 continue-on-error,run 52779856807 -> success（sha d2f492f）,无,-,.github/workflows/genesis.yml

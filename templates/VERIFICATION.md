@@ -23,8 +23,8 @@ file records the result; the verifier regenerates the evidence.
 | Host | Windows 10/11 x64, PowerShell 7.6.4 |
 | Commit | see `git log -1` — this record describes the tree it ships in; the per-template CSV in `docs/templates/data/verification_report.csv` carries the commit SHA of its own run |
 | VM | `host/c/tllvm.exe`, built here by `scripts\build.bat` — **size not recorded**: the PE header carries `TimeDateStamp`/`CheckSum`, so two builds of the same sources differ by 6 bytes and any number written here is a fake anchor |
-| Compiler | `tools/TLLC/tllc.tllbc`, 1,130,692 bytes, self-hosted by `scripts\bootstrap-tllc.bat`, SHA-256 `55A33205…` (identical across two consecutive bootstraps, and byte-identical to the committed file) |
-| Seed | `compiler/compiler.tllbc`, 1,190,237 bytes, SHA-256 `95F6E4E2…` |
+| Compiler | `tools/TLLC/tllc.tllbc`, 1,130,692 bytes, self-hosted by `scripts\bootstrap-tllc.bat`, SHA-256 `55A33205…` (the bootstrap is a fixed point: the rebuild is compared against this committed file and must match byte for byte) |
+| Seed | none — the old binary seed `compiler/compiler.tllbc` (1,190,237 bytes, `95F6E4E2…`) was deleted on 2026-12-31; stage 0 is now the committed `tllc.tllbc` above |
 | C compiler | gcc (MinGW-w64) — used once, to build the launcher |
 | Date | 2026-12-31 (re-run on GitHub runners: windows-x64 + linux-x64 + macos-arm64, `templates` run 52806272415) |
 

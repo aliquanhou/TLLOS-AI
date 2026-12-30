@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # ============================================================
 # TLL OS - Bootstrap tllc CLI Tool (Linux/macOS)
-# Compiles tools/TLLC/ from source using the compiler seed.
-# Uses file-swap with pre-defined compiler/bootstrap_tllc.tll.
+#
+# Rebuilds tools/TLLC/tllc.tllbc from compiler/ source.
+#
+# Stage 0 is the committed tools/TLLC/tllc.tllbc itself: a file that lives
+# in the repository and that this script must reproduce byte for byte. That
+# makes the build a fixed-point check instead of a leap of faith from an
+# unverifiable binary seed.
+#
+# The retired seed compiler/compiler.tllbc is no longer used or shipped.
+#
 # Usage: scripts/bootstrap-tllc.sh
 # ============================================================
 set -e
@@ -11,62 +19,64 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST_C="$REPO_ROOT/host/c"
 TLLVM_EXE="$HOST_C/tllvm"
 COMPILER_DIR="$REPO_ROOT/compiler"
-COMPILER_TLL="$COMPILER_DIR/compiler.tll"
-COMPILER_BC="$COMPILER_DIR/compiler.tllbc"
 BOOTSTRAP_TLL="$COMPILER_DIR/bootstrap_tllc.tll"
 TLLC_BC="$REPO_ROOT/tools/TLLC/tllc.tllbc"
+WORKDIR="$REPO_ROOT/.tmp"
+STAGE1="$WORKDIR/stage1.tllbc"
+PREV="$WORKDIR/tllc.before-rebuild.tllbc"
 
 echo "=== TLL OS Bootstrap tllc (Linux/macOS) ==="
 echo ""
 
 # Step 1: Ensure tllvm exists
 if [ ! -f "$TLLVM_EXE" ]; then
-    echo "[1/4] Building tllvm first..."
+    echo "[1/5] Building tllvm first..."
     "$REPO_ROOT/scripts/build.sh"
 else
-    echo "[1/4] tllvm already available"
+    echo "[1/5] tllvm already available"
 fi
 
-# Step 2: Swap compiler.tll with bootstrap entry
-echo "[2/4] Swapping compiler.tll with bootstrap entry..."
-cp "$COMPILER_TLL" "$COMPILER_TLL.bootstrap_backup"
-cp "$BOOTSTRAP_TLL" "$COMPILER_TLL"
+# Step 2: Stage 0 must be present in the repository
+if [ ! -f "$TLLC_BC" ]; then
+    echo "ERROR: stage 0 not found: $TLLC_BC"
+    echo "       This file is committed on purpose; restore it from git."
+    exit 1
+fi
+mkdir -p "$WORKDIR"
+cp "$TLLC_BC" "$PREV"
+echo "[2/5] Stage 0 = committed tllc.tllbc (snapshot saved)"
 
-# Cleanup function
 cleanup() {
-    echo "Restoring compiler.tll..."
-    cp "$COMPILER_TLL.bootstrap_backup" "$COMPILER_TLL"
-    rm -f "$COMPILER_TLL.bootstrap_backup"
-    rm -f "$COMPILER_DIR/compiler_self_compiled.tllbc"
+    rm -f "$STAGE1" "$PREV"
 }
 trap cleanup EXIT
 
-# Step 3: Two-stage compile
-echo "[3/4] Compiling tllc (two-stage bootstrap)..."
+# Step 3: Stage 1 - stage 0 compiles the bootstrap entry
+echo "[3/5] Stage 1: stage 0 compiles compiler/bootstrap_tllc.tll..."
 cd "$COMPILER_DIR"
-
-# Stage 1: seed compiler compiles bootstrap entry
-echo "  Stage 1: seed compiles bootstrap compiler..."
-"$TLLVM_EXE" "$COMPILER_BC"
-
-if [ ! -f "$COMPILER_DIR/compiler_self_compiled.tllbc" ]; then
+"$TLLVM_EXE" "$TLLC_BC" compile bootstrap_tllc.tll -o "$STAGE1"
+if [ ! -f "$STAGE1" ]; then
     echo "ERROR: Stage 1 output not found"
     exit 1
 fi
 
-# Stage 2: bootstrap compiler compiles tllc
-echo "  Stage 2: bootstrap compiler compiles tllc..."
-"$TLLVM_EXE" "$COMPILER_DIR/compiler_self_compiled.tllbc"
+# Step 4: Stage 2 - stage 1 compiles tools/TLLC/main.tll
+echo "[4/5] Stage 2: stage 1 compiles tools/TLLC/main.tll..."
+"$TLLVM_EXE" "$STAGE1"
 
-# Step 4: Verify
-echo "[4/4] Verifying output..."
-if [ -f "$TLLC_BC" ]; then
-    echo "SUCCESS: tllc.tllbc built"
-    echo "  Size: $(wc -c < "$TLLC_BC") bytes"
-else
-    echo "ERROR: tllc.tllbc not found after build"
+# Step 5: Fixed point - rebuild must equal the committed artifact
+echo "[5/5] Verifying fixed point..."
+prev_hash="$(sha256sum "$PREV" | cut -d' ' -f1)"
+new_hash="$(sha256sum "$TLLC_BC" | cut -d' ' -f1)"
+echo "  committed: $prev_hash"
+echo "  rebuilt  : $new_hash"
+if [ "$prev_hash" != "$new_hash" ]; then
+    echo "ERROR: rebuild is not byte-identical to the committed tllc.tllbc"
+    echo "       the build is NOT reproducible; committed artifact restored"
+    cp "$PREV" "$TLLC_BC"
     exit 1
 fi
+echo "SUCCESS: fixed point reached - source rebuild reproduces tllc.tllbc exactly"
 
 echo ""
 echo "=== Bootstrap Complete ==="

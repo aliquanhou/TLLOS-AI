@@ -1,8 +1,16 @@
 @echo off
 REM ============================================================
 REM TLL OS - Bootstrap tllc CLI Tool (Windows)
-REM Compiles tools/TLLC/ from source using the compiler seed.
-REM Uses file-swap with pre-defined compiler/bootstrap_tllc.tll.
+REM
+REM Rebuilds tools/TLLC/tllc.tllbc from compiler/ source.
+REM
+REM Stage 0 is the committed tools/TLLC/tllc.tllbc itself: a file that
+REM lives in the repository and that this script must reproduce byte for
+REM byte. That makes the build a fixed-point check instead of a leap of
+REM faith from an unverifiable binary seed.
+REM
+REM The retired seed compiler/compiler.tllbc is no longer used or shipped.
+REM
 REM Usage: scripts\bootstrap-tllc.bat
 REM ============================================================
 setlocal enabledelayedexpansion
@@ -11,10 +19,11 @@ set "REPO_ROOT=%~dp0.."
 set "HOST_C=%REPO_ROOT%\host\c"
 set "TLLVM_EXE=%HOST_C%\tllvm.exe"
 set "COMPILER_DIR=%REPO_ROOT%\compiler"
-set "COMPILER_TLL=%COMPILER_DIR%\compiler.tll"
-set "COMPILER_BC=%COMPILER_DIR%\compiler.tllbc"
 set "BOOTSTRAP_TLL=%COMPILER_DIR%\bootstrap_tllc.tll"
 set "TLLC_BC=%REPO_ROOT%\tools\TLLC\tllc.tllbc"
+set "WORKDIR=%REPO_ROOT%\.tmp"
+set "STAGE1=%WORKDIR%\stage1.tllbc"
+set "PREV=%WORKDIR%\tllc.before-rebuild.tllbc"
 set "ERRLEV=0"
 
 echo === TLL OS Bootstrap tllc (Windows) ===
@@ -22,72 +31,76 @@ echo.
 
 REM Step 1: Ensure tllvm exists
 if not exist "%TLLVM_EXE%" (
-    echo [1/4] Building tllvm.exe first...
+    echo [1/5] Building tllvm.exe first...
     call "%~dp0build.bat"
     if errorlevel 1 exit /b 1
 ) else (
-    echo [1/4] tllvm.exe already available
+    echo [1/5] tllvm.exe already available
 )
 
-REM Step 2: Swap compiler.tll with bootstrap entry
-echo [2/4] Swapping compiler.tll with bootstrap entry...
-REM 若上次自举被中断（backup 残留），先用残留备份把 compiler.tll 复原。
-REM 否则会把"被换成的 bootstrap 入口"当成原始文件备份下来，形成永久污染：
-REM 之后每次自举都是"备份污染版 → 再换 → 再复原污染版"，编译器入口再也回不去。
-if exist "%COMPILER_TLL%.bootstrap_backup" (
-    echo   WARNING: 发现上次中断留下的 bootstrap_backup，先复原 compiler.tll
-    copy /Y "%COMPILER_TLL%.bootstrap_backup" "%COMPILER_TLL%" >nul
-    del "%COMPILER_TLL%.bootstrap_backup" >nul 2>&1
+REM Step 2: Stage 0 must be present in the repository
+if not exist "%TLLC_BC%" (
+    echo ERROR: stage 0 not found: %TLLC_BC%
+    echo        This file is committed on purpose; restore it from git.
+    exit /b 1
 )
-copy /Y "%COMPILER_TLL%" "%COMPILER_TLL%.bootstrap_backup" >nul
-copy /Y "%BOOTSTRAP_TLL%" "%COMPILER_TLL%" >nul
+if not exist "%WORKDIR%" mkdir "%WORKDIR%" >nul 2>&1
+copy /Y "%TLLC_BC%" "%PREV%" >nul
+echo [2/5] Stage 0 = committed tllc.tllbc ^(snapshot saved^)
 
-REM Step 3: Two-stage compile
-echo [3/4] Compiling tllc (two-stage bootstrap)...
+REM Step 3: Stage 1 - stage 0 compiles the bootstrap entry
+echo [3/5] Stage 1: stage 0 compiles compiler\bootstrap_tllc.tll...
 cd /d "%COMPILER_DIR%"
-
-REM Stage 1: seed compiler compiles bootstrap entry
-echo   Stage 1: seed compiles bootstrap compiler...
-"%TLLVM_EXE%" "%COMPILER_BC%"
+"%TLLVM_EXE%" "%TLLC_BC%" compile bootstrap_tllc.tll -o "%STAGE1%"
 if errorlevel 1 (
     echo ERROR: Stage 1 failed
     set "ERRLEV=1"
     goto cleanup
 )
-if not exist "%COMPILER_DIR%\compiler_self_compiled.tllbc" (
+if not exist "%STAGE1%" (
     echo ERROR: Stage 1 output not found
     set "ERRLEV=1"
     goto cleanup
 )
 
-REM Stage 2: bootstrap compiler compiles tllc
-echo   Stage 2: bootstrap compiler compiles tllc...
-"%TLLVM_EXE%" "%COMPILER_DIR%\compiler_self_compiled.tllbc"
+REM Step 4: Stage 2 - stage 1 compiles tools/TLLC/main.tll
+echo [4/5] Stage 2: stage 1 compiles tools/TLLC/main.tll...
+"%TLLVM_EXE%" "%STAGE1%"
 if errorlevel 1 (
     echo ERROR: Stage 2 failed
     set "ERRLEV=1"
     goto cleanup
 )
 
-REM Step 4: Verify
-echo [4/4] Verifying output...
-if exist "%TLLC_BC%" (
-    echo SUCCESS: tllc.tllbc built
-    for %%A in ("%TLLC_BC%") do echo   Size: %%~zA bytes
-) else (
-    echo ERROR: tllc.tllbc not found after build
+REM Step 5: Fixed point - rebuild must equal the committed artifact
+echo [5/5] Verifying fixed point...
+set "PREVHASH="
+set "PREVHASH="
+set "NEWHASH="
+REM Judgement is a byte comparison (fc /b); certutil output is printed for the
+REM record only. Parsing certutil text is locale dependent - do not gate on it.
+certutil -hashfile "%PREV%" SHA256
+certutil -hashfile "%TLLC_BC%" SHA256
+fc /b "%PREV%" "%TLLC_BC%" >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: rebuild is not byte-identical to the committed tllc.tllbc
+    echo        the build is NOT reproducible; committed artifact restored
+    copy /Y "%PREV%" "%TLLC_BC%" >nul
     set "ERRLEV=1"
     goto cleanup
 )
+echo SUCCESS: fixed point reached - source rebuild reproduces tllc.tllbc exactly
 
 :cleanup
-echo Restoring compiler.tll...
-copy /Y "%COMPILER_TLL%.bootstrap_backup" "%COMPILER_TLL%" >nul
-del "%COMPILER_TLL%.bootstrap_backup" >nul 2>&1
-del "%COMPILER_DIR%\compiler_self_compiled.tllbc" >nul 2>&1
+del "%STAGE1%" >nul 2>&1
+del "%PREV%" >nul 2>&1
 
 echo.
-echo === Bootstrap Complete ===
+if "%ERRLEV%"=="0" (
+    echo === Bootstrap Complete ===
+) else (
+    echo === Bootstrap FAILED ===
+)
 echo Usage: tllvm.exe tools\TLLC\tllc.tllbc ^<command^> [options]
 echo   help      Show help
 echo   compile   Compile .tll to .tllbc

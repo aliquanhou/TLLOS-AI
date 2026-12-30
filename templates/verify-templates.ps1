@@ -107,18 +107,18 @@ try {
 } catch { $Commit = 'unknown' }
 
 # The toolchain has no --version flag. Record what actually identifies a build:
-# the launcher banner (which names the host version) plus the seed bytecode
-# hash, so two reports can never be confused when the seed changes.
+# the launcher banner (which names the host version) plus the compiler bytecode
+# hash, so two reports can never be confused when the compiler changes.
 $CompilerVersion = 'unknown'
 try {
     $banner = (& $Vm 2>&1 | Out-String)
     $m = [regex]::Match($banner, 'TLL Native Launcher\s+v[0-9][^\r\n]*')
     $hostTag = 'unknown-host'
     if ($m.Success) { $hostTag = $m.Value.Trim() }
-    $seedTag = 'unknown-seed'
-    $seed = Join-Path $TllHome 'compiler/compiler.tllbc'
+    $seedTag = 'unknown-compiler'
+    $seed = Join-Path $TllHome 'tools/TLLC/tllc.tllbc'
     if (Test-Path -LiteralPath $seed) {
-        $seedTag = 'seed ' + (Get-FileHash -LiteralPath $seed -Algorithm SHA256).Hash.Substring(0, 8)
+        $seedTag = 'tllc ' + (Get-FileHash -LiteralPath $seed -Algorithm SHA256).Hash.Substring(0, 8)
     }
     $CompilerVersion = "$hostTag | $seedTag"
 } catch { }

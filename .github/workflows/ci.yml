@@ -56,7 +56,7 @@ jobs:
         shell: cmd
         run: scripts\build.bat
 
-      - name: Self-host the compiler (must be deterministic)
+      - name: Self-host the compiler (fixed point, rebuild must equal the committed tllc.tllbc)
         shell: cmd
         run: scripts\bootstrap-tllc.bat
 

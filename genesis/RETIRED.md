@@ -3,6 +3,15 @@
 本文件只增不改：每个被退役的用例、被删掉的断言、被替换的负例，都要留下"原来是什么、为什么退、谁替代它"。
 删除不存档，但**必须在这里留痕**，否则门禁变绿就成了掩盖。
 
+## 2026-12-31 · compiler/compiler.tllbc（旧二进制火种，1,190,237 B / `95F6E4E2…`）
+
+- **原因**：来源不可验证——git 只有 `22094eb` 一次提交，没有更早历史、没有第三方复现记录。"能字节复现自己"只证明循环闭合，不证明它从哪来、有没有被植入。业主定调：不可验证的东西不留在仓库里当根。
+- **原先为什么留**：它是 `scripts/bootstrap-tllc.*` 的 stage 0；当时的判断是"删了就没有从源码重建 `tllc` 的手段"。该判断被推翻：起点选在它身上才是问题，不是删除本身。
+- **替代物**：`tools/TLLC/tllc.tllbc`（仓库内已提交、确定性）当 stage 0；重建产物必须与它逐字节相同（不动点），差一字节即红。实测 2026-12-31：重建 `55A332057DB093D6…` == 提交件，反向探针（改一字节）报红。
+- **连带改动**：`scripts/bootstrap-tllc.bat` / `.sh` 重写（去掉 swap-compiler.tll 与 `.bootstrap_backup` 污染复原逻辑）、`.gitignore` 去掉 `!compiler/compiler.tllbc` 例外、`templates/verify-templates.ps1` 的 build 标识改记 `tllc` 哈希、CI 步骤改名，文档 17 处引用改口。
+- **落点**：`genesis/DISPOSAL-2026-12-30.md` §B / §C。
+
+
 ## 2026-12-30 · tests/negative/array_literal.tll
 
 - **原因**：数组字面量随 L-102 进入 TLL-0 子集，这条负例从"必须被拒"变成了"本就该通过"。

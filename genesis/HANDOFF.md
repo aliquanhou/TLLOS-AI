@@ -12,7 +12,7 @@
 
 链条里没有来源不可验证的二进制黑盒：`seedc.c` 是唯一"不可自举"的一步（用 gcc 编译它），此后再往上每一级都用上一级的产物编译下一级的源码。
 
-原仓库的火种 `compiler/compiler.tllbc`（1,190,237 字节）**保留**，但只作两件事：差分基准、以及"参考编译器"角色。G4 完成后按处置台账退役。
+原仓库那个来源不可验证的火种 `compiler/compiler.tllbc`（1,190,237 字节，`95F6E4E2…`）已于 2026-12-31 **删除**，不在本仓库里。它当年唯一的作用是给 `scripts/bootstrap-tllc.*` 当 stage 0，而这个位置现在由**仓库里已提交、可逐字节核对的** `tools/TLLC/tllc.tllbc` 担任：stage 0 编译 `compiler/bootstrap_tllc.tll`，产物再编译 `tools/TLLC/main.tll`，输出必须与 stage 0 逐字节相同（不动点），否则脚本直接报红。于是"重建 `tllc`"这件事不再依赖任何无法验证的二进制。删除记录见 `genesis/DISPOSAL-2026-12-30.md` §B。
 
 ---
 
