@@ -7,8 +7,8 @@
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 48 |
-| 已完成（DONE） | 40 |
+| 登记总数 | 50 |
+| 已完成（DONE） | 42 |
 | 待做（OPEN） | 0 |
 | 阻塞（BLOCKED） | 1 |
 | 未开工（PLANNED） | 7 |
@@ -59,6 +59,8 @@
 | L-111 | lang | && 与 // 短路消偏离 | 右操作数在已决定结果的路径上不求值 结果仍是 bool | genesis\run-genesis.ps1 -> 19_logic 29 bytes exact / reference agree |
 | V-004 | gate | 证据锚点门 | 台账声明的 seedc.c sha256 前缀必须等于磁盘实际哈希 | verify.ps1 -> MATCH S-001 与磁盘一致 |
 | V-003 | gate | 语料扩到 20 正例与 5 负例 | 实得 20 正例与 8 负例 全绿 且负例全部登记条款 | genesis\run-genesis.ps1 -> 20 pass 0 fail / 8 rejected 0 holes / spec 49 clauses all referenced |
+| C-001 | gate | genesis 工作流 GitHub Actions 认证 | release.ps1 在 windows-latest 上一条命令定红绿且无 continue-on-error | run 52779856807 -> success（sha d2f492f） |
+| P-002 | platform | Linux 构建可用（vm.c 显式引 pthread.h + build.sh 补 http_server.c） | scripts/build.sh 在 ubuntu runner 上建出 tllvm 并跑完 5/5 模板验证 | templates run 52783548875 -> linux-x64 success 且 windows-x64 success |
 
 ## 下一步队列（按序清）
 

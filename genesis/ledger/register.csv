@@ -47,3 +47,5 @@ G-301,build,TLL-2 类型检查可枚举,PLANNED,类型检查错误可按条款�
 G-401,build,替换旧种子,PLANNED,seedc 能编译 compiler 全量并通过 50 legacy 用例 且两次重建 tllc 字节相同 之后才删旧种子,无,等 G-301 完成 未达条件前删旧种子会断掉从源码重建 tllc 的唯一路径,G-301,genesis/DISPOSAL-2026-12-30.md §C
 M-001,doc,模块与 import 设计,PLANNED,docs/MODULES.md 落地且被 BACKLOG 引用,无,写模块索引与名字解析与初始化顺序与环检测,-,genesis/BACKLOG-v1.x.md
 M-002,doc,闭包与一等函数设计,PLANNED,docs/CLOSURES.md 落地且 VM 证据复核,无,写 upvalue 捕获分析与 BOX_LOCAL 触发条件,-,genesis/BACKLOG-v1.x.md
+C-001,gate,genesis 工作流 GitHub Actions 认证,DONE,release.ps1 在 windows-latest 上一条命令定红绿且无 continue-on-error,run 52779856807 -> success（sha d2f492f）,无,-,.github/workflows/genesis.yml
+P-002,platform,Linux 构建可用（vm.c 显式引 pthread.h + build.sh 补 http_server.c）,DONE,scripts/build.sh 在 ubuntu runner 上建出 tllvm 并跑完 5/5 模板验证,templates run 52783548875 -> linux-x64 success 且 windows-x64 success,无,-,scripts/build.sh
