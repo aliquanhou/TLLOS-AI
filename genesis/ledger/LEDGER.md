@@ -8,9 +8,9 @@
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 51 |
-| 已完成（DONE） | 42 |
+| 已完成（DONE） | 43 |
 | 待做（OPEN） | 0 |
-| 阻塞（BLOCKED） | 2 |
+| 阻塞（BLOCKED） | 1 |
 | 未开工（PLANNED） | 7 |
 
 状态词只有四个：`DONE` 有可复跑证据、`OPEN` 有判据和下一步、`BLOCKED` 写明谁挡的、`PLANNED` 写明等谁。
@@ -61,6 +61,7 @@
 | V-003 | gate | 语料扩到 20 正例与 5 负例 | 实得 20 正例与 8 负例 全绿 且负例全部登记条款 | genesis\run-genesis.ps1 -> 20 pass 0 fail / 8 rejected 0 holes / spec 49 clauses all referenced |
 | C-001 | gate | genesis 工作流 GitHub Actions 认证 | release.ps1 在 windows-latest 上一条命令定红绿且无 continue-on-error | run 52779856807 -> success（sha d2f492f） |
 | P-002 | platform | Linux 构建可用（vm.c 显式引 pthread.h + build.sh 补 http_server.c） | scripts/build.sh 在 ubuntu runner 上建出 tllvm 并跑完 5/5 模板验证 | templates run 52783548875 -> linux-x64 success 且 windows-x64 success |
+| P-003 | gate | CI 集成门 http-core spec 6.4 并行性断言（既有红点） | spec 6.4 在 GitHub 2 核 runner 上也成立（判服务端自打 Nms 而不用客户端墙上时间） | CI run 52802842439 -> success（spec 6.4 三条判据 + 反向探针 VM_PER_WORKER=0 时报红） |
 
 ## 下一步队列（按序清）
 
@@ -72,7 +73,6 @@
 | id | 条目 | 判据 | 解锁动作 | 阻塞原因 |
 |---|---|---|---|---|
 | P-001 | Linux 与 macOS 复跑 | Linux 与 macOS 各跑一次 verify.ps1 输出 VERIFY GREEN | 借到 Linux 与 macOS 机器后按 HANDOFF 四步复跑 | genesis/LADDER.md §5 (blocker: 本机只有 Windows 无 Linux 与 macOS) |
-| P-003 | CI 集成门 http-core spec 6.4 并行性断言（既有红点） | spec 6.4 在 GitHub 2 核 runner 上也成立（改成同轮 serialized 与 parallel 的比值、不用绝对毫秒） | 定口径后再动；不得先放宽阈值换绿 | genesis/LADDER.md §5 (blocker: 2 核 runner 与 P-001 同源 本机无法复现) |
 
 ## 未开工
 

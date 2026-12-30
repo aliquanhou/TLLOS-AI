@@ -49,4 +49,4 @@ M-001,doc,模块与 import 设计,PLANNED,docs/MODULES.md 落地且被 BACKLOG �
 M-002,doc,闭包与一等函数设计,PLANNED,docs/CLOSURES.md 落地且 VM 证据复核,无,写 upvalue 捕获分析与 BOX_LOCAL 触发条件,-,genesis/BACKLOG-v1.x.md
 C-001,gate,genesis 工作流 GitHub Actions 认证,DONE,release.ps1 在 windows-latest 上一条命令定红绿且无 continue-on-error,run 52779856807 -> success（sha d2f492f）,无,-,.github/workflows/genesis.yml
 P-002,platform,Linux 构建可用（vm.c 显式引 pthread.h + build.sh 补 http_server.c）,DONE,scripts/build.sh 在 ubuntu runner 上建出 tllvm 并跑完 5/5 模板验证,templates run 52783548875 -> linux-x64 success 且 windows-x64 success,无,-,scripts/build.sh
-P-003,gate,CI 集成门 http-core spec 6.4 并行性断言（既有红点）,BLOCKED,spec 6.4 在 GitHub 2 核 runner 上也成立（改成同轮 serialized 与 parallel 的比值、不用绝对毫秒）,无,定口径后再动；不得先放宽阈值换绿,-,genesis/LADDER.md §5 (blocker: 2 核 runner 与 P-001 同源 本机无法复现)
+P-003,gate,CI 集成门 http-core spec 6.4 并行性断言（既有红点）,DONE,spec 6.4 在 GitHub 2 核 runner 上也成立（判服务端自打 Nms 而不用客户端墙上时间）,CI run 52802842439 -> success（spec 6.4 三条判据 + 反向探针 VM_PER_WORKER=0 时报红）,无,-,docs/spec/HTTP-SERVICE-SPEC.md §10
