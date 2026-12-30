@@ -1,20 +1,20 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `c56c5e1`。
+> 源提交 `87d66cb`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 76 |
+| 登记总数 | 77 |
 | 未关闭 | 39 |
 | 未关闭·去重后 | 30 |
 | P0（挡住对外可用） | 19 |
 | P0·去重后 | 10 |
 | P1（能跑但不够生产） | 18 |
 | P2（体验与生态） | 2 |
-| 已关闭（E1） | 37 |
+| 已关闭（E1） | 38 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
@@ -74,7 +74,7 @@
 | AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
 | TOOL-004 | toolchain | 断点 / 单步 / 栈回溯 | 能在一个 .tll 上断点，异常时打印完整 TLL 栈帧 | 设计最小 CLI 调试器或 DAP | manual |
 
-## 已关闭 · E1（有可失败的门禁） (37)
+## 已关闭 · E1（有可失败的门禁） (38)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -83,6 +83,7 @@
 | CORE-003 | language | 自举确定性（编译器编译自身同哈希） | 只 windows/linux 双跑过 | 把自举哈希写进 CI 日志断言 | ledger:language |
 | CORE-004 | language | 内置函数三向一致性（spec ↔ 编译器 ↔ 宿主） | deferred 项只登记不校验 | deferred 清单逐条落地或降级为 E0 | ledger:language |
 | CORE-006 | language | 字节/字符双口径已定名并落文档 | `strings.length` 仍是字节数（兼容保留）；`string_len` 同为字节口径，属历史名 | 新代码一律用 `string_byteLength` / `string_charLength`；`string_len` 待弃用 | ledger:language |
+| CORE-007 | language | 错误路径唯一退出通道（不再从 C 层 `exit()`，错误前输出不丢） | `TLL_NO_EXIT_ON_UNCAUGHT` 保留为兼容位但不再改变退出通道；`TLL_TRACE_EXIT=1` 时退出打 phase+code 到 stderr | 崩溃取证补 minidump（目前只有异常码与地址一行） | ledger:language |
 | HTTP-001 | language | 请求行严格解析（限定方法 token、版本、单空格） | — | — | ledger:language |
 | HTTP-002 | language | 请求头上限 64 KiB → 431；请求体上限 1 MiB → 413 | 常量硬编码在 C | 常量进配置 | ledger:language |
 | HTTP-003 | language | 请求目标上限 8 KiB，超出 → **414 URI Too Long** | 上限 8 KiB 是本次自定值，未与用户确认 | 若需更大，改 `HTTP_MAX_TARGET_BYTES` 一处 | ledger:language |
