@@ -1,0 +1,11 @@
+// 回归探针 x1：先输出、再抛未捕获异常 —— 验证"输出不会因错误路径被吞"
+// 判据：stdout 被重定向到文件（全缓冲）时，抛异常后文件仍应含 throw 之前的两行输出，
+//       且进程退出码为 1。修复前 vm.c 走 C 层 exit(1)，会跳过 fflush 把缓冲整段丢掉。
+
+fn main() -> int {
+    io.println("X1 line-before-throw")
+    io.println("X1 second-line")
+    throw "x1-intentional-uncaught"
+    io.println("X1 unreachable")
+    return 0
+}

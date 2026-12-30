@@ -1107,12 +1107,14 @@ static void throw_exception(TLLVM *vm, TLLFrame *frame, TLLValue error) {
     /* No handler - fatal */
     print_uncaught_exception(error);
     tll_value_free(error);
-    if (tll_exit_on_uncaught) {
-        exit(1);
-    } else {
-        tll_should_exit = 1;
-        tll_exit_code = 1;
-    }
+    /* 单一退出通道（P0-2）：这里不再调用 C 层 exit()。
+     * exit() 会跳过 main.c 末尾的 fflush(stdout)，把已产生但未刷出的输出整段丢掉；
+     * 改为置位标志后由解释循环（tll_vm_exec 的 while (!tll_should_exit)）自然退出，
+     * 收尾、flush、退出码全部集中在 main.c 一处完成。
+     * TLL-013 的 tll_exit_on_uncaught 仍保留为兼容接口，但不再改变退出通道。 */
+    (void)tll_exit_on_uncaught;
+    tll_should_exit = 1;
+    tll_exit_code = 1;
 }
 
 /* Forward declaration */
@@ -1963,7 +1965,10 @@ static void tll_vm_exec(TLLVM *vm) {
                 break;
             default:
                 fprintf(stderr, "tllvm: unknown opcode %d at pc %d in %s\n", inst->op, frame->pc - 1, frame->function->name);
-                exit(1);
+                /* 单一退出通道（P0-2）：置位后由循环条件退出，不再 C 层 exit(1) */
+                tll_should_exit = 1;
+                tll_exit_code = 1;
+                break;
         }
     }
 }

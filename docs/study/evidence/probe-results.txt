@@ -1,0 +1,255 @@
+# probe rerun at 2026-12-30 15:12:56  HEAD=64debfc
+===== e1_typemismatch.tll =====
+--- stdout ---
+annot_mismatch_compiled x=this is a string
+arg_mismatch_compiled y=wrong type
+--- stderr ---
+--- exit=0 ---
+===== e10_syntax.tll =====
+COMPILE-FAIL stdout=[] stderr=[TLL-E002 Parse error at line 8 column 5: expected ')', got 'return' (RETURN)
+]
+===== e11_assigncond.tll =====
+--- stdout ---
+cond branch taken, x=2
+while body once, x=5
+--- stderr ---
+--- exit=0 ---
+===== e12_confirm.tll =====
+--- stdout ---
+a==a  = false
+a!=a  = true
+m==m  = false
+m!=m  = true
+float_json   = {"v":0.123457}
+float_str    = 0.123457
+roundtrip    = 0.123457
+pi_str       = 3.14159
+split_len    = 3
+split_empty  = 1
+forin_units_中文 = 6
+bigint_str   = 123456789012345678
+bigint_type  = int
+--- stderr ---
+--- exit=0 ---
+===== e13_nomain.tll =====
+--- stdout ---
+top-level executed: ran
+--- stderr ---
+--- exit=0 ---
+===== e2_undef.tll =====
+COMPILE-FAIL stdout=[[linker] Phase 3.5: Type checking started, statements=2
+[linker] Phase 3.5: Type checking done, errors=3
+[TypeChecker] 3 type warning(s):
+  Line 8: undefined identifier 'nosuchvar'
+  Line 9: undefined identifier 'nosuchfn'
+  Line 10: function expects 1 arguments, got 3
+[TypeChecker] 6 site(s) with an uninferable type (not errors, not checked)
+
+=== ERROR ===
+1 unresolved function call(s); the first is: docs/study/probes/e2_undef.tll:9:54: unknown function 'nosuchfn'
+
+] stderr=[error: docs/study/probes/e2_undef.tll:9:54: unknown function 'nosuchfn'
+]
+===== e3_runtime_edge.tll =====
+--- stdout ---
+int_div0 = inf
+--- stderr ---
+Uncaught exception: modulo by zero
+--- exit=1 ---
+===== e4_edge1.tll =====
+--- stdout ---
+a_int_div0 = inf
+b_neg_int_div0 = -inf
+c_float_div0 = inf
+d_0_div_0 = -nan(ind)
+e_oob_get = 
+f_neg_index = 
+g_str_plus_int = ab1
+h_int_plus_str = 1ab
+--- stderr ---
+--- exit=0 ---
+===== e5_undefvar.tll =====
+--- stdout ---
+before
+after v= type=null
+--- stderr ---
+--- exit=0 ---
+===== e6_recursion.tll =====
+--- stdout ---
+d1000=1000
+d10000=10000
+d100000=100000
+survived deep recursion
+--- stderr ---
+--- exit=0 ---
+===== e7_alloc.tll =====
+--- stdout ---
+rows=20000
+--- stderr ---
+--- exit=0 ---
+===== e9_rettype.tll =====
+--- stdout ---
+ret_int=not an int type=string
+ret_str=12345 type=int
+builtin_arity=1.0
+builtin_type=3.06342e-156
+--- stderr ---
+--- exit=0 ---
+===== hello.tll =====
+--- stdout ---
+hi
+--- stderr ---
+--- exit=0 ---
+===== m1_main.tll =====
+--- stdout ---
+addx(2,3)=5
+twicex(21)=42
+cyclic=A->B:B-ok
+--- stderr ---
+--- exit=0 ---
+===== p1_closure.tll =====
+--- stdout ---
+A=3
+B=5
+C=15
+D=3
+E=2
+F=1
+G=42
+H=123
+--- stderr ---
+--- exit=0 ---
+===== p2_number.tll =====
+--- stdout ---
+div_int 7/2 = 3.5
+div_neg -7/2 = -3.5
+mod 7%2 = 1
+mod -7%2 = -1
+pow 2**10 = 1024.0
+pow 2**0.5 = 1.41421
+float 0.1+0.2 = 0.3
+third 1/3 = 0.333333
+eq 1==1.0 = true
+typeOf 1/3 = float
+typeOf 7/2 = float
+typeOf 2**10 = float
+max_int = 9223372036854775807
+max_int+1 = -9223372036854775808
+toInt 3.9 = 3
+toInt -3.9 = -3
+toInt(abc) = 0
+5 & 3 = 1
+5 | 3 = 7
+5 ^ 3 = 6
+1 << 10 = 1024
+-1 >> 1 = 9223372036854775807
+--- stderr ---
+--- exit=0 ---
+===== p3_string.tll =====
+--- stdout ---
+len_bytes 中文 = 6
+charAt(中文,0) = �
+charAt(中文,1) = �
+s[0] = 
+s[1] = 
+charCodeAt(0) = 228
+concat = ab
+lt = true
+split = 0
+join = a-b-c
+substring(0,3) = 中
+replace = baa
+replaceAll = bbb
+reverse(abc) = cba
+isEmpty = true
+toUpper = ABC
+indexOf(abc,b) = 1
+charAt(3位越界) = []
+substring越界 = [bc]
+tab=[	]
+newline_len = 3
+num2str = 12345
+float2str = 1234.57
+charCode大小写 = 65
+--- stderr ---
+--- exit=0 ---
+===== p4_map.tll =====
+--- stdout ---
+m.a = 1
+m[a] = 1
+missing = 
+typeOf missing = null
+after set c = 3
+typeOf map = map
+json = {"a":1,"b":2,"c":3}
+json_order = {"m":3,"a":2,"z":1}
+nested = {"x":{"y":[1,2]}}
+arr_len = 3
+arr[1] = 1
+pushed = [3,1,2,9]
+json parse/print = 2
+typeOf array = array
+array_eq = false
+array_self_eq = false
+--- stderr ---
+--- exit=0 ---
+===== p5_identity.tll =====
+--- stdout ---
+str_eq = true
+arr_self = false
+arr_alias = false
+map_self = false
+map_alias = false
+fn_self = true
+null_eq = true
+int_float_eq = true
+int_str_eq = false
+null_0_eq = false
+jsonA = {"a":1,"b":2}
+jsonB = {"a":1,"b":2}
+json_eq = true
+--- stderr ---
+--- exit=0 ---
+===== p6_truth.tll =====
+--- stdout ---
+truth 0       = F
+truth 0.0     = F
+truth ''      = F
+truth []      = F
+truth {}      = F
+truth null    = F
+truth false   = F
+truth '0'     = T
+truth -1      = T
+coalesce      = fallback
+coalesce0     = 0
+forin_sum     = 10
+break_continue= 5
+while         = 3
+empty_forin   = 0
+str_forin     = 3
+--- stderr ---
+--- exit=0 ---
+===== p7_exc.tll =====
+--- stdout ---
+T1 caught string=plain string
+T2 code=42 msg=structured type=map
+T3 caught int=99 type=int
+T4 finally_order=["try","finally"]
+T5 nested=["caught:inner","outer:outer"]
+--- stderr ---
+Uncaught exception: plain string
+--- exit=1 ---
+===== p8_perf.tll =====
+--- stdout ---
+fib(25)=75025 ms=263
+1M while ms=521 sum=499999500000
+--- stderr ---
+--- exit=0 ---
+===== x1_print_then_throw.tll =====
+--- stdout ---
+X1 line-before-throw
+X1 second-line
+--- stderr ---
+Uncaught exception: x1-intentional-uncaught
+--- exit=1 ---

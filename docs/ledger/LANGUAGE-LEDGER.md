@@ -43,6 +43,7 @@
 | CORE-004 | 内置函数三向一致性（spec ↔ 编译器 ↔ 宿主） | E1 | `verify-builtin-spec-conformance.ps1`（191/191/191，22 条 deferred） | deferred 项只登记不校验 | deferred 清单逐条落地或降级为 E0 |
 | CORE-005 | 类型检查器 | **E0** | 打印 `[TypeChecker] N site(s) with an uninferable type (not errors, not checked)` 后静默继续 | 数量随编译单元变化（自举自编译 1075 处、单个 HTTP fixture 69 处），全部不推断即跳过，等于没有类型系统 | 未推断站点必须可枚举、可按文件白名单豁免 |
 | CORE-006 | 字节/字符双口径已定名并落文档 | E1 | `tests/acceptance/18_string_length_units`（ASCII/CJK/emoji 双向断言）+ `docs/language/string-semantics.md` | `strings.length` 仍是字节数（兼容保留）；`string_len` 同为字节口径，属历史名 | 新代码一律用 `string_byteLength` / `string_charLength`；`string_len` 待弃用 |
+| CORE-007 | 错误路径唯一退出通道（不再从 C 层 `exit()`，错误前输出不丢） | E1 | `docs/study/probes/x1_print_then_throw.tll`（stdout 重定向后仍保留 38 字节输出、`exit=1`）+ `run-tests.bat` 50/50 | `TLL_NO_EXIT_ON_UNCAUGHT` 保留为兼容位但不再改变退出通道；`TLL_TRACE_EXIT=1` 时退出打 phase+code 到 stderr | 崩溃取证补 minidump（目前只有异常码与地址一行） |
 
 ## 4. 标准库（TLL 侧，无新增 C）
 
@@ -118,6 +119,7 @@
 
 | 日期 | 提交 | 内容 | 证据 |
 |---|---|---|---|
+| 2026-12-30 | （本提交） | 宿主统一退出通道：删除 `host/c/vm.c` 两处 C 层 `exit(1)`，失败一律置 `tll_should_exit`/`tll_exit_code` 回到 `main.c` 唯一 `finish` 出口；新增未处理异常过滤器与 `TLL_TRACE_EXIT` 退出打点；CORE-007 登记为 E1 | 探针 `x1_print_then_throw`（错误前 38 字节输出完整保留、`exit=1`）、run-tests 50/50、scope 95/95、verify-ledger/verify-gaps 全过 |
 | 2026-12-29 | （v0.2.2 第二个提交） | 具名长度 API + `docs/language/string-semantics.md` + 验收 18；CORE-006 由 E0 升 E1 | 验收 18（191 字节逐字节一致）、run-tests 50/50、集成 5 套全绿 |
 | 2026-12-29 | `1fc8bd8` | 请求目标上限改为显式 8 KiB，超出回 414；path/query 不再静默截断；新增 `tests/integration/http-target`（10 条断言）；新增 `scripts/run-integration.ps1` 并接入 CI；建立本台账 | `http-target` 全绿、5 套集成全绿、注入探针退出 1 |
 | 2026-12-29 | `8a27392` | stdlib rune 层 17 函数 + 三个 Web 编解码；stdlib 进入编译门禁；`string.tll` 保留字缺陷、`events.tll` BOM 缺陷 | 验收 17（548 字节逐字节一致）、CI #10 绿、templates #13 三平台绿、Release v0.2.1 |

@@ -12,7 +12,9 @@ New-Item -ItemType Directory -Force $evdir | Out-Null
 Remove-Item $out -Force -ErrorAction SilentlyContinue
 
 $head = ''
-if (Test-Path (Join-Path $root '.git')) { $head = (& 'git' -C $root rev-parse --short HEAD) }
+$gitExe = (Get-Command git -ErrorAction SilentlyContinue).Source
+if (-not $gitExe -and (Test-Path 'C:\Program Files\Git\cmd\git.exe')) { $gitExe = 'C:\Program Files\Git\cmd\git.exe' }
+if ($gitExe -and (Test-Path (Join-Path $root '.git'))) { $head = (& $gitExe -C $root rev-parse --short HEAD) }
 "# probe rerun at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  HEAD=$head" | Add-Content $out
 
 function One([string]$src, [string]$tag) {
