@@ -8,9 +8,11 @@
 
     pwsh -NoProfile -File scripts/verify-production-readiness.ps1
 
-当前裁决：**BLOCKED**（P0 阻断 12 条仍未过关、P1 8 条；已收口 8 条：WEB-001 / 002 / 003 / 004 / 005 / 006 / 007 / 008）。
+当前裁决：**BLOCKED**（P0 阻断 9 条仍未过关、P1 8 条；已收口 11 条：WEB-001 … 011）。
 
 > 2026-12-30：WEB-004 / WEB-005 / WEB-007 由 `tests/integration/http-cache` 挂上真实断言（ETag+Last-Modified+304、范围 206/416、逐请求访问日志与 `X-Request-Id`），`scripts/run-integration.ps1` 8 个套件全绿，据此升 E1。
+
+> 2026-12-30：WEB-009 / 010 / 011 由 `tests/integration/http-session` 与新增 `tests/integration/http-session-store` 挂上真实断言（12 组：不可预测 id、改 1 字符的签名/id 均 401、异 key 同形状 cookie 401、过期 401+删文件、sweep、重启后会话仍活），并按住探针自证：删掉 `hmac.verify` 一行 → 篡改断言变 200 红；把过期判断改成 `if false` → 过期断言变 200 红。
 
 ---
 
@@ -37,7 +39,7 @@
 | 里程碑 | 主题 | 出口条件（硬） | 依赖风险 |
 |---|---|---|---|
 | **M0** | 协议合规 | WEB-001…008 全 E1，且 `run-integration.ps1` 新增断言全绿 | 低：只动宿主出站/入站处理与 `stdlib/httpd.tll` |
-| **M1** | 会话与表单 | WEB-009…012 全 E1；一个真实登录页 + 表单可跑通 | 低：纯 TLL 侧新增，配合 1 个 C helper（HMAC 已有） |
+| **M1** | 会话与表单 | WEB-009…012 全 E1（009/010/011 已 E1，012 待做）；一个真实登录页 + 表单可跑通 | 低：纯 TLL 侧新增，配合 1 个 C helper（HMAC 已有） |
 | **M2** | 二进制 | WEB-013…015 全 E1；上传头像、下载 PDF 用例通过 | 中：需要语言层新增 `bytes` 类型（编译器 + 宿主 + spec 三向） |
 | **M3** | 并发与稳定 | WEB-016…020 全 E1；8 并发 ≤ 1.5× 单请求、200 MiB 不 OOM | **高**：动 VM 执行核心（全局锁与堆隔离） |
 | **M4** | 生态与运维 | WEB-021…028 全 E1；`app-web` 模板 G1-G8 全绿 + 部署文档可复跑 | 中：模板与文档工程，无执行核心风险 |
@@ -65,7 +67,7 @@
 |---|---|---|---|---|---|---|---|
 | WEB-009 | urlencoded 表单体解析 | POST 三字段 → 三键值正确；同名键取首个；非 ASCII 与加号正确 | — | E1 | P0 | M1 | `tests/integration/http-session`：三字段键值逐项断言 + 同名键取首个 + `+`/`%XX` 解码 |
 | WEB-010 | Cookie 读写 | `Set-Cookie` 支持 Path/HttpOnly/SameSite；`Cookie` 头解析为 map，重复名取首个 | — | E1 | P0 | M1 | `tests/integration/http-session`：两条 `Set-Cookie` 分行断言 + `Cookie` 头同名取首个 |
-| WEB-011 | Session 存储与签名 | 会话 ID 不可预测；HMAC 签名防篡改；过期清理；进程重启后会话可恢复（文件后端） | WEB-010 | E0 | P0 | M1 | HTTP-016 |
+| WEB-011 | Session 存储与签名 | 会话 ID 不可预测；HMAC 签名防篡改；过期清理；进程重启后会话可恢复（文件后端） | WEB-010 | E1 | P0 | M1 | `tests/integration/http-session-store`：5 次登录 256-bit id 无重复/无前缀；改 1 个 hex 字符的签名与 id 均 401；另一把 key 的合法形状 cookie 401；过期 401 且文件被删；sweep 删 2 条；重启后同一 cookie 仍 200 |
 | WEB-012 | CSRF 令牌 | 令牌绑定会话；缺失或不匹配 → 403；合法令牌放行 | WEB-011 | E0 | P0 | M1 | — |
 
 ### C 二进制（M2，全部 P0）
@@ -138,3 +140,4 @@
 | 2026-12-30 | 建立本台账：28 条（P0 20 / P1 8），M0-M4 五个里程碑；新增 `verify-web-production-ledger.ps1`（一致性门禁）与 `verify-production-readiness.ps1`（裁决，默认报告 / `-Enforce` 门禁）；两者接入 CI |
 
 | 2026-12-30 | **WEB-008 收口（第一个 P0 → E1）**：handler 抛异常时对外只回 `500 Internal Server Error`，异常文本改走 `io.eprintln`（宿主 stderr，无缓冲、kill 前已落盘）。断言写进 `tests/integration/http-static`（先加断言跑红 → 改实现 → 转绿）。同时把 `templates/app-http/vendor/httpd.tll` 副本同步。 |
+

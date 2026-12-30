@@ -1,0 +1,169 @@
+// TLL Standard Library - Session store (WEB-011)
+//
+// The cookie carries "<id>.<hmac-sha256(id)>": 32 CSPRNG bytes as hex, signed
+// with the store key. hmac.verify is constant-time, and a tampered id or
+// signature is discarded before the file backend is touched, so a client cannot
+// promote itself into someone else's session.
+//
+// State lives in one JSON file per session under the store directory, which is
+// what makes a restart survivable: the server can be stopped and started and the
+// same cookie still resolves. Expiry (seconds, from time.now) is stored in the
+// file; both load and sweep enforce it, so an expired session is never served
+// even if the sweep has not run yet.
+
+from "./httpd" import httpd_cookie, httpd_setCookie
+
+// Build a store. opts understands dir ("sessions"), key (signing key), ttl
+// (seconds), cookie (cookie name) and sameSite; anything absent keeps its default.
+fn session_newStore(opts: map) -> map {
+    let dir = "sessions"
+    let key = "tllos-insecure-default-key"
+    let ttl = 3600
+    let cookie = "sid"
+    let sameSite = "Lax"
+    if opts != null {
+        if opts["dir"] != null { dir = convert.toString(opts["dir"]) }
+        if opts["key"] != null { key = convert.toString(opts["key"]) }
+        if opts["ttl"] != null { ttl = convert.toInt(opts["ttl"]) }
+        if opts["cookie"] != null { cookie = convert.toString(opts["cookie"]) }
+        if opts["sameSite"] != null { sameSite = convert.toString(opts["sameSite"]) }
+    }
+    if fs.exists(dir) == false {
+        fs.mkdir(dir)
+    }
+    return { dir: dir, key: key, ttl: ttl, cookie: cookie, sameSite: sameSite }
+}
+
+// 32 bytes from the CSPRNG as 64 hex characters. No timestamp, no counter, no
+// process id: nothing in the value lets a client guess the next one.
+fn session_newId(store: map) -> string {
+    return crypto.secureRandomHex(32)
+}
+
+fn session_signature(store: map, id: string) -> string {
+    return hmac.sha256(convert.toString(store["key"]), id)
+}
+
+fn session_cookieValue(store: map, id: string) -> string {
+    return id + "." + session_signature(store, id)
+}
+
+// The id inside a signed cookie value, or "" when the value is malformed or the
+// signature does not match. Exactly two non-empty parts; a third dot is a fail.
+fn session_checkCookie(store: map, value: string) -> string {
+    if value == "" { return "" }
+    let parts = strings.split(value, ".")
+    if arrays.length(parts) != 2 { return "" }
+    let id = convert.toString(arrays.get(parts, 0))
+    let sig = convert.toString(arrays.get(parts, 1))
+    if id == "" { return "" }
+    if sig == "" { return "" }
+    if hmac.verify(convert.toString(store["key"]), id, sig) != true { return "" }
+    return id
+}
+
+fn session_path(store: map, id: string) -> string {
+    return convert.toString(store["dir"]) + "/" + id + ".json"
+}
+
+fn session_write(store: map, id: string, data: any) -> void {
+    let expires = time.now() + convert.toInt(store["ttl"])
+    fs.writeFile(session_path(store, id), json.stringify({ data: data, expires: expires }))
+}
+
+fn session_create(store: map, data: any) -> map {
+    let id = session_newId(store)
+    session_write(store, id, data)
+    return { id: id, data: data }
+}
+
+// Rewrite the data of an existing session and refresh its expiry.
+fn session_save(store: map, sess: map, data: any) -> void {
+    if sess == null { return }
+    session_write(store, convert.toString(sess["id"]), data)
+}
+
+// Resolve the request's session. null means "not logged in": no cookie, a bad
+// signature, a missing file or an expired record all collapse to the same answer
+// on purpose, so the response never distinguishes them.
+fn session_load(store: map, req: map) -> any {
+    let raw_cookie = httpd_cookie(req, convert.toString(store["cookie"]))
+    let id = session_checkCookie(store, raw_cookie)
+    if id == "" { return null }
+    let p = session_path(store, id)
+    if fs.exists(p) == false { return null }
+    let record = null
+    try {
+        record = json.parse(fs.readFile(p))
+    } catch e {
+        record = null
+    }
+    if record == null { return null }
+    if record["expires"] == null { return null }
+    if convert.toInt(record["expires"]) <= time.now() {
+        fs.remove(p)
+        return null
+    }
+    return { id: id, data: record["data"] }
+}
+
+// Put the signed cookie on the response. httpOnly and SameSite are always set:
+// a session cookie readable by script is a session cookie worth stealing.
+fn session_attach(store: map, resp: map, sess: map) -> void {
+    if sess == null { return }
+    httpd_setCookie(resp, convert.toString(store["cookie"]),
+        session_cookieValue(store, convert.toString(sess["id"])),
+        {
+            path: "/",
+            maxAge: convert.toInt(store["ttl"]),
+            httpOnly: true,
+            sameSite: convert.toString(store["sameSite"])
+        })
+}
+
+// Drop the record and expire the cookie in the response.
+fn session_destroy(store: map, resp: map, sess: map) -> void {
+    if sess != null {
+        let p = session_path(store, convert.toString(sess["id"]))
+        if fs.exists(p) == true {
+            fs.remove(p)
+        }
+    }
+    httpd_setCookie(resp, convert.toString(store["cookie"]), "", { path: "/", maxAge: 0 })
+}
+
+// Delete expired records. Returns how many were removed; malformed files count
+// as expired so a corrupt file cannot stay forever.
+fn session_sweep(store: map) -> int {
+    let dir = convert.toString(store["dir"])
+    if fs.exists(dir) == false { return 0 }
+    let names = fs.listDir(dir)
+    let removed = 0
+    let i = 0
+    while i < arrays.length(names) {
+        let name = convert.toString(arrays.get(names, i))
+        if strings.endsWith(name, ".json") == true {
+            let p = dir + "/" + name
+            let record = null
+            try {
+                record = json.parse(fs.readFile(p))
+            } catch e {
+                record = null
+            }
+            let dead = false
+            if record == null { dead = true }
+            else {
+                if record["expires"] == null { dead = true }
+                else {
+                    if convert.toInt(record["expires"]) <= time.now() { dead = true }
+                }
+            }
+            if dead == true {
+                fs.remove(p)
+                removed = removed + 1
+            }
+        }
+        i = i + 1
+    }
+    return removed
+}

@@ -221,6 +221,8 @@ int tll_position_of(TLLProgram *prog, TLLFunction *fn, int pc,
 
 /* VM */
 TLLVM *tll_vm_create(TLLProgram *prog);
+/* WEB-016: VM for a parallel HTTP worker; carries a base frame for tll_vm_invoke. */
+TLLVM *tll_vm_create_isolated(TLLProgram *prog);
 void tll_vm_run(TLLVM *vm);
 void tll_vm_free(TLLVM *vm);
 TLLValue tll_vm_invoke(TLLVM *vm, TLLValue fnValue, TLLValue *args, int argCount);

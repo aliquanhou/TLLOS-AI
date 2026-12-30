@@ -1,0 +1,104 @@
+// WEB-011 fixture: session store with signed cookies and a file backend.
+//
+// Start: tllvm main.tllbc <addr>   (working directory = this folder, so the
+// session files land in ./sessions and the suite can inspect and clean them)
+//
+//   POST /login        -> 200 JSON {ok, id}  + Set-Cookie sid=<id>.<sig>
+//   POST /loginShort   -> 200 JSON {ok}      + Set-Cookie with ttl=1 s
+//   GET  /me           -> 200 JSON {user, id} when the cookie verifies, else 401
+//   GET  /rotate       -> 200 and rewrites the record (proves save works)
+//   POST /logout       -> 200, deletes the record and expires the cookie
+//   GET  /forge        -> 200 JSON {cookie} signed with a different key
+//   GET  /sweep        -> 200 JSON {removed} from session_sweep
+
+from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_post, httpd_listen, httpd_json, httpd_formValue
+from "../../../stdlib/session" import session_newStore, session_create, session_load, session_save, session_destroy, session_attach, session_sweep, session_cookieValue
+
+let SESSION_KEY = "tllos-session-test-key-0123456789abcdef"
+
+fn storeDefault() -> map {
+    return session_newStore({ dir: "sessions", key: SESSION_KEY, ttl: 3600, cookie: "sid" })
+}
+
+fn storeShort() -> map {
+    return session_newStore({ dir: "sessions", key: SESSION_KEY, ttl: 1, cookie: "sid" })
+}
+
+fn storeOtherKey() -> map {
+    return session_newStore({ dir: "sessions", key: "a-completely-different-key", ttl: 3600, cookie: "sid" })
+}
+
+fn login(req: map) -> map {
+    let store = storeDefault()
+    let user = httpd_formValue(req, "user")
+    if user == "" {
+        user = "anonymous"
+    }
+    let sess = session_create(store, { user: user })
+    let resp = httpd_json({ ok: true, id: sess["id"] }, 200)
+    session_attach(store, resp, sess)
+    return resp
+}
+
+fn loginShort(req: map) -> map {
+    let store = storeShort()
+    let sess = session_create(store, { user: "short" })
+    let resp = httpd_json({ ok: true, id: sess["id"] }, 200)
+    session_attach(store, resp, sess)
+    return resp
+}
+
+fn me(req: map) -> map {
+    let store = storeDefault()
+    let sess = session_load(store, req)
+    if sess == null {
+        return httpd_json({ error: "no session" }, 401)
+    }
+    let data = sess["data"]
+    return httpd_json({ user: convert.toString(data["user"]), id: sess["id"] }, 200)
+}
+
+fn rotate(req: map) -> map {
+    let store = storeDefault()
+    let sess = session_load(store, req)
+    if sess == null {
+        return httpd_json({ error: "no session" }, 401)
+    }
+    session_save(store, sess, { user: "rotated" })
+    return httpd_json({ ok: true }, 200)
+}
+
+fn logout(req: map) -> map {
+    let store = storeDefault()
+    let sess = session_load(store, req)
+    let resp = httpd_json({ ok: true }, 200)
+    session_destroy(store, resp, sess)
+    return resp
+}
+
+// A cookie of the right shape signed with the wrong key: the suite uses it to
+// prove that verification is a real HMAC check and not a format check.
+fn forge(req: map) -> map {
+    let store = storeOtherKey()
+    let id = "ff" + crypto.secureRandomHex(31)
+    return httpd_json({ cookie: session_cookieValue(store, id), id: id }, 200)
+}
+
+fn sweep(req: map) -> map {
+    let store = storeDefault()
+    return httpd_json({ removed: session_sweep(store) }, 200)
+}
+
+fn main() {
+    let args = process.argv
+    let addr = convert.toString(arrays.get(args, 2))
+    let router = httpd_newRouter()
+    httpd_post(router, "/login", login)
+    httpd_post(router, "/loginShort", loginShort)
+    httpd_get(router, "/me", me)
+    httpd_get(router, "/rotate", rotate)
+    httpd_post(router, "/logout", logout)
+    httpd_get(router, "/forge", forge)
+    httpd_get(router, "/sweep", sweep)
+    httpd_listen(router, addr)
+}

@@ -242,10 +242,28 @@ static TLLFrame **g_frame_pool = NULL;
 static int g_frame_pool_size = 0;
 static int g_frame_pool_capacity = 0;
 
+/* WEB-016: once the HTTP worker pool runs one VM per worker, frames are
+   acquired and released on several threads at once. This freelist is the only
+   mutable structure in the VM core not owned by a single VM, so it gets one
+   lock and stays the only shared state. */
+#ifdef _WIN32
+static SRWLOCK g_frame_pool_lock = SRWLOCK_INIT;
+#define FRAME_POOL_LOCK() AcquireSRWLockExclusive(&g_frame_pool_lock)
+#define FRAME_POOL_UNLOCK() ReleaseSRWLockExclusive(&g_frame_pool_lock)
+#else
+static pthread_mutex_t g_frame_pool_lock = PTHREAD_MUTEX_INITIALIZER;
+#define FRAME_POOL_LOCK() pthread_mutex_lock(&g_frame_pool_lock)
+#define FRAME_POOL_UNLOCK() pthread_mutex_unlock(&g_frame_pool_lock)
+#endif
+
 static TLLFrame *frame_pool_acquire(void) {
+    FRAME_POOL_LOCK();
     if (g_frame_pool_size > 0) {
-        return g_frame_pool[--g_frame_pool_size];
+        TLLFrame *pooled = g_frame_pool[--g_frame_pool_size];
+        FRAME_POOL_UNLOCK();
+        return pooled;
     }
+    FRAME_POOL_UNLOCK();
     /* Pool empty: allocate fresh frame with all arrays */
     TLLFrame *frame = (TLLFrame*)calloc(1, sizeof(TLLFrame));
     frame->registerCount = 4096;
@@ -259,8 +277,29 @@ static TLLFrame *frame_pool_acquire(void) {
     return frame;
 }
 
+/* WEB-016: a parallel HTTP worker runs handlers in its own VM. A fresh VM has an
+   empty call stack, and tll_vm_invoke writes its result into the parent frame's
+   INVOKE_RET_REG -- so the worker needs a base frame that never returns. The
+   synthetic function is immutable scratch: registers are always 4096 wide. */
+static TLLFrame *create_frame(TLLFunction *fn, int returnReg, TLLClosureEnv *env);
+TLLVM *tll_vm_create_isolated(TLLProgram *prog) {
+    TLLVM *vm = tll_vm_create(prog);
+    if (!vm) return NULL;
+    TLLFunction *base = (TLLFunction*)calloc(1, sizeof(TLLFunction));
+    if (!base) return vm;
+    base->name = (char*)"<http-worker>";
+    base->maxRegister = 4096;
+    base->localCount = 0;
+    TLLFrame *frame = create_frame(base, 0, NULL);
+    frame->returnReg = 0;
+    vm->callStack[0] = frame;
+    vm->callStackSize = 1;
+    return vm;
+}
 static void frame_pool_release(TLLFrame *frame) {
+    FRAME_POOL_LOCK();
     if (g_frame_pool_size >= FRAME_POOL_MAX) {
+        FRAME_POOL_UNLOCK();
         /* Pool full: actually free */
         free(frame->registers);
         free(frame->locals);
@@ -274,6 +313,7 @@ static void frame_pool_release(TLLFrame *frame) {
         g_frame_pool = (TLLFrame**)realloc(g_frame_pool, g_frame_pool_capacity * sizeof(TLLFrame*));
     }
     g_frame_pool[g_frame_pool_size++] = frame;
+    FRAME_POOL_UNLOCK();
 }
 
 static void push_arg(TLLFrame *frame, TLLValue v) {
@@ -321,11 +361,16 @@ void tll_rng_seed(void) {
     tll_rng_state = seed;
 }
 unsigned long long tll_rng_next(void) {
+    /* WEB-016: concurrent workers draw from this generator, and a torn xorshift
+       state is a duplicate-token bug rather than a perf problem. Same lock as
+       the frame pool: tiny critical section, no nesting. */
+    FRAME_POOL_LOCK();
     unsigned long long x = tll_rng_state;
     x ^= x >> 12;
     x ^= x << 25;
     x ^= x >> 27;
     tll_rng_state = x;
+    FRAME_POOL_UNLOCK();
     return x * 0x2545F4914F6CDD1DULL;
 }
 

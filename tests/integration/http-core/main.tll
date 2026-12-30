@@ -1,0 +1,69 @@
+// HTTP service core fixture (spec: docs/spec/HTTP-SERVICE-SPEC.md).
+// Every route makes one spec clause observable and nothing else, so a failure
+// points at a clause instead of at a router.
+//
+//   GET  /slow     -> sleeps 100 ms, then "slow"
+//   GET  /big      -> 200 MiB streamed in 1 MiB chunks
+//   POST /echo     -> echoes the request body
+//   GET  /headers  -> adds an app header and tries to override Content-Length
+//   GET  /file     -> serves the path in queryValues[0]
+//   GET  /status   -> 418 with a body
+//   anything else  -> "ok"
+
+from "../../../stdlib/string" import string_len
+
+// Doubling, not string_repeat: repeat is quadratic and a 1 MiB chunk would cost
+// ~5e11 byte copies per request.
+fn makeBlob(size: int) -> string {
+    let s = "x"
+    while string_len(s) < size {
+        s = s + s
+    }
+    return s
+}
+
+// A stream is a nullary function called once per chunk; "" ends the body.
+fn makeStream(chunks: int, chunkSize: int) -> any {
+    let left = chunks
+    let blob = makeBlob(chunkSize)
+    fn next() -> string {
+        if left <= 0 {
+            return ""
+        }
+        left = left - 1
+        return blob
+    }
+    return next
+}
+
+fn handle(req: map) -> any {
+    let path = convert.toString(req["path"])
+    if path == "/slow" {
+        time.sleep(100)
+        return { status: 200, body: "slow", contentType: "text/plain" }
+    }
+    if path == "/big" {
+        return { status: 200, contentType: "application/octet-stream", stream: makeStream(200, 1048576) }
+    }
+    if path == "/echo" {
+        return { status: 200, body: convert.toString(req["body"]), contentType: "text/plain" }
+    }
+    if path == "/headers" {
+        let extra = { "X-Custom": "one", "Content-Length": "999" }
+        return { status: 200, body: "h", contentType: "text/plain", headers: extra }
+    }
+    if path == "/file" {
+        // The raw query is the file path: it contains ':' and '\', so it must not
+        // be split into a key/value pair (spec 2.8).
+        return { status: 200, file: convert.toString(req["query"]), contentType: "text/plain" }
+    }
+    if path == "/status" {
+        return { status: 418, body: "teapot", contentType: "text/plain" }
+    }
+    return { status: 200, body: "ok", contentType: "text/plain" }
+}
+
+fn main() {
+    let addr = convert.toString(arrays.get(process.argv, 2))
+    http.serve(addr, handle)
+}
