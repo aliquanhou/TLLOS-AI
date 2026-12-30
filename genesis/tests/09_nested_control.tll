@@ -1,0 +1,23 @@
+fn main() -> int {
+    let total = 0
+    let i = 1
+    while i <= 20 {
+        if i % 3 == 0 {
+            total = total + i
+        } else {
+            if i % 5 == 0 {
+                total = total + 100
+            }
+        }
+        i = i + 1
+    }
+    io.println(total)
+    let zero = 0
+    let j = 3
+    while j > 0 {
+        zero = zero - 1
+        j = j - 1
+    }
+    io.println(zero)
+    return 0
+}

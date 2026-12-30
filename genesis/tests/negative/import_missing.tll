@@ -1,0 +1,5 @@
+from "./other" import helper
+
+fn main() -> int {
+    return helper()
+}

@@ -1,0 +1,97 @@
+# 接手须知：五分钟接手 TLL OS 火种链
+
+这份文档写给**任何**拿到本仓库源码的人，不写给原作者。读完应当能在 10 分钟内跑出 `VERIFY: GREEN`，然后按台账的下一步队列继续干活，不需要问任何人。
+
+---
+
+## 0. 你在接手的是什么
+
+链条最根部是一段 **C 源码**（`genesis/seedc.c`，单文件、约 28 KB），它把 TLL 源码编译成 JSON 字节码，交给仓库自带的**纯 C 虚拟机** `host/c/tllvm.exe` 执行。
+
+链条里没有来源不可验证的二进制黑盒：`seedc.c` 是唯一"不可自举"的一步（用 gcc 编译它），此后再往上每一级都用上一级的产物编译下一级的源码。
+
+原仓库的火种 `compiler/compiler.tllbc`（1,190,237 字节）**保留**，但只作两件事：差分基准、以及"参考编译器"角色。G4 完成后按处置台账退役。
+
+---
+
+## 1. 三条命令
+
+前置：`pwsh` 7、`gcc`（本机在 `D:\Tools\mingw64\bin`，需前置进 PATH）、仓库自带的 `host/c/tllvm.exe`（若缺，先跑一次 `scripts\build.bat` 构建）。
+
+```
+cd D:\TLLOS-AI
+pwsh -NoProfile -File genesis\verify.ps1
+```
+
+看到 `=== VERIFY: GREEN ===` 才算环境正常。红了就先修环境，别改代码。
+
+只跑台账：`pwsh -NoProfile -File genesis\scripts\ledger.ps1 -Check`
+重建台账视图：`pwsh -NoProfile -File genesis\scripts\ledger.ps1 -Build`
+
+---
+
+## 2. 目录地图
+
+| 路径 | 是什么 | 能不能改 |
+|---|---|---|
+| `genesis/seedc.c` | 种子编译器源码，唯一不可自举步骤 | 可改，改完必须过 `verify.ps1` |
+| `genesis/seedc.exe` | 由上面构建的产物 | 不手改，不入库 |
+| `genesis/verify.ps1` | 全门禁入口（台账 + 双门 + 确定性） | 只加门，不删门 |
+| `genesis/run-genesis.ps1` | 差分门与负例门 | 同上 |
+| `genesis/tests/NN_*.tll` | 正例语料，每例一个能力点 | 只增，编号递增 |
+| `genesis/tests/negative/*.tll` | 负例语料，越界必须被拒 | 只增 |
+| `genesis/ledger/register.csv` | **台账唯一真源** | 可改，改完必须跑 `-Check` |
+| `genesis/ledger/LEDGER.md` | 由 CSV 生成的视图 | **禁止手改**，手改会被 `-Check` 打红 |
+| `genesis/LADDER.md` | 火种契约：范围、偏离、阶梯、证据规则 | 范围变了必须同提交改 |
+| `genesis/EVIDENCE-G0.md` | G0 点火记录 | 只追加历史，不改旧结论 |
+| `genesis/HANDOFF.md` | 本文件 | 命令变了同提交改 |
+
+`.build/`、`.tmp/` 是本地产物与临时目录，已排除出版本库。
+
+---
+
+## 3. 接一条台账条目的标准动作
+
+1. 从 `register.csv` 里挑第一条 `OPEN`，且它 `depends_on` 的条目全部已 `DONE`。
+2. 取证：`spec/OPCODES.md`（操作码编号）+ `spec/BYTECODE.md`（格式）+ `host/c/vm.c`（运行期语义）。**取不到直接证据（E1）就不动手**；只有间接证据（E2）可以动手但要标注推断；没有证据（E0）按调用链摸清再立项。
+3. 改 `genesis/seedc.c`，保持单文件、零警告。
+4. 加一条正例 `tests/NN_xxx.tll`，覆盖该能力的边界。
+5. 加一条负例 `tests/negative/xxx.tll`，证明越界仍被拒。
+6. 跑 `verify.ps1` 到 GREEN。
+7. 台账把 `evidence` 写成 `命令 -> 结果`，状态改 `DONE`，再 `-Build` 重生成视图。
+
+**不许**先改台账宣称完成再补门禁；**不许**为了全绿而放宽判据。
+
+---
+
+## 4. 五个必知契约（不知道一定踩坑）
+
+1. **退出码**：`vm.c` 的 `OP_HALT` 只有在存在名字形如 `__mod_*__main` 的函数时，才把入口帧 `registers[0]` 当进程退出码。`seedc.c` 的 `emit_entry_wrapper` 就是干这个的，删了它所有程序退出码都变 0。
+2. **参数压栈**：`do_call` 从参数栈**逆序**弹出，所以生成代码时按源码顺序 `PUSH` 就对了，不要反过来。
+3. **优先级**：表达式分层 level 0 最松（`||`），5 最紧（`* / %`）。写反了 `2+3*4` 会算出 20。
+4. **寄存器不复用**：每帧寄存器宽度固定 4096，`maxRegister` 实际未被 loader 赋值，所以不要依赖"寄存器已被清零"，每次用前自己 `LOAD`。
+5. **字节码是 JSON 文本**：常量池顺序由指令出现顺序决定，改了生成顺序就改了字节码，差分门会立刻报红——这是特性，不是麻烦。
+
+---
+
+## 5. 已记账的三处语义偏离（不许悄悄留着）
+
+- `&&` / `||` 不短路（两侧都求值）。
+- 没有块级作用域（同一函数内变量平表）。
+- `let` 重名各占独立槽位，不报错也不遮蔽。
+
+这三条在 `LADDER.md` §2 有表；台账 `L-110`、`L-111` 负责消除，消除前任何"我们的语言支持 X"的说法都要带这个前提。
+
+---
+
+## 6. 验收口径
+
+- 只有 `verify.ps1` 的 `VERIFY: GREEN` 算通过，任何文档自述的"已完成""已通过"都不算。
+- 台账数字与实测不符时，以实测为准并**当场改文档**，不允许留漂移。
+- 没有同一源码两次编译字节相同（确定性）的产物，不进下一级。
+
+---
+
+## 7. 目录外纪律
+
+本工程只在 `D:\TLLOS-AI` 内读写。构建时把 `TMP`/`TEMP` 指向 `D:\TLLOS-AI\.tmp`，避免临时文件落到目录外。

@@ -1,0 +1,16 @@
+fn classify(n: int) -> string {
+    if n < 0 {
+        return "negative"
+    } else if n == 0 {
+        return "zero"
+    } else {
+        return "positive"
+    }
+}
+
+fn main() -> int {
+    io.println(classify(-3))
+    io.println(classify(0))
+    io.println(classify(9))
+    return 0
+}

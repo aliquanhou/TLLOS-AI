@@ -1,0 +1,102 @@
+# verify.ps1 - one command that runs every gate of the genesis ladder.
+#
+#   pwsh -NoProfile -File genesis/verify.ps1
+#
+# Gates, in this order:
+#   1. ledger    - register.csv is well formed and LEDGER.md was not hand-edited
+#   2. dual gate - differential (seed vs reference compiler) + negative (must be rejected)
+#   3. determinism - the seed compiles the same source to the same bytes twice
+#
+# Exit: 0 all green, 1 a gate failed, 2 the C toolchain is missing.
+#
+# If this script is red, nothing downstream counts as done, no matter what any
+# document says. That is the whole point: the documents follow this, not the reverse.
+
+param(
+    [switch]$Quiet
+)
+
+$ErrorActionPreference = 'Stop'
+$Genesis = Split-Path -Parent $MyInvocation.MyCommand.Path
+$Repo = Split-Path -Parent $Genesis
+
+$fail = New-Object System.Collections.Generic.List[string]
+$summary = New-Object System.Collections.Generic.List[string]
+
+function Section($n, $name) {
+    Write-Host ''
+    Write-Host "--- $n. $name ---"
+}
+
+# ------------------------------------------------------------------ 1. ledger
+Section 1 'ledger'
+& pwsh -NoProfile -File (Join-Path $Genesis 'scripts/ledger.ps1') -Check
+$ledgerCode = $LASTEXITCODE
+if ($ledgerCode -eq 0) {
+    $summary.Add('ledger          GREEN')
+} elseif ($ledgerCode -eq 1) {
+    $fail.Add('ledger - register.csv or LEDGER.md is inconsistent (run: genesis/scripts/ledger.ps1 -Build)')
+    $summary.Add('ledger          RED')
+} else {
+    $fail.Add("ledger - script returned $ledgerCode")
+    $summary.Add('ledger          RED')
+}
+
+# --------------------------------------------------------------- 2. dual gate
+Section 2 'differential + negative'
+& pwsh -NoProfile -File (Join-Path $Genesis 'run-genesis.ps1')
+$genCode = $LASTEXITCODE
+if ($genCode -eq 0) {
+    $summary.Add('dual gate       GREEN')
+} elseif ($genCode -eq 2) {
+    $fail.Add('dual gate - C toolchain missing (gcc): set PATH or install D:\Tools\mingw64')
+    $summary.Add('dual gate       SKIP (no gcc)')
+} else {
+    $fail.Add("dual gate - seed and reference disagree, or a negative program was accepted (exit=$genCode)")
+    $summary.Add('dual gate       RED')
+}
+
+# ------------------------------------------------------------ 3. determinism
+Section 3 'determinism'
+$seedc = Join-Path $Genesis 'seedc.exe'
+$vm = Join-Path $Repo 'host/c/tllvm.exe'
+$det = 'SKIP'
+if ((Test-Path $seedc) -and (Test-Path $vm)) {
+    $work = Join-Path $Repo '.build/genesis'
+    New-Item -ItemType Directory -Force -Path $work | Out-Null
+    $src = Join-Path $Genesis 'tests/01_hello.tll'
+    $hashes = @()
+    foreach ($tag in @('v_a', 'v_b')) {
+        $bc = Join-Path $work "$tag.tllbc"
+        & $seedc $src -o $bc 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) { $fail.Add("determinism - seed failed to compile 01_hello.tll ($tag)"); $det = 'RED'; break }
+        $hashes += (Get-FileHash $bc -Algorithm SHA256).Hash
+    }
+    if ($det -ne 'RED') {
+        if ($hashes[0] -eq $hashes[1]) {
+            $det = 'GREEN'
+            Write-Host ("  same source twice -> {0} (identical)" -f $hashes[0].Substring(0, 16))
+        } else {
+            $det = 'RED'
+            Write-Host ("  a={0}`n  b={1}`n  seed output is not deterministic" -f $hashes[0], $hashes[1])
+            $fail.Add('determinism - same source compiled to different bytes')
+        }
+    }
+} else {
+    Write-Host '  seedc.exe or tllvm.exe missing - run the dual gate first'
+    $det = 'SKIP'
+}
+$summary.Add("determinism     $det")
+
+# ------------------------------------------------------------------ verdict
+Write-Host ''
+Write-Host '--- summary ---'
+foreach ($l in $summary) { Write-Host "  $l" }
+Write-Host ''
+if ($fail.Count -gt 0) {
+    Write-Host '=== VERIFY: RED ==='
+    foreach ($f in $fail) { Write-Host "  - $f" }
+    exit 1
+}
+Write-Host '=== VERIFY: GREEN === ledger + differential + negative + determinism'
+exit 0

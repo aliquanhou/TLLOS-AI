@@ -1,0 +1,5 @@
+let global_counter = 0
+
+fn main() -> int {
+    return 0
+}

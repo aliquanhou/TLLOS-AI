@@ -1,0 +1,14 @@
+fn add3(a: int, b: int, c: int) -> int {
+    return a + b + c
+}
+
+fn twice(n: int) -> int {
+    return n * 2
+}
+
+fn main() -> int {
+    io.println(add3(1, 2, 3))
+    io.println(twice(add3(10, 20, 30)))
+    io.println(add3(twice(1), twice(2), twice(3)))
+    return 0
+}

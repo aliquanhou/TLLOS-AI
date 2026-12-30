@@ -1,0 +1,6 @@
+fn main() -> int {
+    let n = 42
+    io.println("n=" + convert.toString(n))
+    io.println("done")
+    return 3
+}

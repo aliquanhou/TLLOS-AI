@@ -1,0 +1,13 @@
+fn fib(n: int) -> int {
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn main() -> int {
+    io.println(fib(10))
+    io.println(fib(0))
+    io.println(fib(1))
+    return 0
+}

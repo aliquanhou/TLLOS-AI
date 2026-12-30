@@ -1,0 +1,7 @@
+fn main() -> int {
+    io.println("tab:\there")
+    io.println("quote:\"q\"")
+    io.println("back\\slash")
+    io.println("")
+    return 0
+}

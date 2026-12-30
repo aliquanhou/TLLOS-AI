@@ -1,0 +1,10 @@
+fn outer() -> int {
+    fn inner() -> int {
+        return 1
+    }
+    return inner()
+}
+
+fn main() -> int {
+    return outer()
+}

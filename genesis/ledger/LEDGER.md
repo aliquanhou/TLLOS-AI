@@ -1,0 +1,86 @@
+# TLL OS 火种开发台账
+
+> 生成物，勿手改。源：`genesis/ledger/register.csv`，生成：`pwsh genesis/scripts/ledger.ps1 -Build`，
+> 校验：`pwsh genesis/scripts/ledger.ps1 -Check`（手改会红）。行序即施工顺序，不要为了好看重排。
+
+## 总览
+
+| 项 | 数量 |
+|---|---|
+| 登记总数 | 34 |
+| 已完成（DONE） | 18 |
+| 待做（OPEN） | 12 |
+| 阻塞（BLOCKED） | 1 |
+| 未开工（PLANNED） | 3 |
+
+状态词只有四个：`DONE` 有可复跑证据、`OPEN` 有判据和下一步、`BLOCKED` 写明谁挡的、`PLANNED` 写明等谁。
+
+## 已完成
+
+| id | 域 | 条目 | 判据 | 证据 |
+|---|---|---|---|---|
+| S-001 | seed | 种子单文件可编译 | gcc -std=c99 -O2 -Wall -Wextra 零错误零警告 | run-genesis.ps1 -> seedc.exe 80410 bytes |
+| S-002 | seed | 入口跳板与退出码契约 | return 7 的程序进程退出码为 7 | 差分 test 02_exit7 -> seed[exit=7] ref[exit=7] |
+| S-003 | seed | 常量池去重与 JSON 转义 | 含 制表 引号 反斜杠 空串 的程序常量逐字节等于参考 | 差分 test 10_escapes -> PASS |
+| S-004 | seed | 产物确定性 | 同一源码两次编译的字节码 SHA256 相同 | det_a/det_b -> DA9E21C0 相同 |
+| L-001 | lang | TLL-0 语法范围与边界 | 越界语法一律 error 带行号且非零退出 | run-genesis.ps1 -> negative 4 rejected 0 holes |
+| L-002 | lang | 表达式优先级与参考一致 | 2+3*4=14 且 10-3-2=5 且 括号生效 | 差分 test 03_arith -> 10 行相同 |
+| L-003 | lang | if 与 else-if 链 | 三分支输出与参考相同 | 差分 test 06_if -> 3 行相同 |
+| L-004 | lang | while 循环 | 1..10 累加输出 55 | 差分 test 05_loop -> 相同 |
+| L-005 | lang | 递归函数调用 | fib(10)=55 | 差分 test 04_fib -> 3 行相同 |
+| L-006 | lang | 多参数与嵌套调用 | add3(twice(1) twice(2) twice(3)) 得到 12 | 差分 test 08_multi_args -> 3 行相同 |
+| L-007 | lang | convert.toString | 字符串拼 int 输出 n=42 | 差分 test 07_str -> 相同且 exit=3 |
+| L-008 | lang | 字符串拼接 | 两个字符串常量相加得到拼接结果 | 差分 test 07_str -> 相同 |
+| V-001 | gate | 差分门 | 每例 stdout 与退出码双等于参考编译器 | run-genesis.ps1 -> differential 10 pass 0 fail |
+| V-002 | gate | 负例门 | 每条越界程序非零退出且报错含 error: | run-genesis.ps1 -> negative 4 rejected 0 holes |
+| H-001 | doc | 火种契约与阶梯 | LADDER.md 在库且偏离表只减不增 | LADDER.md -> 文件在库 偏离表 3 条 |
+| H-002 | doc | G0 点火记录 | 记录含 10 例差分表与 4 例负例表 | EVIDENCE-G0.md -> 10 例差分表与 4 例负例表在库 |
+| H-003 | doc | 接手须知 | 新人照文档一条命令能复跑全部门禁 | HANDOFF.md -> 文件在库 含 3 条上手命令 |
+| H-004 | doc | 台账门禁 | 台账脚本 -Check 与 verify.ps1 全绿 | ledger -Check -> rows=34 DONE=18 OPEN=12 BLOCKED=1 PLANNED=3 rules=6/6 |
+
+## 下一步队列（按序清）
+
+| id | 条目 | 判据（机器可判） | 动作 | 依赖 |
+|---|---|---|---|---|
+| L-101 | 内置函数调用（LOAD_BUILTIN 与间接 CALL） | arrays.length([1 2 3]) 输出 3 且与参考相同 | 按 compiler/builtin_symbols.tll 取编号 实现 LOAD_BUILTIN 36 与 reg+100000 间接 CALL | S-002 |
+| L-102 | 数组字面量与索引读写 | a=[10 20 30] 读 a[1]=20 且 a[1]=99 后读回 99 与参考相同 | MAKE_ARRAY 25 按 VM 反序弹栈 + INDEX_GET 28 与 INDEX_SET 29 | L-101 |
+| L-103 | map 字面量与键读写 | {name:"TLL" version:1} 读键正确且 m["year"]=2026 写键后读回 2026 | MAKE_MAP 26 键值对压栈顺序按 VM 先弹值再弹键 | L-101 |
+| L-104 | for-in 与 arrays.range | for x in [10 20] 输出两行且与参考相同 | 用索引与 length 展开成循环 不新增 opcode | L-101 L-102 |
+| L-105 | 字符串内置 | strings.length 与 charAt 与 substring 三例与参考相同 | 同 L-101 走内置调用 | L-101 |
+| L-106 | 文件读写内置 | fs.writeFile 后 fs.readFile 内容相等且与参考相同 | 同 L-101 | L-101 |
+| L-107 | 全局变量与顶层 let | 顶层 let 自增三次后函数内读到 3 | STORE_GLOBAL 41 与 LOAD_GLOBAL 40 并正确输出 globalCount | S-001 |
+| L-108 | from/import 多文件 | 两模块 import 后跨文件调用结果与参考相同 缺文件必须 error | 先解析 import 建立模块表再按文件序生成 循环依赖报错 | L-107 |
+| L-109 | 闭包与一等函数 | makeCounter 连续调用输出 1 2 3 与参考相同 | CLOSURE 42 与 GET_UPVALUE 43 与 SET_UPVALUE 44 与 BOX_LOCAL 45 | L-102 |
+| L-110 | 块级作用域与遮蔽 | if 内 let x 不影响外层同名 x 且与参考相同 | 引入作用域栈替换每函数平表 | L-003 |
+| L-111 | 逻辑与或短路 | 左操作数为假时右操作数不被求值且副作用可观测 | 改跳转展开 不再用 15 与 16 号操作码 | L-103 |
+| V-003 | 语料扩到 20 正例与 5 负例 | differential 大于等于 20 且 negative 大于等于 5 全绿 | 每完成一条 L-10x 同提交加例 | L-101 |
+
+## 阻塞
+
+| id | 条目 | 判据 | 解锁动作 | 阻塞原因 |
+|---|---|---|---|---|
+| P-001 | Linux 与 macOS 复跑 | 三平台 verify.ps1 全绿 | 在 Linux 与 macOS 各跑一次并贴输出 | blocker 本机只有 Windows |
+
+## 未开工
+
+| id | 条目 | 判据 | 等待 | 依赖 |
+|---|---|---|---|---|
+| G-201 | stage1 自举不动点 | stage2 与 stage1 字节相同 | 待语言面能力齐备 | L-108 L-109 L-107 |
+| G-301 | TLL-2 类型检查可枚举 | 未推断站点可按文件白名单豁免 | 待 G2 完成后立项 | G-201 |
+| G-401 | 替换旧种子 | 新链两次自举字节相同且旧种子写入处置台账 | 待 G3 完成后执行 | G-301 |
+
+## 记账规则
+
+1. **DONE 必须有证据**：写成 `命令 -> 结果`，任何人在本机复跑命令必须得到同一结果。写完代码不跑门禁，不算完成。
+2. **一条能力配一条负例**：正向能编，负向必须能被拒。只增正例的提交一律退回。
+3. **判据必须机器可判**：写"跑通""支持了"这类词等于没写判据。
+4. **依赖不许跳**：`depends_on` 里的 id 没 DONE 之前，下游条目不许开工，也不许先写一半占坑。
+5. **偏离只减不增**：`LADDER.md` 的偏离表新增一条要同提交说明，删一条要同提交改台账。
+6. **台账与代码同提交**：改状态不跑 `-Check` 的提交视为未完成，CI 会红。
+
+## 接手入口
+
+- 先读 `genesis/HANDOFF.md`（五分钟上手、目录地图、常见坑）。
+- 一条命令复跑全部门禁：`pwsh genesis/verify.ps1`。
+- 挑一条 OPEN：按它的「动作」做，跑门禁，把结果写进 `evidence`，状态改 `DONE`。
+

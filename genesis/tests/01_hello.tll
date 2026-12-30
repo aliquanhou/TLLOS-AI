@@ -1,0 +1,4 @@
+fn main() -> int {
+    io.println("Hello, TLL OS!")
+    return 0
+}
