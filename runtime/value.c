@@ -419,10 +419,10 @@ char *tll_to_json(TLLValue v) {
 
 void tll_value_incref(TLLValue v) {
     switch (v.type) {
-        case TLL_STRING: (*str_rc(v.as.string))++; break;
-        case TLL_ARRAY: v.as.array->refCount++; break;
-        case TLL_MAP: v.as.map->refCount++; break;
-        case TLL_FUNCTION: if (v.as.func.env) v.as.func.env->refCount++; break;
+        case TLL_STRING: TLL_RC_INC(str_rc(v.as.string)); break;
+        case TLL_ARRAY: TLL_RC_INC(&v.as.array->refCount); break;
+        case TLL_MAP: TLL_RC_INC(&v.as.map->refCount); break;
+        case TLL_FUNCTION: if (v.as.func.env) TLL_RC_INC(&v.as.func.env->refCount); break;
         default: break;
     }
 }
@@ -431,11 +431,11 @@ void tll_value_free(TLLValue v) {
     switch (v.type) {
         case TLL_STRING: {
             int *rc = str_rc(v.as.string);
-            if (--(*rc) == 0) free(v.as.string - sizeof(int));
+            if (TLL_RC_DEC(rc) == 0) free(v.as.string - sizeof(int));
             break;
         }
         case TLL_ARRAY: {
-            if (--v.as.array->refCount == 0) {
+            if (TLL_RC_DEC(&v.as.array->refCount) == 0) {
                 for (int i = 0; i < v.as.array->length; i++)
                     tll_value_free(v.as.array->items[i]);
                 free(v.as.array->items);
@@ -444,7 +444,7 @@ void tll_value_free(TLLValue v) {
             break;
         }
         case TLL_MAP: {
-            if (--v.as.map->refCount == 0) {
+            if (TLL_RC_DEC(&v.as.map->refCount) == 0) {
                 for (int b = 0; b < v.as.map->bucketCount; b++) {
                     TLLMapEntry *e = v.as.map->buckets[b];
                     while (e) {
@@ -462,10 +462,10 @@ void tll_value_free(TLLValue v) {
         }
         case TLL_FUNCTION: {
             TLLClosureEnv *env = v.as.func.env;
-            if (env && --env->refCount == 0) {
+            if (env && TLL_RC_DEC(&env->refCount) == 0) {
                 for (int i = 0; i < env->count; i++) {
                     TLLUpvalue *box = env->upvalues[i];
-                    if (box && --box->refCount == 0) {
+                    if (box && TLL_RC_DEC(&box->refCount) == 0) {
                         tll_value_free(box->value);
                         free(box);
                     }

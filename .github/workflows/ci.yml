@@ -108,6 +108,16 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/run-integration.ps1
 
+      # WEB-033 / WEB-034: the suites above issue one request at a time, so they
+      # never keep several VMs alive at once. This step does: 8 clients in
+      # parallel hammering /slow (which parks each handler inside the VM) for 60
+      # rounds, on the plain release binary. A death (process gone) or a 200 with
+      # an empty body fails the job; before the reference-counting fixes this
+      # build died within 2..19 rounds.
+      - name: Concurrency stability (8 clients x 60 rounds)
+        shell: pwsh
+        run: pwsh -NoProfile -File docs/study/probes/w1_heap_hunt.ps1 -Vm host/c/tllvm.exe -Rounds 60 -Clients 8 -Port 18471 -NoGdb -AsGate
+
       # Observation, not a gate: prints what the host actually does for HEAD,
       # keep-alive, OPTIONS, conditional requests, Range, Allow and concurrency.
       # It always exits 0, so it can never mask a real gate above. Its output is

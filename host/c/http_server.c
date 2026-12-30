@@ -559,8 +559,17 @@ static TLLValue hs_fork_value(TLLValue v, int depth) {
             }
             return out;
         }
+        case TLL_FUNCTION: {
+            /* A function value carries a closure env whose refCount is what
+               keeps it alive. A forked copy is a second owner, so it must hold
+               its own reference: without this, one VM freeing its global took
+               the env out from under the other seven and the heap died
+               (WEB-033, STATUS_HEAP_CORRUPTION 0xC0000374). */
+            tll_value_incref(v);
+            return v;
+        }
         default:
-            return v;   /* functions/bytecode are immutable; scalars are by value */
+            return v;   /* builtins/bytecode are immutable; scalars are by value */
     }
 }
 
@@ -1125,6 +1134,13 @@ static void hs_handle_conn(HsServer *srv, TLLVM *vm, int serialized, HS_SOCK fd)
         TLLValue resp = hs_invoke(srv, vm, serialized, srv->handler, args, 1);
         int reuse = hs_respond(srv, fd, &req, resp, started, vm, serialized);
         if (serialized) hs_mutex_unlock(&srv->vm_lock);
+        /* WEB-034: every request used to leak the request map and the whole
+           response value (maps, strings, the headers map). tll_vm_invoke hands
+           back one owned reference on top of the one the invoke register keeps,
+           so the caller owns these two and must give them back. Without this,
+           resident memory crept up for the life of the process. */
+        tll_value_free(resp);
+        tll_value_free(req_map);
         free(buf);
         buf = NULL;
         if (!reuse || srv->stopping) return;
@@ -1181,8 +1197,16 @@ static void hs_worker_run(HsServer *srv) {
        shared VM, which turns every "in parallel" promise into a queue. */
     if (srv->cfg.vm_per_worker) {
         hs_mutex_lock(&srv->vm_lock);
-        for (int attempt = 0; attempt < 8 && !vm; attempt++) {
-            if (attempt > 0) hs_sleep_ms(2);
+        /* WEB-033: eight workers building their VMs at the same moment on a
+           2-vCPU runner can lose the allocation race. Retry until a deadline
+           rather than a fixed count of 2 ms naps, so a transient shortage
+           costs latency instead of an entire pool that refuses to serve. */
+        long long deadline = hs_now_ms() + 1000;
+        for (int attempt = 0; !vm; attempt++) {
+            if (attempt > 0) {
+                if (hs_now_ms() >= deadline) break;
+                hs_sleep_ms(5);
+            }
             vm = tll_vm_create_isolated(srv->program);
             if (vm) hs_inherit_globals(vm, srv->owner_vm);
         }

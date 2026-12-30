@@ -297,7 +297,7 @@ try {
             $ws.Write($wb, 0, $wb.Length); $ws.Flush()
             $ws.ReadTimeout = 30000
             $wbuf = New-Object byte[] 4096
-            while (($n = $ws.Read($wbuf, 0, $wbuf.Length)) -gt 0) { }
+            try { while (($n = $ws.Read($wbuf, 0, $wbuf.Length)) -gt 0) { } } catch { }
             $w.Close()
         }
         $raw = [Text.Encoding]::ASCII.GetBytes("GET /slow HTTP/1.1$CRLF" + "Host: h$CRLF" + "Connection: close$CRLF$CRLF")
@@ -310,7 +310,10 @@ try {
         $uS.Write($raw, 0, $raw.Length); $uS.Flush()
         $uS.ReadTimeout = 60000
         $ub = New-Object byte[] 4096
-        while (($uS.Read($ub, 0, $ub.Length)) -gt 0) { }
+        # A reset socket here is the same symptom as a dropped parallel
+        # connection, so it must become a failed assertion, never an abort
+        # (a thrown exception used to end the whole suite with no verdict).
+        try { while (($uS.Read($ub, 0, $ub.Length)) -gt 0) { } } catch { }
         $uSw.Stop(); $uC.Close()
         $unit = [int]$uSw.ElapsedMilliseconds
         $clients = @()
@@ -366,11 +369,25 @@ try {
             $bad += "client$($i + 1)=[$t]"
         }
         $allSlow = ($bad.Count -eq 0)
-        Check "spec 6 8 parallel handlers all answer in $($mode.Name) mode" $allSlow ("bad=$($bad.Count)/8 " + ($bad -join ' ; '))
+        # WEB-033: a dropped connection is either "the server died" or "a worker
+        # never answered". Those need different fixes, so the detail carries the
+        # process state and the server's own last log lines.
+        $diag = ''
+        if ($bad.Count -gt 0) {
+            $proc = $script:Server.Process
+            if ($proc.HasExited) { $diag += "server_exited=$($proc.ExitCode) " }
+            $tail = if (Test-Path -LiteralPath $script:Server.Err) {
+                ((Get-Content -LiteralPath $script:Server.Err -Tail 4) -join ' | ') -replace "`r", ''
+            } else { '<no stderr>' }
+            $diag += "stderr_tail='$tail' "
+        }
+        Check "spec 6 8 parallel handlers all answer in $($mode.Name) mode" $allSlow ("bad=$($bad.Count)/8 $diag" + ($bad -join ' ; '))
         Stop-Srv
     }
     $serial = $script:Times['serialized']
     $parallel = $script:Times['vm-per-worker']
+    $unitP = $script:Units['vm-per-worker']
+    $worstP = ($script:Lats['vm-per-worker'] | Measure-Object -Maximum).Maximum
     # The clause is "the 8 handlers overlap", and the only portable evidence is
     # the speed-up against the serialized mode measured in the same run. Per-
     # client latency cannot express it: this suite reads responses one client

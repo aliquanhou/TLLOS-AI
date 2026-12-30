@@ -38,6 +38,25 @@
 #include <string.h>
 #include <math.h>
 
+/* === Refcount primitives (WEB-034) ===
+ * A program's constant pool is shared by every VM that runs the program, and
+ * host/c/http_server.c runs one VM per worker thread. Each OP_LOAD_CONST
+ * increfs a shared string constant and the owning frame decrefs it later, so
+ * once several VMs run at once the same refcount word is touched by several
+ * threads. A lost update there frees a constant the program still owns, and
+ * the next reader sees freed memory — the symptom was STATUS_HEAP_CORRUPTION
+ * (0xC0000374) with a silent process death. Refcounts therefore go through
+ * these helpers, never through ``++``/``--`` directly.
+ */
+#if defined(_MSC_VER)
+#include <intrin.h>
+#define TLL_RC_INC(p) ((void)_InterlockedIncrement((volatile long *)(p)))
+#define TLL_RC_DEC(p) ((int)_InterlockedDecrement((volatile long *)(p)))
+#else
+#define TLL_RC_INC(p) ((void)__atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST))
+#define TLL_RC_DEC(p) (__atomic_sub_fetch((p), 1, __ATOMIC_SEQ_CST))
+#endif
+
 /* === TLL Value Types ===
  * 与 host/c/tllvm.h 完全一致
  */

@@ -1,0 +1,8 @@
+// Probe app A: constant string only, no map, no sleep.
+fn handle(req: map) -> any {
+    return "ok"
+}
+fn main() {
+    let addr = convert.toString(arrays.get(process.argv, 2))
+    http.serve(addr, handle)
+}

@@ -1,26 +1,26 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `38e0457`。
+> 源提交 `87a9c64`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 83 |
-| 未关闭 | 40 |
-| 未关闭·去重后 | 31 |
-| P0（挡住对外可用） | 20 |
-| P0·去重后 | 11 |
+| 登记总数 | 85 |
+| 未关闭 | 39 |
+| 未关闭·去重后 | 30 |
+| P0（挡住对外可用） | 19 |
+| P0·去重后 | 10 |
 | P1（能跑但不够生产） | 18 |
 | P2（体验与生态） | 2 |
-| 已关闭（E1） | 43 |
+| 已关闭（E1） | 46 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
 去重规则：同一件事在语言台账与 web 台账各记一次时，`docs/gaps/aliases.csv` 指定唯一主条目；带 `≈` 的行是被主条目覆盖的重复登记，只用于追溯，不计入"去重后"。
 
-## P0 · 挡住"能对外用" (20)
+## P0 · 挡住"能对外用" (19)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -43,7 +43,6 @@
 | WEB-018 | web | 请求体/上传上限可配 | 超限 → 413；上限来自配置而非编译常量 | M3 | ledger:web |
 | WEB-019 | web | 优雅关闭 | SIGTERM 后在途请求完成、新连接被拒、退出码 0 | M3 | ledger:web |
 | WEB-020 | web | 大响应流式写出 | 200 MiB 动态响应不 OOM，进程峰值内存低于 100 MiB | M3 | ledger:web |
-| WEB-033 | web | vm-per-worker 冷启动 8 并发下整进程仍会消失 | 8 路并发首次请求全部成功；任一连接被掐断即失败，须能定位到崩溃点或退出码 | M3 | ledger:web |
 
 ## P1 · 能跑但不够生产 (18)
 
@@ -75,7 +74,7 @@
 | AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
 | TOOL-004 | toolchain | 断点 / 单步 / 栈回溯 | 能在一个 .tll 上断点，异常时打印完整 TLL 栈帧 | 设计最小 CLI 调试器或 DAP | manual |
 
-## 已关闭 · E1（有可失败的门禁） (43)
+## 已关闭 · E1（有可失败的门禁） (46)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -86,6 +85,7 @@
 | CORE-006 | language | 字节/字符双口径已定名并落文档 | `strings.length` 仍是字节数（兼容保留）；`string_len` 同为字节口径，属历史名 | 新代码一律用 `string_byteLength` / `string_charLength`；`string_len` 待弃用 | ledger:language |
 | CORE-007 | language | 错误路径唯一退出通道（不再从 C 层 `exit()`，错误前输出不丢） | `TLL_NO_EXIT_ON_UNCAUGHT` 保留为兼容位但不再改变退出通道；`TLL_TRACE_EXIT=1` 时退出打 phase+code 到 stderr | 崩溃取证补 minidump（目前只有异常码与地址一行） | ledger:language |
 | CORE-008 | language | 三平台构建源清单一致（`http_server.c` 与 POSIX `pthread.h` 已补齐，Linux 可编译） | `http_server.c` 此前只进 `build.bat`、`vm.c` 帧池锁在 POSIX 侧缺 `pthread.h`，故 templates/linux-x64 在 … | POSIX 真编译由 templates 作业每轮证明；清单再变时该门禁先红 | ledger:language |
+| CORE-009 | language | 调用深度上限：栈溢出报可捕获错误而非静默错误值 | 无 | 按需把上限做成 VM 选项 | ledger:language |
 | HTTP-001 | language | 请求行严格解析（限定方法 token、版本、单空格） | — | — | ledger:language |
 | HTTP-002 | language | 请求头上限 64 KiB → 431；请求体上限 1 MiB → 413 | 常量硬编码在 C | 常量进配置 | ledger:language |
 | HTTP-003 | language | 请求目标上限 8 KiB，超出 → **414 URI Too Long** | 上限 8 KiB 是本次自定值，未与用户确认 | 若需更大，改 `HTTP_MAX_TARGET_BYTES` 一处 | ledger:language |
@@ -122,6 +122,8 @@
 | WEB-030 | web | 每 worker 首个请求的初始化代价可知 | 冷启动一轮并发的墙钟被单独记录，避免把冷启动当成并发缺陷 | M3 | ledger:web |
 | WEB-031 | web | 8 并发下服务器不得静默退出 | 并发请求期间进程消失即失败；stderr 必须留下崩溃或退出痕迹 | M3 | ledger:web |
 | WEB-032 | web | 一个 VM 只被一个线程触碰（串行模式单工作线程；无共用 VM 回退） | 串行模式启动行报 workers=1；`TLL_HTTP_VM_PER_WORKER=1` 下建不出自用 VM 的 worker 拒绝服务而非借用创建者 VM | M3 | ledger:web |
+| WEB-033 | web | vm-per-worker 8 并发下整进程因堆损坏消失 | 8 路并发首轮与持续轮次均无连接被掐断；进程退出码不得为 0xC0000374/0xC0000005 | M3 | ledger:web |
+| WEB-034 | web | 请求级对象在处理结束后归还 | 同一进程连续处理 N 个请求后 req map 与 resp map 引用归零，不依赖进程重启回收 | M3 | ledger:web |
 
 ## 怎么关掉一条
 

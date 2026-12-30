@@ -60,6 +60,10 @@ typedef struct {
     int state;
 } SchedulerTraceEntry;
 
+/* WEB-035: deepest call stack this VM accepts before it reports a catchable
+   "call stack depth exceeded" instead of exhausting the frame allocator. */
+#define TLL_MAX_CALL_DEPTH 2000
+
 static SchedulerTraceEntry g_schedTrace[SCHED_TRACE_SIZE];
 static volatile unsigned long long g_schedTraceSeq = 0;
 static volatile int g_schedTraceIdx = 0;
@@ -273,8 +277,13 @@ static TLLFrame *frame_pool_acquire(void) {
         return pooled;
     }
     FRAME_POOL_UNLOCK();
-    /* Pool empty: allocate fresh frame with all arrays */
+    /* Pool empty: allocate fresh frame with all arrays.
+       WEB-033: an unchecked calloc here turned "the runner ran out of memory"
+       into a write to a NULL frame, i.e. a silent process death with no stderr
+       (8 workers of a CI runner all creating their VMs at once is exactly that
+       moment). Report the allocation failure instead and let the caller refuse. */
     TLLFrame *frame = (TLLFrame*)calloc(1, sizeof(TLLFrame));
+    if (!frame) return NULL;
     frame->registerCount = 4096;
     frame->registers = (TLLValue*)calloc(4096, sizeof(TLLValue));
     frame->argStackCapacity = 64;
@@ -283,6 +292,13 @@ static TLLFrame *frame_pool_acquire(void) {
     frame->tryStack = (int*)calloc(16, sizeof(int));
     frame->localCapacity = 0;
     frame->locals = NULL;
+    if (!frame->registers || !frame->argStack || !frame->tryStack) {
+        free(frame->registers);
+        free(frame->argStack);
+        free(frame->tryStack);
+        free(frame);
+        return NULL;
+    }
     return frame;
 }
 
@@ -812,12 +828,21 @@ static void coroutine_yield(TLLVM *vm) {
 
 TLLVM *tll_vm_create(TLLProgram *prog) {
     TLLVM *vm = (TLLVM*)calloc(1, sizeof(TLLVM));
+    if (!vm) return NULL;
     vm->program = prog;
-    vm->globalCount = prog->globalCount;
-    vm->globals = (TLLValue*)calloc(prog->globalCount, sizeof(TLLValue));
-    for (int i = 0; i < prog->globalCount; i++) vm->globals[i] = tll_null();
+    vm->globalCount = prog->globalCount; if (vm->globalCount < 0) vm->globalCount = 0;
+    /* WEB-033: every allocation below is checked. A VM that cannot be built
+       must be reported as "cannot be built", never half-built. */
+    vm->globals = (TLLValue*)calloc(vm->globalCount > 0 ? vm->globalCount : 1, sizeof(TLLValue));
     vm->callStackCapacity = 64;
     vm->callStack = (TLLFrame**)calloc(64, sizeof(TLLFrame*));
+    if (!vm->globals || !vm->callStack) {
+        free(vm->globals);
+        free(vm->callStack);
+        free(vm);
+        return NULL;
+    }
+    for (int i = 0; i < vm->globalCount; i++) vm->globals[i] = tll_null();
     vm->invokeTargetStackSize = -1;
     /* P0-15.15: per-VM coroutine scheduler starts empty */
     vm->coroutines = NULL;
@@ -830,6 +855,7 @@ TLLVM *tll_vm_create(TLLProgram *prog) {
 static TLLFrame *create_frame(TLLFunction *fn, int returnReg, TLLClosureEnv *env) {
     /* Acquire frame from pool (or allocate if pool empty) */
     TLLFrame *frame = frame_pool_acquire();
+    if (!frame) return NULL;
     frame->function = fn;
     frame->pc = 0;
     /* Reset only registers actually used by this function (P0-10) */
@@ -841,6 +867,11 @@ static TLLFrame *create_frame(TLLFunction *fn, int returnReg, TLLClosureEnv *env
     if (frame->localCapacity < needed_locals) {
         if (frame->locals) free(frame->locals);
         frame->locals = (TLLValue*)calloc(needed_locals, sizeof(TLLValue));
+        if (!frame->locals) {
+            frame->localCapacity = 0;
+            frame_pool_release(frame);
+            return NULL;
+        }
         frame->localCapacity = needed_locals;
     }
     for (int i = 0; i < fn->localCount; i++) frame->locals[i] = tll_null();
@@ -897,10 +928,10 @@ static void free_frame(TLLFrame *frame) {
     for (int i = 0; i < frame->localCount; i++) tll_value_free(frame->locals[i]);
     for (int i = 0; i < frame->argStackSize; i++) tll_value_free(frame->argStack[i]);
 
-    if (env && --env->refCount == 0) {
+    if (env && TLL_RC_DEC(&env->refCount) == 0) {
         for (int i = 0; i < env->count; i++) {
             TLLUpvalue *box = env->upvalues[i];
-            if (box && --box->refCount == 0) {
+            if (box && TLL_RC_DEC(&box->refCount) == 0) {
                 tll_value_free(box->value);
                 free(box);
             }
@@ -1130,6 +1161,18 @@ static void throw_exception(TLLVM *vm, TLLFrame *frame, TLLValue error) {
 TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount);
 
 static void do_call(TLLVM *vm, TLLFrame *frame, int resultReg, int fnIdx, int argCount) {
+    /* WEB-035: recursion used to be bounded only by memory. Past a few tens of
+       thousands of frames the frame allocator ran out, and the call returned a
+       silent null (after WEB-033 stopped the write-through-NULL crash), so a
+       runaway recursion produced a wrong number instead of an error. 2000 nested
+       frames is already ~130 MB of frame storage and far beyond any legitimate
+       use of this VM, so treat that depth as the stack limit and raise a
+       catchable error. */
+    if (vm->callStackSize >= TLL_MAX_CALL_DEPTH) {
+        throw_exception(vm, frame, tll_string("call stack depth exceeded"));
+        frame->registers[resultReg] = tll_null();
+        return;
+    }
     if (argCount > 4096) argCount = 4096;  /* TLL-024: prevent stack overflow from alloca */
     TLLValue *args = (TLLValue*)alloca(argCount * sizeof(TLLValue));
     for (int i = argCount - 1; i >= 0; i--) args[i] = pop_arg(frame);
@@ -1163,10 +1206,17 @@ static void do_call(TLLVM *vm, TLLFrame *frame, int resultReg, int fnIdx, int ar
         if (possibleFn.type == TLL_FUNCTION) {
             int actualFnIdx = possibleFn.as.func.fnIdx;
             TLLClosureEnv *env = possibleFn.as.func.env;
-            if (env) env->refCount++;  /* newFrame shares this env */
+            if (env) TLL_RC_INC(&env->refCount);  /* newFrame shares this env */
             if (actualFnIdx >= 0 && actualFnIdx < vm->program->functionCount) {
                 TLLFunction *fn = &vm->program->functions[actualFnIdx];
                 TLLFrame *newFrame = create_frame(fn, resultReg, env);
+                if (!newFrame) {
+                    /* WEB-033: no frame, no call. Returning null keeps the VM
+                       alive; writing through a NULL frame killed the process. */
+                    if (env) TLL_RC_DEC(&env->refCount);
+                    frame->registers[resultReg] = tll_null();
+                    return;
+                }
                 for (int i = 0; i < argCount && i < fn->paramCount; i++) {
                     tll_value_free(newFrame->locals[i]);
                     newFrame->locals[i] = args[i];
@@ -1184,6 +1234,10 @@ static void do_call(TLLVM *vm, TLLFrame *frame, int resultReg, int fnIdx, int ar
     if (fnIdx >= 0 && fnIdx < vm->program->functionCount) {
         TLLFunction *fn = &vm->program->functions[fnIdx];
         TLLFrame *newFrame = create_frame(fn, resultReg, NULL);
+        if (!newFrame) {
+            frame->registers[resultReg] = tll_null();
+            return;
+        }
         for (int i = 0; i < argCount && i < fn->paramCount; i++) {
             tll_value_free(newFrame->locals[i]);
             newFrame->locals[i] = args[i];
@@ -1404,7 +1458,7 @@ static void tll_vm_exec(TLLVM *vm) {
                         int slot = inst->operands[3 + i];
                         if (slot < frame->closureEnv->count && frame->closureEnv->upvalues[slot]) {
                             newEnv->upvalues[i] = frame->closureEnv->upvalues[slot];
-                            newEnv->upvalues[i]->refCount++;
+                            TLL_RC_INC(&newEnv->upvalues[i]->refCount);
                         }
                     }
                 }
@@ -1778,7 +1832,7 @@ static void tll_vm_exec(TLLVM *vm) {
                         args[i] = args[argCount - 1 - i];
                         args[argCount - 1 - i] = tmp;
                     }
-                    if (env) env->refCount++;
+                    if (env) TLL_RC_INC(&env->refCount);
                     coroutine_create(vm, fn, args, argCount, env);
                     regs[a] = tll_int((long long)(vm->coroutineCount - 1));
                 } else {
@@ -1987,6 +2041,10 @@ void tll_vm_run(TLLVM *vm) {
 
     TLLFunction *mainFn = &vm->program->functions[vm->program->mainFunctionIndex];
     TLLFrame *mainFrame = create_frame(mainFn, -1, NULL);
+    if (!mainFrame) {
+        fprintf(stderr, "tllvm: out of memory creating the main frame\n");
+        return;
+    }
     push_frame(vm, mainFrame);
 
     /* Create main coroutine wrapping existing callStack */
@@ -2045,7 +2103,20 @@ TLLValue tll_vm_invoke(TLLVM *vm, TLLValue fnValue, TLLValue *args, int argCount
     tll_value_free(parentFrame->registers[INVOKE_RET_REG]);
     parentFrame->registers[INVOKE_RET_REG] = tll_null();
 
+    /* free_frame decrefs frame->closureEnv, so whoever hands an env to a frame
+       owes it one reference. The bytecode call path pays that explicitly
+       (env->refCount++ before create_frame); this path did not, so every
+       tll_vm_invoke with a closureenv function decremented a count the frame
+       never added. After enough requests the env was freed while the VM was
+       still using it: heap corruption 0xC0000374 and a silent process death
+       (WEB-033). Pay the reference here. */
+    if (env) TLL_RC_INC(&env->refCount);
     TLLFrame *newFrame = create_frame(fn, INVOKE_RET_REG, env);
+    if (!newFrame) {
+        /* WEB-033: the frame was never built, so give the reference back. */
+        if (env) TLL_RC_DEC(&env->refCount);
+        return tll_null();
+    }
     for (int i = 0; i < argCount && i < fn->paramCount; i++) {
         tll_value_free(newFrame->locals[i]);
         tll_value_incref(args[i]);

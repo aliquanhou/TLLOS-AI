@@ -45,6 +45,7 @@
 | CORE-006 | 字节/字符双口径已定名并落文档 | E1 | `tests/acceptance/18_string_length_units`（ASCII/CJK/emoji 双向断言）+ `docs/language/string-semantics.md` | `strings.length` 仍是字节数（兼容保留）；`string_len` 同为字节口径，属历史名 | 新代码一律用 `string_byteLength` / `string_charLength`；`string_len` 待弃用 |
 | CORE-007 | 错误路径唯一退出通道（不再从 C 层 `exit()`，错误前输出不丢） | E1 | `docs/study/probes/x1_print_then_throw.tll`（stdout 重定向后仍保留 38 字节输出、`exit=1`）+ `run-tests.bat` 50/50 | `TLL_NO_EXIT_ON_UNCAUGHT` 保留为兼容位但不再改变退出通道；`TLL_TRACE_EXIT=1` 时退出打 phase+code 到 stderr | 崩溃取证补 minidump（目前只有异常码与地址一行） |
 | CORE-008 | 三平台构建源清单一致（`http_server.c` 与 POSIX `pthread.h` 已补齐，Linux 可编译） | E1 | `scripts/verify-build-parity.ps1`（bat/sh 直接编译清单 14 项逐项一致、`-lpthread` 在场、host/c 无未编入 `.c`）+ Windows 侧 `scripts/build.bat` SUCCESS、`run-tests` 50/50 | `http_server.c` 此前只进 `build.bat`、`vm.c` 帧池锁在 POSIX 侧缺 `pthread.h`，故 templates/linux-x64 在 `2e5cbf8` 红在 Build the VM；本机只跑 Windows 看不见 | POSIX 真编译由 templates 作业每轮证明；清单再变时该门禁先红 |
+| CORE-009 | 调用深度上限：栈溢出报可捕获错误而非静默错误值 | E1 | `host/c/vm.c` `do_call` 在 `callStackSize >= 2000` 时抛 `call stack depth exceeded`；`tests/regression/a2-circular-dependency` 互递归由「返回空值、退出 0」变为 `Uncaught exception: call stack depth exceeded`、exit=1，`scripts/run-tests.bat` 50/50 |
 
 ## 4. 标准库（TLL 侧，无新增 C）
 

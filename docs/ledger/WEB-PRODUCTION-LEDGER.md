@@ -106,7 +106,8 @@
 | WEB-031 | 8 并发下服务器不得静默退出 | 并发请求期间进程消失即失败；stderr 必须留下崩溃或退出痕迹 | WEB-016 | E1 | P0 | M3 | `docs/study/probes/h1_http_concurrency.ps1`：修复前两核 4 次里死 2 次（上游 2e5cbf8 原版 3 次里死 1 次，bad=7、stderr 无异常行）；按 WEB-032 关掉「一个 VM 多线程」后两核 6 次×5 轮全存活、bad=0 |
 | WEB-032 | 一个 VM 只被一个线程触碰（串行模式单工作线程；无共用 VM 回退） | 串行模式启动行报 workers=1；`TLL_HTTP_VM_PER_WORKER=1` 下建不出自用 VM 的 worker 拒绝服务而非借用创建者 VM | WEB-016 | E1 | P0 | M3 | `host/c/http_server.c`（worker_count 只在 vm-per-worker 用 TLL_HTTP_WORKERS、hs_worker_run 失败即早退）+ 规范 §6.7；两核压力 6 次×5 轮 bad=0、http-core 33/33 |
 
-| WEB-033 | vm-per-worker 冷启动 8 并发下整进程仍会消失 | 8 路并发首次请求全部成功；任一连接被掐断即失败，须能定位到崩溃点或退出码 | WEB-031 | E0 | P0 | M3 | CI run 38e0457 首次尝试：vm-per-worker 8 并发 `bad=8/8` 全部 `<<connection dropped>>`（同一提交重试后 33/33）；本机两核 6 次×5 轮未复现 |
+| WEB-033 | vm-per-worker 8 并发下整进程因堆损坏消失 | 8 路并发首轮与持续轮次均无连接被掐断；进程退出码不得为 0xC0000374/0xC0000005 | WEB-031 | E1 | P0 | M3 | gdb（`map_get` 收到非法 map 指针）+ 自建 malloc 追踪器（`docs/study/probes/heap_probe`）定位三处根因：① `tll_vm_invoke` 未为 closureEnv 增加引用而 `free_frame` 无条件 decref，每次 invoke 白扣一次引用；② program 常量池字符串被多 VM 共享而 refCount 非原子（改 `TLL_RC_INC/DEC` 原子宏，value.c 9 处 + vm.c 5 处）；③ 帧/VM/寄存器 calloc 失败未检查，失败路径写穿 NULL。修复后两核 8 客户端连跑 1070 轮 × 8 客户端（150×3 + 120 + 200×2 + 100）无死亡无空响应，集成 11/11、http-core 33/33 |
+| WEB-034 | 请求级对象在处理结束后归还 | 同一进程连续处理 N 个请求后 req map 与 resp map 引用归零，不依赖进程重启回收 | WEB-033 | E1 | P1 | M3 | `host/c/http_server.c` `hs_handle_conn`：`tll_vm_invoke` 的返回值是调用方额外持有的一份引用，旧代码既不释放 resp 也不释放 req_map，每请求泄漏一张请求 map（含 headers 数组与全部字符串）与整个响应 map；现改为 respond 之后 `tll_value_free(resp)` + `tll_value_free(req_map)`，集成 11/11、http-core 33/33、2×200 轮 8 并发无死亡 |
 ## 4. 依赖图
 
     WEB-002 ──► WEB-004 ──► WEB-005
