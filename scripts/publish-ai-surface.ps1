@@ -147,11 +147,20 @@ $bad = 0
 foreach ($t in $targets) {
     $localHash = (Get-FileHash -LiteralPath $t.Local -Algorithm SHA256).Hash.ToLowerInvariant()
     $localBytes = [System.IO.File]::ReadAllBytes($t.Local)
-    try {
-        $r = Invoke-WebRequest -Uri $t.Url -Headers @{ 'Accept-Encoding' = 'identity'; 'Cache-Control' = 'no-cache' } -TimeoutSec 20 -UseBasicParsing -ErrorAction Stop
-    } catch {
-        Write-Host ("  FAIL  {0,-38} {1}" -f $t.Url.Replace("https://$SiteHost", ''), $_.Exception.Message) -ForegroundColor Red; $bad++; continue
+    $r = $null
+    for ($try = 1; $try -le 3; $try++) {
+        try {
+            $r = Invoke-WebRequest -Uri $t.Url -Headers @{ 'Accept-Encoding' = 'identity'; 'Cache-Control' = 'no-cache' } -TimeoutSec 20 -UseBasicParsing -ErrorAction Stop
+            break
+        } catch {
+            # 只对网络/TLS 抖动重试；拿到响应就不重试，避免掩盖真实内容差异
+            if ($try -eq 3) {
+                Write-Host ("  FAIL  {0,-38} {1}" -f $t.Url.Replace("https://$SiteHost", ''), $_.Exception.Message) -ForegroundColor Red
+                $bad++
+            } else { Start-Sleep -Seconds 2 }
+        }
     }
+    if ($null -eq $r) { continue }
     $body = $null
     if ($r.Content -is [byte[]]) { $body = [byte[]]$r.Content }
     else { $body = [System.Text.Encoding]::UTF8.GetBytes([string]$r.Content) }
