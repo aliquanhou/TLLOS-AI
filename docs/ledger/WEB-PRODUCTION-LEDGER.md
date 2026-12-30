@@ -51,10 +51,10 @@
 | WEB-001 | keep-alive 与连接复用 | 同一 socket 连发 3 个请求均 200 且 `Connection: keep-alive`（含 1 个 HEAD）；显式 `Connection: close` 后连接被关闭；HTTP/1.0 无 Connection 头默认 close | — | E1 | P0 | M0 | `tests/integration/http-protocol` |
 | WEB-002 | HEAD 语义（复用 GET + 不发 body） | `HEAD /api/ping` → 200、body 0 字节、`Content-Length` 与 GET 一致；`HEAD /index.html` 同且长度为文件大小 | — | E1 | P0 | M0 | `tests/integration/http-protocol` |
 | WEB-003 | 405 `Allow` 按真实注册方法生成 + 尾斜杠归一 | POST 仅注册 GET 的路径 → `Allow: GET, HEAD`（HEAD 由 GET 隐含）；`GET /ping/` 与 `/ping` 等价返回 200 | — | E1 | P0 | M0 | `tests/integration/http-methods`：逐方法断言 `Allow`、尾斜杠归一、路径参数 |
-| WEB-004 | `ETag` / `Last-Modified` / 304 | 二次 GET 带 `If-None-Match` → 304 无 body；静态文件带 `Last-Modified` | WEB-002 | E0 | P0 | M0 | HTTP-014 |
-| WEB-005 | `Range` / 206 单段 | `Range: bytes=0-2` → 206 + 3 字节 + `Content-Range`；越界 → 416 | WEB-004 | E0 | P0 | M0 | HTTP-014 |
+| WEB-004 | `ETag` / `Last-Modified` / 304 | 二次 GET 带 `If-None-Match` → 304 无 body；静态文件带 `Last-Modified` | WEB-002 | E1 | P0 | M0 | `tests/integration/http-cache`：ETag 格式、Last-Modified、304 无 body、`*` 通配 |
+| WEB-005 | `Range` / 206 单段 | `Range: bytes=0-2` → 206 + 3 字节 + `Content-Range`；越界 → 416 | WEB-004 | E1 | P0 | M0 | `tests/integration/http-cache`：闭合段/开放段/后缀段/越界 416 |
 | WEB-006 | `OPTIONS` 预检与 CORS 白名单 | 预检 → 204 + 白名单 `ACAO`；不在白名单的 Origin 不回 `ACAO` | — | E1 | P0 | M0 | `tests/integration/http-methods`：预检 204/ACAO/ACAM/ACAH、外来 Origin 无 ACAO、真实请求同规则、未知路径 404 |
-| WEB-007 | 访问日志 + `X-Request-Id` | 每请求一行（方法/路径/状态/字节/耗时）；响应头含回显或新生成的 `X-Request-Id` | — | E0 | P0 | M0 | HTTP-021 |
+| WEB-007 | 访问日志 + `X-Request-Id` | 每请求一行（方法/路径/状态/字节/耗时）；响应头含回显或新生成的 `X-Request-Id` | — | E1 | P0 | M0 | `tests/integration/http-cache`：stderr 逐行断言 200/304/206/416 + id 生成与回显 |
 | WEB-008 | 错误页不泄漏内部信息 | handler 抛异常对外只回通用 500 文案，异常文本只进日志 | WEB-007 | E1 | P0 | M0 | `tests/integration/http-static`：body 断言不含异常文本 + stderr 断言含 `[httpd] 500 /api/boom` |
 
 ### B 会话与表单（M1，全部 P0）

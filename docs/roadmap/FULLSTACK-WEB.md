@@ -505,13 +505,13 @@ Observed output (Windows, `v0.2.2` + this commit's ledger):
 | 2 | `HEAD /index.html` | **FIXED 2026-12-30**: now headers only | headers only | HTTP-011 |
 | 3 | second request on one socket | **FIXED 2026-12-30**: now `keep-alive`, reuse works | keep-alive + reuse | HTTP-012 |
 | 4 | `OPTIONS /api/ping` + `Origin` | **FIXED 2026-12-30**: now 204 + allow-listed `ACAO`/`ACAM` | 204 + CORS headers | HTTP-013 |
-| 5 | `If-None-Match: "abc"` | 200, no `ETag` | 304 | HTTP-014 |
-| 6 | `Range: bytes=0-2` | 200, all 12 bytes, no `Accept-Ranges` | 206, 3 bytes | HTTP-014 |
+| 5 | `If-None-Match` | **FIXED 2026-12-30**: now `ETag` + `Last-Modified` on every static response, matching tag -> 304 no body | 304 | HTTP-014 |
+| 6 | `Range: bytes=0-2` | **FIXED 2026-12-30**: now 206, 3 bytes, `Content-Range: bytes 0-2/12`; past-the-end -> 416 | 206, 3 bytes | HTTP-014 |
 | 7 | missing `Host` on HTTP/1.1 | 400 | 400 (correct) | — |
 | 8 | `POST /api/ping` | **FIXED 2026-12-30**: now `Allow: GET, HEAD` from the route table | `Allow` lists registered methods only | HTTP-018 |
 | 9 | `GET /api/ping/` | **FIXED 2026-12-30**: now 200, same handler | 200 (trailing slash normalised) | HTTP-018 |
 | 10 | 1 req vs 8 concurrent, handler sleeps 100 ms | 110 ms vs 919 ms (**8.4x**, re-measured 2026-12-30 after the keep-alive change) | ~1x | HTTP-010 |
-| 11 | `HEAD` on a static asset after the fix | headers only, file size | headers only | HTTP-011 |
+| 11 | per-request log + `X-Request-Id` | **FIXED 2026-12-30**: one stderr line per request (`[http] GET /a.txt 200 36 0ms id=...`), header generated or echoed | one line per request | HTTP-021 |
 
 Code-level absences (whole-repo grep, zero hits): `cookie` / `Set-Cookie` /
 `session` (HTTP-016), `urlencoded` / `multipart` / `parseForm` (HTTP-017),
@@ -521,7 +521,7 @@ log (HTTP-021), template engine (DATA-003), web-site template (EXT-002).
 
 Structural limits that are not bugs but block parity with PHP:
 
-Rows 1-3 are closed by `tests/integration/http-protocol` (WEB-001 / WEB-002); rows 4, 8 and 9 are closed by `tests/integration/http-methods` (WEB-003 / WEB-006), which asserts the `Allow` list method by method, the trailing-slash fallback, and the CORS preflight/allow-list: one `http_serve_one` now serves request after request on the same socket, HEAD is routed as GET and its body is suppressed at send time, and HTTP/1.0 still defaults to close.
+Rows 1-3 are closed by `tests/integration/http-protocol` (WEB-001 / WEB-002); rows 4, 8 and 9 are closed by `tests/integration/http-methods` (WEB-003 / WEB-006); rows 5, 6 and 11 are closed by `tests/integration/http-cache` (WEB-004 / WEB-005 / WEB-007), which asserts validators, 304 without a body, single ranges (closed, open, suffix), 416 with `bytes */size`, and one log line per request: one `http_serve_one` now serves request after request on the same socket, HEAD is routed as GET and its body is suppressed at send time, and HTTP/1.0 still defaults to close.
 
 - **Concurrency is 1.** `WORKER_POOL_SIZE = 8`, but every `tll_vm_invoke` runs
   inside the global `g_vm_lock`, so a 100 ms handler delays all other requests

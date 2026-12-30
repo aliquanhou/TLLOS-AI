@@ -124,14 +124,22 @@ try {
     Write-Output ("OPTIONS /api/ping     -> " + (Get-Status $h.head) + "  ACAO='$acao'  [WEB-006 " + $(if ($optOk) { "OK" } else { "GAP" }) + "]")
 
     # 5. conditional request
-    $inm = Send-Raw ("GET /index.html HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + "If-None-Match: `"abc`"" + $CRLF + $CRLF)
+    $base = Send-Raw ("GET /index.html HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + $CRLF)
+    $etag = Get-Header ((Split-Head $base).head) 'ETag'
+    $lm = Get-Header ((Split-Head $base).head) 'Last-Modified'
+    $inm = Send-Raw ("GET /index.html HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + "If-None-Match: $etag" + $CRLF + $CRLF)
     $h = Split-Head $inm
-    Write-Output ("If-None-Match         -> " + (Get-Status $h.head) + "  ETag='" + (Get-Header $h.head 'ETag') + "'  [gap HTTP-014: expected 304]")
+    $condOk = ($etag -ne '') -and ($lm -ne '') -and ((Get-Status $h.head) -match " 304 ") -and ($h.body.Length -eq 0)
+    Write-Output ("If-None-Match         -> " + (Get-Status $h.head) + "  ETag='$etag'  Last-Modified='$lm'  [WEB-004 " + $(if ($condOk) { "OK" } else { "GAP" }) + "]")
 
     # 6. Range
     $rng = Send-Raw ("GET /index.html HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + "Range: bytes=0-2" + $CRLF + $CRLF)
     $h = Split-Head $rng
-    Write-Output ("Range: bytes=0-2      -> " + (Get-Status $h.head) + "  bodyBytes=" + $h.body.Length + "  Accept-Ranges='" + (Get-Header $h.head 'Accept-Ranges') + "'  [gap HTTP-014: expected 206 of 3 bytes]")
+    $cr = Get-Header $h.head 'Content-Range'
+    $rngOk = ((Get-Status $h.head) -match " 206 ") -and ($h.body.Length -eq 3) -and ($cr -ne '')
+    $past = Send-Raw ("GET /index.html HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + "Range: bytes=999-" + $CRLF + $CRLF)
+    $pastOk = (Get-Status ((Split-Head $past).head)) -match " 416 "
+    Write-Output ("Range: bytes=0-2      -> " + (Get-Status $h.head) + "  bodyBytes=" + $h.body.Length + "  Content-Range='$cr'  [WEB-005 " + $(if ($rngOk -and $pastOk) { "OK" } else { "GAP" }) + "]")
 
     # 7. missing Host
     $noHost = Send-Raw ("GET /api/ping HTTP/1.1" + $CRLF + $CRLF)

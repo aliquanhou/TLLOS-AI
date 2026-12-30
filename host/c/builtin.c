@@ -354,9 +354,10 @@ static int http_send_all(SOCKET fd, const char *data, size_t length) {
 /* Move file bytes out as the response body. The TLL layer decides which file
    is legal to serve; this layer only moves bytes and must stay binary safe
    (static assets are not text and may contain NUL). */
-static int http_send_file_body(SOCKET fd, const char *path, size_t expected) {
+static int http_send_file_body(SOCKET fd, const char *path, long long offset, size_t expected) {
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
+    if (offset > 0 && fseek(f, (long)offset, SEEK_SET) != 0) { fclose(f); return 0; }
     char chunk[65536];
     size_t sent_total = 0;
     int ok = 1;
@@ -370,6 +371,142 @@ static int http_send_file_body(SOCKET fd, const char *path, size_t expected) {
     }
     fclose(f);
     return ok;
+}
+
+/* --- WEB-004 / WEB-005 / WEB-007: conditional requests, byte ranges, request
+   log and X-Request-Id. Protocol mechanics live here because only this layer
+   can stat a file and stream part of it; the policy of which file is legal
+   stays in TLL (stdlib/httpd.tll). --- */
+
+/* First value of a request header, matched case-insensitively. NULL if absent.
+   Request header names arrive spelled however the client chose to spell them. */
+static const char *http_header_get(TLLValue headers, const char *name) {
+    if (headers.type != TLL_MAP || !name) return NULL;
+    for (int b = 0; b < headers.as.map->bucketCount; b++) {
+        TLLMapEntry *e = headers.as.map->buckets[b];
+        while (e) {
+            if (e->key && e->value.type == TLL_STRING && http_ascii_case_equal(e->key, name))
+                return e->value.as.string;
+            e = e->next;
+        }
+    }
+    return NULL;
+}
+
+/* RFC 9110 HTTP-date in GMT, e.g. "Tue, 29 Dec 2026 10:00:00 GMT". */
+static void http_httpdate(long long unix_secs, char *out, size_t cap) {
+    time_t t = (time_t)unix_secs;
+    struct tm tm_utc;
+#ifdef _WIN32
+    gmtime_s(&tm_utc, &t);
+#else
+    gmtime_r(&t, &tm_utc);
+#endif
+    if (strftime(out, cap, "%a, %d %b %Y %H:%M:%S GMT", &tm_utc) == 0 && cap > 0) out[0] = '\0';
+}
+
+/* Weak comparison of an If-None-Match header against one entity tag.
+   Accepts "*", a comma separated list, and the W/ prefix on either side. */
+static int http_etag_matches(const char *header, const char *etag) {
+    if (!header || !etag) return 0;
+    const char *p = header;
+    while (*p) {
+        while (*p == ' ' || *p == ',' || *p == '\t') p++;
+        if (*p == '\0') break;
+        if (*p == '*') return 1;
+        char token[128];
+        size_t n = 0;
+        while (*p && *p != ',' && n + 1 < sizeof(token)) token[n++] = *p++;
+        token[n] = '\0';
+        char *value = token;
+        while (*value == ' ' || *value == '\t') value++;
+        size_t len = strlen(value);
+        while (len > 0 && (value[len - 1] == ' ' || value[len - 1] == '\t')) value[--len] = '\0';
+        if (len >= 2 && (value[0] == 'W' || value[0] == 'w') && value[1] == '/') value += 2;
+        char *etag_value = (char *)etag;
+        if (strncmp(etag_value, "W/", 2) == 0) etag_value += 2;
+        if (strcmp(value, etag_value) == 0) return 1;
+    }
+    return 0;
+}
+
+/* Parse one byte range. Returns 1 when a single satisfiable range was parsed;
+   0 when the header is absent or unintelligible (the full body is then correct);
+   -1 when the range cannot be satisfied (416). */
+static int http_parse_range(const char *header, long long size,
+                            long long *start, long long *end_out) {
+    if (!header || !start || !end_out) return 0;
+    while (*header == ' ') header++;
+    if (strncmp(header, "bytes=", 6) != 0) return 0;
+    const char *spec = header + 6;
+    if (strchr(spec, ',') != NULL) return 0;  /* multi-range: refuse, send full */
+    while (*spec == ' ') spec++;
+    char digits_a[32] = "";
+    char digits_b[32] = "";
+    size_t a_len = 0, b_len = 0;
+    while (*spec >= '0' && *spec <= '9' && a_len + 1 < sizeof(digits_a)) digits_a[a_len++] = *spec++;
+    if (*spec != '-') return 0;
+    spec++;
+    while (*spec >= '0' && *spec <= '9' && b_len + 1 < sizeof(digits_b)) digits_b[b_len++] = *spec++;
+    if (size <= 0) return -1;
+    if (a_len == 0 && b_len == 0) return 0;
+    if (a_len == 0) {
+        /* "-N": the last N bytes. */
+        long long n = (long long)strtoll(digits_b, NULL, 10);
+        if (n <= 0) return -1;
+        if (n > size) n = size;
+        *start = size - n;
+        *end_out = size - 1;
+        return 1;
+    }
+    long long a = (long long)strtoll(digits_a, NULL, 10);
+    long long b = (b_len > 0) ? (long long)strtoll(digits_b, NULL, 10) : (size - 1);
+    if (a >= size || a < 0) return -1;
+    if (b >= size) b = size - 1;
+    if (b < a) return 0;
+    *start = a;
+    *end_out = b;
+    return 1;
+}
+
+static long long http_now_ms(void) {
+#ifdef _WIN32
+    return (long long)GetTickCount64();
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000LL + (long long)(ts.tv_nsec / 1000000L);
+#endif
+}
+
+/* WEB-007: one id per request, echoed back so a client can correlate a
+   complaint with the log line the operator is reading. */
+static unsigned long long g_http_request_seq = 0;
+
+static void http_next_request_id(char *out, size_t cap) {
+#ifdef _WIN32
+    unsigned long long seq = (unsigned long long)InterlockedIncrement64((volatile LONG64 *)&g_http_request_seq);
+    DWORD tick = GetTickCount();
+#else
+    unsigned long long seq = __sync_add_and_fetch(&g_http_request_seq, 1);
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    unsigned long tick = (unsigned)ts.tv_sec;
+#endif
+    snprintf(out, cap, "%08lx%08llx", (unsigned long)tick, seq);
+}
+
+/* WEB-007: one line per request. stderr is unbuffered, so the line survives a
+   kill -9 that would truncate a buffered stdout log. */
+static int http_log_request(const char *method, const char *path, int status,
+                            size_t bytes, long long started_ms, const char *id) {
+    long long took = http_now_ms() - started_ms;
+    if (took < 0) took = 0;
+    fprintf(stderr, "[http] %s %s %d %zu %lldms id=%s\n",
+            method && method[0] ? method : "-", path && path[0] ? path : "-",
+            status, bytes, took, id ? id : "-");
+    fflush(stderr);
+    return 0;
 }
 
 #define HTTP_MAX_HEADER_BYTES (64u * 1024u)
@@ -546,6 +683,7 @@ static int http_request_wants_keep_alive(const char *request, const char *line_e
    the caller, never by this function. */
 static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
     int keep_alive = 0;
+    long long started_ms = http_now_ms();
 
     /* Read one bounded HTTP/1.x request. Pipelined requests are still refused
        rather than ambiguously interpreted; chunked transfer coding is not
@@ -658,7 +796,7 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
     if (!request_line_valid) {
         http_send_simple_error(client_fd, target_too_long ? 414 : 400);
         free(req_buf);
-        return 0;
+        return http_log_request("-", "-", target_too_long ? 414 : 400, 0, started_ms, NULL);
     }
     /* Parse path and query. Neither is truncated: the target already fits
        HTTP_MAX_TARGET_BYTES, and both parts are subslices of it. */
@@ -807,6 +945,7 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
     if (status == 201) reason = "Created";
     else if (status == 202) reason = "Accepted";
     else if (status == 204) reason = "No Content";
+    else if (status == 206) reason = "Partial Content";
     else if (status == 301) reason = "Moved Permanently";
     else if (status == 302) reason = "Found";
     else if (status == 304) reason = "Not Modified";
@@ -818,6 +957,7 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
     else if (status == 409) reason = "Conflict";
     else if (status == 413) reason = "Content Too Large";
     else if (status == 415) reason = "Unsupported Media Type";
+    else if (status == 416) reason = "Range Not Satisfiable";
     else if (status == 422) reason = "Unprocessable Content";
     else if (status == 429) reason = "Too Many Requests";
     else if (status == 500) reason = "Internal Server Error";
@@ -826,31 +966,91 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
 
     size_t body_len = strlen(body);
     long long file_size = 0;
+    long long file_mtime = 0;
+    char file_etag[80] = "";
+    long long send_offset = 0;
+    char extra_headers[768];
+    extra_headers[0] = '\0';
+    char request_id[48];
+    request_id[0] = '\0';
     if (file_path) {
         /* Defense in depth: the TLL layer resolves and validates the path, but a
            traversal segment must never reach the filesystem from here either. */
         if (strstr(file_path, "..") != NULL) {
             http_send_simple_error(client_fd, 500);
             free(req_buf);
-            return 0;
+            return http_log_request(method, path, 500, 0, started_ms, NULL);
         }
         FILE *probe = fopen(file_path, "rb");
         if (!probe) {
             http_send_simple_error(client_fd, 404);
             free(req_buf);
-            return 0;
+            return http_log_request(method, path, 404, 0, started_ms, NULL);
         }
         if (fseek(probe, 0, SEEK_END) == 0) file_size = (long long)ftell(probe);
         fclose(probe);
         if (file_size < 0) {
             http_send_simple_error(client_fd, 500);
             free(req_buf);
-            return 0;
+            return http_log_request(method, path, 500, 0, started_ms, NULL);
         }
         body_len = (size_t)file_size;
+        struct stat file_st;
+        if (stat(file_path, &file_st) == 0) file_mtime = (long long)file_st.st_mtime;
+        snprintf(file_etag, sizeof(file_etag), "\"%llx-%llx\"", file_size, file_mtime);
     }
 
-    size_t capacity = (file_path ? 0 : body_len) + strlen(content_type) + 512;
+    /* WEB-007: one request id per response. A client that already sent one gets
+       it echoed, so a report and a log line can be joined on the same value. */
+    {
+        const char *given = http_header_get(headersMap, "X-Request-Id");
+        if (given && given[0] && strlen(given) < sizeof(request_id) - 1 &&
+            http_header_value_valid(given)) {
+            snprintf(request_id, sizeof(request_id), "%s", given);
+        } else {
+            http_next_request_id(request_id, sizeof(request_id));
+        }
+    }
+
+    if (file_path) {
+        char last_modified[64];
+        http_httpdate(file_mtime, last_modified, sizeof(last_modified));
+        /* WEB-004: a matching entity tag is answered before any body is sent. */
+        const char *if_none_match = http_header_get(headersMap, "If-None-Match");
+        if (status == 200 && if_none_match && file_etag[0] && http_etag_matches(if_none_match, file_etag)) {
+            status = 304;
+            reason = "Not Modified";
+            body_len = 0;
+        } else if (status == 200) {
+            /* WEB-005: a single byte range, or 416 when it starts past the end. */
+            long long range_start = 0, range_end = 0;
+            int range = http_parse_range(http_header_get(headersMap, "Range"), file_size,
+                                         &range_start, &range_end);
+            if (range == 1) {
+                status = 206;
+                reason = "Partial Content";
+                send_offset = range_start;
+                body_len = (size_t)(range_end - range_start + 1);
+                snprintf(extra_headers, sizeof(extra_headers),
+                         "Content-Range: bytes %lld-%lld/%lld\r\n", range_start, range_end, file_size);
+            } else if (range < 0) {
+                status = 416;
+                reason = "Range Not Satisfiable";
+                body_len = 0;
+                snprintf(extra_headers, sizeof(extra_headers), "Content-Range: bytes */%lld\r\n", file_size);
+            }
+        }
+        {
+            size_t used_extra = strlen(extra_headers);
+            snprintf(extra_headers + used_extra, sizeof(extra_headers) - used_extra,
+                     "Accept-Ranges: bytes\r\nETag: %s\r\nLast-Modified: %s\r\nX-Request-Id: %s\r\n",
+                     file_etag, last_modified, request_id);
+        }
+    } else {
+        snprintf(extra_headers, sizeof(extra_headers), "X-Request-Id: %s\r\n", request_id);
+    }
+
+    size_t capacity = (file_path ? 0 : body_len) + strlen(content_type) + strlen(extra_headers) + 512;
     if (respHeaders.type == TLL_MAP) {
         for (int b = 0; b < respHeaders.as.map->bucketCount; b++) {
             TLLMapEntry *e = respHeaders.as.map->buckets[b];
@@ -874,9 +1074,9 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
         char *resp_buf = (char *)malloc(capacity);
         if (resp_buf) {
             int hdr_len = snprintf(resp_buf, capacity,
-                "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: %s\r\n",
+                "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: %s\r\n%s",
                 status, reason, content_type, body_len,
-                keep_alive ? "keep-alive" : "close");
+                keep_alive ? "keep-alive" : "close", extra_headers);
             int valid = hdr_len > 0 && (size_t)hdr_len < capacity;
             size_t used = (size_t)hdr_len;
             if (valid && !http_append_app_headers(resp_buf, capacity, &used, respHeaders)) valid = 0;
@@ -893,8 +1093,8 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
                        sees an incomplete response instead of a wrong body. */
                     http_send_all(client_fd, resp_buf, (size_t)hdr_len);
                     /* WEB-002: a HEAD response carries the headers a GET would
-                       carry, and no body. */
-                    if (!is_head) http_send_file_body(client_fd, file_path, body_len);
+                       carry, and no body. WEB-005: a 206 sends only its slice. */
+                    if (!is_head) http_send_file_body(client_fd, file_path, send_offset, body_len);
                 } else if (is_head) {
                     http_send_all(client_fd, resp_buf, (size_t)hdr_len);
                 } else if (body_len <= capacity - (size_t)hdr_len) {
@@ -911,6 +1111,7 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
             free(resp_buf);
         }
     }
+    http_log_request(method, path, status, body_len, started_ms, request_id);
     free(req_buf);
     return keep_alive;
 }
