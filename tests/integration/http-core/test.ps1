@@ -34,6 +34,18 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
     }
 }
 
+# The access log is the thing spec 8 defines, so "was it logged?" must count
+# access-log lines, not raw stderr bytes. Raw length also moves when the server's
+# own banner lands after the port opens (measured on a 2-core runner: the file
+# grew while nothing had been requested). Counting '[http] ' lines keeps the
+# claim exact - a line for the idle connection still fails the check - and the
+# detail now names whatever did appear.
+function Get-AccessLog([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return @() }
+    return @(Get-Content -LiteralPath $Path -ErrorAction SilentlyContinue |
+        Where-Object { $_ -match '^\[http\] ' })
+}
+
 # --- server lifecycle -------------------------------------------------------
 $script:Server = $null
 $script:Port = 18400
@@ -218,7 +230,7 @@ try {
     Start-Srv @{ TLL_HTTP_READ_TIMEOUT_MS = '600' } | Out-Null
 
     # 2.4: an idle connection is closed silently, with no bytes and no log line.
-    $before = (Get-Content -LiteralPath $script:Server.Err -Raw)
+    $before = Get-AccessLog $script:Server.Err
     $c = [Net.Sockets.TcpClient]::new(); $c.Connect('127.0.0.1', $script:Server.Port); $s = $c.GetStream()
     $s.ReadTimeout = 4000
     $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -227,9 +239,10 @@ try {
     $sw.Stop()
     $c.Close()
     Start-Sleep -Milliseconds 200
-    $after = (Get-Content -LiteralPath $script:Server.Err -Raw)
+    $after = Get-AccessLog $script:Server.Err
     Check 'spec 2.4 idle close sends no bytes' ($n -eq 0 -or $n -eq -1)
-    Check 'spec 2.4 idle close is logged as nothing' ($after.Length -eq $before.Length)
+    $extra = @($after | Select-Object -Skip $before.Count)
+    Check 'spec 2.4 idle close is logged as nothing' ($after.Count -eq $before.Count) ("(access-log lines before=$($before.Count) after=$($after.Count) extra='$($extra -join ' | ')')")
     Check 'spec 2.5 idle close happens near the timeout' ($sw.ElapsedMilliseconds -ge 400 -and $sw.ElapsedMilliseconds -le 3000)
 
     # 2.6: a partial header block then silence answers 408.
