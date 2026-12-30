@@ -406,6 +406,54 @@ try {
 }
 finally { Stop-Srv }
 
+# --- spec 6.9 100 concurrent connections ----------------------------------
+# The 8-way round above measures overlap; this one measures whether the pool
+# survives a burst. WEB-016's second half is "100 concurrent, zero 5xx" and no
+# suite issued that many connections at once, so a queue or VM-init bug under
+# load could not show up anywhere. Connections stay under HS_QUEUE_LIMIT, so
+# nothing here is allowed to answer 503.
+try {
+    Start-Srv @{ TLL_HTTP_WORKERS = '8'; TLL_HTTP_VM_PER_WORKER = '1' } | Out-Null
+    $port = $script:Server.Port
+    $raw = [Text.Encoding]::ASCII.GetBytes("GET /ok HTTP/1.1$CRLF" + "Host: h$CRLF" + "Connection: close$CRLF$CRLF")
+    $clients = @()
+    foreach ($i in 1..100) {
+        $c = [Net.Sockets.TcpClient]::new()
+        $c.Connect('127.0.0.1', $port)
+        $clients += $c
+    }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($c in $clients) {
+        $s = $c.GetStream(); $s.Write($raw, 0, $raw.Length); $s.Flush()
+    }
+    $bad = 0; $fivexx = 0; $first = ''
+    $codes = @{}
+    foreach ($c in $clients) {
+        $s = $c.GetStream(); $s.ReadTimeout = 60000
+        $ms = [IO.MemoryStream]::new(); $buf = New-Object byte[] 4096
+        try { while (($n = $s.Read($buf, 0, $buf.Length)) -gt 0) { $ms.Write($buf, 0, $n) } }
+        catch { $bad++; $c.Close(); continue }
+        $text = [Text.Encoding]::UTF8.GetString($ms.ToArray())
+        $c.Close()
+        if ($text -match '^HTTP/1\.1 (\d{3})') {
+            $code = $Matches[1]
+            $codes[$code] = 1 + [int]$codes[$code]
+            if ($code -ne '200') { $bad++; if ($code -match '^5') { $fivexx++ }; if (-not $first) { $first = $code } }
+        } else {
+            $bad++
+            if (-not $first) { $first = '<no status line>' }
+        }
+    }
+    $sw.Stop()
+    $summary = (($codes.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name)x$($_.Value)" }) -join ' ')
+    Check 'spec 6.9 100 concurrent connections all answer 200' ($bad -eq 0) "bad=$bad/100 first=$first codes=[$summary] $($sw.ElapsedMilliseconds)ms"
+    Check 'spec 6.9 100 concurrent connections answer zero 5xx' ($fivexx -eq 0) "5xx=$fivexx codes=[$summary]"
+    Check 'spec 6.9 the server is still serving after the burst' (-not $script:Server.Process.HasExited) ("exited=" + $script:Server.Process.HasExited)
+    $after = Get-Req '/ok'
+    Check 'spec 6.9 a request right after the burst still answers 200' ($after.Status -eq 200 -and $after.Body -eq 'ok') "status=$($after.Status) body='$($after.Body)'"
+}
+finally { Stop-Srv }
+
 # --- spec 7 graceful shutdown ---------------------------------------------
 try {
     Start-Srv @{ TLL_HTTP_SHUTDOWN_TOKEN = 'tok-123' } | Out-Null
