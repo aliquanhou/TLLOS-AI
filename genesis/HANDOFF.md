@@ -1,5 +1,7 @@
 # 接手须知：五分钟接手 TLL OS 火种链
 
+> 版本 1.0.0 · 条款 49 条 · 用例 20 正 / 8 负
+
 这份文档写给**任何**拿到本仓库源码的人，不写给原作者。读完应当能在 10 分钟内跑出 `VERIFY: GREEN`，然后按台账的下一步队列继续干活，不需要问任何人。
 
 ---
@@ -39,6 +41,25 @@ pwsh -NoProfile -File genesis\verify.ps1
 只跑台账：`pwsh -NoProfile -File genesis\scripts\ledger.ps1 -Check`
 重建台账视图：`pwsh -NoProfile -File genesis\scripts\ledger.ps1 -Build`
 
+### 发布一个版本：`release.ps1`
+
+`verify.ps1` 回答"现在对不对"，`release.ps1` 回答"能不能叫一个干净版本"：
+
+```powershell
+pwsh -NoProfile -File genesis\release.ps1
+```
+
+| 门 | 查什么 | 红了说明 |
+|---|---|---|
+| R1 verify | `verify.ps1` 必须 GREEN | 主营业务没绿就发版 |
+| R2 version | `genesis/VERSION`、规范首行、HANDOFF 首行的版本与三个数字（条款 / 正例 / 负例）全部等于磁盘实况 | 文档数字过期——这算红，不算注释 |
+| R3 rerun | 20 个用例各编译两次，逐例字节相同，并把哈希写进报告 | 生成不稳定 |
+| R4 closure | 没有 OPEN 行；每条非 DONE 行的 `doc` 列以**真实存在的路径**开头 | 有活没干完却发版，或 defer 没落到文件 |
+
+`release.ps1` 会生成 `genesis/RELEASE-<版本>.md`。**那个文件是产物，不许手改**，要更新就重跑脚本。
+
+台账 `doc` 列的约定：**必须以上述路径开头**（仓根相对或 `genesis/` 相对都行），后面可以跟 `§章节` 或括号备注。`ledger.ps1` 不查这一条，`release.ps1` 的 R4 查。
+
 ---
 
 ## 2. 目录地图
@@ -51,6 +72,9 @@ pwsh -NoProfile -File genesis\verify.ps1
 | `genesis/tests/expect/*.stdout` | 期望 stdout 的原始字节 | 同上，**不许拿实测输出回填** |
 | `genesis/seedc.exe` | 由上面构建的产物 | 不手改，不入库 |
 | `genesis/verify.ps1` | 全门禁入口（台账 + 双门 + 确定性） | 只加门，不删门 |
+| `genesis/release.ps1` | 发版门（verify + 版本行 + 全语料复跑 + 无 OPEN） | 只加门，不删门 |
+| `genesis/VERSION` | 当前版本号，与规范与 HANDOFF 首行的三个数字必须同源 | 改它必须同时改那两行 |
+| `genesis/BACKLOG-v1.x.md` | 故意不进 v1.0 的两项及其设计前置 | 加新条目先加在这里 |
 | `genesis/run-genesis.ps1` | 差分门与负例门 | 同上 |
 | `genesis/tests/NN_*.tll` | 正例语料，每例一个能力点 | 只增，编号递增 |
 | `genesis/tests/negative/*.tll` | 负例语料，越界必须被拒 | 只增 |

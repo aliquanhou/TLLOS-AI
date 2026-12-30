@@ -7,11 +7,11 @@
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 46 |
+| 登记总数 | 48 |
 | 已完成（DONE） | 40 |
-| 待做（OPEN） | 2 |
+| 待做（OPEN） | 0 |
 | 阻塞（BLOCKED） | 1 |
-| 未开工（PLANNED） | 3 |
+| 未开工（PLANNED） | 7 |
 
 状态词只有四个：`DONE` 有可复跑证据、`OPEN` 有判据和下一步、`BLOCKED` 写明谁挡的、`PLANNED` 写明等谁。
 
@@ -64,22 +64,24 @@
 
 | id | 条目 | 判据（机器可判） | 动作 | 依赖 |
 |---|---|---|---|---|
-| L-108 | from/import 多文件 | 两模块 import 后跨文件调用结果与参考相同 缺文件必须 error | 先解析 import 建立模块表再按文件序生成 循环依赖报错 | L-107 |
-| L-109 | 闭包与一等函数 | makeCounter 连续调用输出 1 2 3 与参考相同 | CLOSURE 42 与 GET_UPVALUE 43 与 SET_UPVALUE 44 与 BOX_LOCAL 45 | L-102 |
 
 ## 阻塞
 
 | id | 条目 | 判据 | 解锁动作 | 阻塞原因 |
 |---|---|---|---|---|
-| P-001 | Linux 与 macOS 复跑 | 三平台 verify.ps1 全绿 | 在 Linux 与 macOS 各跑一次并贴输出 | blocker 本机只有 Windows |
+| P-001 | Linux 与 macOS 复跑 | Linux 与 macOS 各跑一次 verify.ps1 输出 VERIFY GREEN | 借到 Linux 与 macOS 机器后按 HANDOFF 四步复跑 | genesis/LADDER.md §5 (blocker: 本机只有 Windows 无 Linux 与 macOS) |
 
 ## 未开工
 
 | id | 条目 | 判据 | 等待 | 依赖 |
 |---|---|---|---|---|
-| G-201 | stage1 自举不动点 | stage2 与 stage1 字节相同 | 待语言面能力齐备 | L-108 L-109 L-107 |
-| G-301 | TLL-2 类型检查可枚举 | 未推断站点可按文件白名单豁免 | 待 G2 完成后立项 | G-201 |
-| G-401 | 替换旧种子 | 新链两次自举字节相同且旧种子写入处置台账 | 待 G3 完成后执行 | G-301 |
+| L-108 | from/import 多文件 | v1.1 六正三负全绿且设计文档先落地 | 等 M-001 设计文档批准 | M-001 |
+| L-109 | 闭包与一等函数 | v1.2 五正两负全绿且设计文档先落地 | 等 M-002 设计文档批准 | M-002 |
+| G-201 | stage1 自举不动点 | seedc 产出的编译器能用自己重编自己 且二次产物字节相同 | 等 M-001 与 M-002 与 L-107 全部完成后立项 | - |
+| G-301 | TLL-2 类型检查可枚举 | 类型检查错误可按条款枚举 且每条有负例 | 待 G-201 完成后立项 | G-201 |
+| G-401 | 替换旧种子 | 仓库 compiler/compiler.tllbc 退役并留处置台账 | 待 G-301 完成后执行并写 RETIRED | G-301 |
+| M-001 | 模块与 import 设计 | docs/MODULES.md 落地且被 BACKLOG 引用 | 写模块索引与名字解析与初始化顺序与环检测 | - |
+| M-002 | 闭包与一等函数设计 | docs/CLOSURES.md 落地且 VM 证据复核 | 写 upvalue 捕获分析与 BOX_LOCAL 触发条件 | - |
 
 ## 记账规则
 

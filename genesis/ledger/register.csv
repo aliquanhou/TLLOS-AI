@@ -35,13 +35,15 @@ L-104,lang,for-in 与 arrays.range,DONE,for x in [10 20] 输出两行且与参�
 L-105,lang,字符串内置,DONE,strings.length 与 charAt 与 substring 三例与本语言期望一致,genesis\run-genesis.ps1 -> 16_strings 21 bytes exact / 17 pass 0 fail / reference agree,无,L-101,spec/TLL0-SPEC.md R-53 R-54 R-55 R-56
 L-106,lang,fs 读写,DONE,写读回环与缺失路径行为符合期望,genesis\run-genesis.ps1 -> 17_fs 38 bytes exact / 18 pass 0 fail / reference agree,无,L-101,spec/TLL0-SPEC.md R-57 R-58 R-59 R-60
 L-107,lang,全局变量与顶层 let,DONE,顶层 let 自增三次后函数内读到 3,genesis\run-genesis.ps1 -> 18_globals 12 bytes exact / 18 pass 0 fail / reference agree / verify.ps1 -> VERIFY GREEN,无 L-108 依赖本条已完成,L-101,spec/TLL0-SPEC.md R-61 R-62 R-63 R-64
-L-108,lang,from/import 多文件,OPEN,两模块 import 后跨文件调用结果与参考相同 缺文件必须 error,无,先解析 import 建立模块表再按文件序生成 循环依赖报错,L-107,tests/regression/nested_import
-L-109,lang,闭包与一等函数,OPEN,makeCounter 连续调用输出 1 2 3 与参考相同,无,CLOSURE 42 与 GET_UPVALUE 43 与 SET_UPVALUE 44 与 BOX_LOCAL 45,L-102,tests/scope/scope_05_closure.tll
+L-108,lang,from/import 多文件,PLANNED,v1.1 六正三负全绿且设计文档先落地,无,等 M-001 设计文档批准,M-001,genesis/BACKLOG-v1.x.md §M-001
+L-109,lang,闭包与一等函数,PLANNED,v1.2 五正两负全绿且设计文档先落地,无,等 M-002 设计文档批准,M-002,genesis/BACKLOG-v1.x.md §M-002
 L-110,lang,块级作用域消偏离,DONE,块内 let 遮蔽到 } 为止 块外不可见 且负例被拒,genesis\run-genesis.ps1 -> 20_scope 12 bytes exact / negative block_scope_leak rejected / reference differs 2 2 vs 2 1,无,L-101,spec/TLL0-SPEC.md R-72
 L-111,lang,&& 与 || 短路消偏离,DONE,右操作数在已决定结果的路径上不求值 结果仍是 bool,genesis\run-genesis.ps1 -> 19_logic 29 bytes exact / reference agree,无,L-101,spec/TLL0-SPEC.md R-70 R-71
 V-004,gate,证据锚点门,DONE,台账声明的 seedc.c sha256 前缀必须等于磁盘实际哈希,verify.ps1 -> MATCH S-001 与磁盘一致,新证据类型同时加入锚点解析,-,genesis/verify.ps1
 V-003,gate,语料扩到 20 正例与 5 负例,DONE,实得 20 正例与 8 负例 全绿 且负例全部登记条款,genesis\run-genesis.ps1 -> 20 pass 0 fail / 8 rejected 0 holes / spec 49 clauses all referenced,无,L-101,genesis/tests
-P-001,platform,Linux 与 macOS 复跑,BLOCKED,三平台 verify.ps1 全绿,无,在 Linux 与 macOS 各跑一次并贴输出,V-001,blocker 本机只有 Windows
-G-201,build,stage1 自举不动点,PLANNED,stage2 与 stage1 字节相同,无,待语言面能力齐备,L-108 L-109 L-107,genesis/LADDER.md 阶梯
-G-301,build,TLL-2 类型检查可枚举,PLANNED,未推断站点可按文件白名单豁免,无,待 G2 完成后立项,G-201,docs/typechecker/COVERAGE-AUDIT.md
-G-401,build,替换旧种子,PLANNED,新链两次自举字节相同且旧种子写入处置台账,无,待 G3 完成后执行,G-301,VERIFY-2026-12-30-种子链复核.md
+P-001,platform,Linux 与 macOS 复跑,BLOCKED,Linux 与 macOS 各跑一次 verify.ps1 输出 VERIFY GREEN,无,借到 Linux 与 macOS 机器后按 HANDOFF 四步复跑,V-001,genesis/LADDER.md §5 (blocker: 本机只有 Windows 无 Linux 与 macOS)
+G-201,build,stage1 自举不动点,PLANNED,seedc 产出的编译器能用自己重编自己 且二次产物字节相同,无,等 M-001 与 M-002 与 L-107 全部完成后立项,-,genesis/LADDER.md §5
+G-301,build,TLL-2 类型检查可枚举,PLANNED,类型检查错误可按条款枚举 且每条有负例,无,待 G-201 完成后立项,G-201,genesis/LADDER.md §5
+G-401,build,替换旧种子,PLANNED,仓库 compiler/compiler.tllbc 退役并留处置台账,无,待 G-301 完成后执行并写 RETIRED,G-301,VERIFY-2026-12-30-种子链复核.md
+M-001,doc,模块与 import 设计,PLANNED,docs/MODULES.md 落地且被 BACKLOG 引用,无,写模块索引与名字解析与初始化顺序与环检测,-,genesis/BACKLOG-v1.x.md
+M-002,doc,闭包与一等函数设计,PLANNED,docs/CLOSURES.md 落地且 VM 证据复核,无,写 upvalue 捕获分析与 BOX_LOCAL 触发条件,-,genesis/BACKLOG-v1.x.md
