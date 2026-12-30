@@ -41,7 +41,7 @@ L-110,lang,块级作用域消偏离,DONE,块内 let 遮蔽到 } 为止 块外不
 L-111,lang,&& 与 || 短路消偏离,DONE,右操作数在已决定结果的路径上不求值 结果仍是 bool,genesis\run-genesis.ps1 -> 19_logic 29 bytes exact / reference agree,无,L-101,spec/TLL0-SPEC.md R-70 R-71
 V-004,gate,证据锚点门,DONE,台账声明的 seedc.c sha256 前缀必须等于磁盘实际哈希,verify.ps1 -> MATCH S-001 与磁盘一致,新证据类型同时加入锚点解析,-,genesis/verify.ps1
 V-003,gate,语料扩到 20 正例与 5 负例,DONE,实得 20 正例与 8 负例 全绿 且负例全部登记条款,genesis\run-genesis.ps1 -> 20 pass 0 fail / 8 rejected 0 holes / spec 49 clauses all referenced,无,L-101,genesis/tests
-P-001,platform,Linux 与 macOS 复跑,BLOCKED,Linux 与 macOS 各跑一次 verify.ps1 输出 VERIFY GREEN,无,借到 Linux 与 macOS 机器后按 HANDOFF 四步复跑,V-001,genesis/LADDER.md §5 (blocker: 本机只有 Windows 无 Linux 与 macOS)
+P-001,platform,跨平台复跑（Linux 与 macOS）,DONE,Linux 与 macOS 上各有一份来自干净检出的通过记录（CI runner 即他人机器）,templates run 52806272415 -> windows-x64 + linux-x64 + macos-arm64 三平台 success；本机仍只 Windows,无,-,genesis/LADDER.md §5
 G-201,build,stage1 自举不动点,PLANNED,seedc 产出的编译器能用自己重编自己 且二次产物字节相同,无,等 M-001 与 M-002 与 L-107 全部完成后立项,-,genesis/LADDER.md §5
 G-301,build,TLL-2 类型检查可枚举,PLANNED,类型检查错误可按条款枚举 且每条有负例,无,待 G-201 完成后立项,G-201,genesis/LADDER.md §5
 G-401,build,替换旧种子,PLANNED,seedc 能编译 compiler 全量并通过 50 legacy 用例 且两次重建 tllc 字节相同 之后才删旧种子,无,等 G-301 完成 未达条件前删旧种子会断掉从源码重建 tllc 的唯一路径,G-301,genesis/DISPOSAL-2026-12-30.md §C

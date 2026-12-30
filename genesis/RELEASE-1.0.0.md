@@ -2,7 +2,7 @@
 
 > 本文件由 `genesis/release.ps1` 生成，**不要手改**；要改就重跑脚本。
 
-生成时间：2026-12-31 01:40:09 +08:00
+生成时间：2026-12-31 01:52:16 +08:00
 
 | 项 | 值 |
 |---|---|
@@ -10,7 +10,7 @@
 | 判据结论 | GREEN |
 | 规范条款 | 49 |
 | 正例 / 负例 | 20 / 8 |
-| 台账 | 43 DONE / 0 OPEN / 1 BLOCKED / 7 PLANNED |
+| 台账 | 44 DONE / 0 OPEN / 0 BLOCKED / 7 PLANNED |
 | seedc.c sha256 | 002AC34F6C37118CAA58895FB0B4E23E7C0757B5989D78A8A9034E0C71F105CF |
 | TLL0-SPEC.md sha256 | 3AC85D660A04B0CEBB5BB47136F22B62DA9308C200954746806658C5F6E9FE58 |
 | seedc.exe | 88047 bytes |
@@ -44,7 +44,6 @@
 
 - **L-108**（PLANNED）from/import 多文件 — 等待：等 M-001 设计文档批准；依据：`genesis/BACKLOG-v1.x.md §M-001`
 - **L-109**（PLANNED）闭包与一等函数 — 等待：等 M-002 设计文档批准；依据：`genesis/BACKLOG-v1.x.md §M-002`
-- **P-001**（BLOCKED）Linux 与 macOS 复跑 — 等待：借到 Linux 与 macOS 机器后按 HANDOFF 四步复跑；依据：`genesis/LADDER.md §5 (blocker: 本机只有 Windows 无 Linux 与 macOS)`
 - **G-201**（PLANNED）stage1 自举不动点 — 等待：等 M-001 与 M-002 与 L-107 全部完成后立项；依据：`genesis/LADDER.md §5`
 - **G-301**（PLANNED）TLL-2 类型检查可枚举 — 等待：待 G-201 完成后立项；依据：`genesis/LADDER.md §5`
 - **G-401**（PLANNED）替换旧种子 — 等待：等 G-301 完成 未达条件前删旧种子会断掉从源码重建 tllc 的唯一路径；依据：`genesis/DISPOSAL-2026-12-30.md §C`
