@@ -44,6 +44,6 @@ V-003,gate,语料扩到 20 正例与 5 负例,DONE,实得 20 正例与 8 负例 
 P-001,platform,Linux 与 macOS 复跑,BLOCKED,Linux 与 macOS 各跑一次 verify.ps1 输出 VERIFY GREEN,无,借到 Linux 与 macOS 机器后按 HANDOFF 四步复跑,V-001,genesis/LADDER.md §5 (blocker: 本机只有 Windows 无 Linux 与 macOS)
 G-201,build,stage1 自举不动点,PLANNED,seedc 产出的编译器能用自己重编自己 且二次产物字节相同,无,等 M-001 与 M-002 与 L-107 全部完成后立项,-,genesis/LADDER.md §5
 G-301,build,TLL-2 类型检查可枚举,PLANNED,类型检查错误可按条款枚举 且每条有负例,无,待 G-201 完成后立项,G-201,genesis/LADDER.md §5
-G-401,build,替换旧种子,PLANNED,仓库 compiler/compiler.tllbc 退役并留处置台账,无,待 G-301 完成后执行并写 RETIRED,G-301,VERIFY-2026-12-30-种子链复核.md
+G-401,build,替换旧种子,PLANNED,seedc 能编译 compiler 全量并通过 50 legacy 用例 且两次重建 tllc 字节相同 之后才删旧种子,无,等 G-301 完成 未达条件前删旧种子会断掉从源码重建 tllc 的唯一路径,G-301,genesis/DISPOSAL-2026-12-30.md §C
 M-001,doc,模块与 import 设计,PLANNED,docs/MODULES.md 落地且被 BACKLOG 引用,无,写模块索引与名字解析与初始化顺序与环检测,-,genesis/BACKLOG-v1.x.md
 M-002,doc,闭包与一等函数设计,PLANNED,docs/CLOSURES.md 落地且 VM 证据复核,无,写 upvalue 捕获分析与 BOX_LOCAL 触发条件,-,genesis/BACKLOG-v1.x.md

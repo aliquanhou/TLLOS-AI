@@ -23,7 +23,7 @@ file records the result; the verifier regenerates the evidence.
 | Host | Windows 10/11 x64, PowerShell 7.6.4 |
 | Commit | see `git log -1` — this record describes the tree it ships in; the per-template CSV in `docs/templates/data/verification_report.csv` carries the commit SHA of its own run |
 | VM | `host/c/tllvm.exe`, 1,133,219 bytes, built here by `scripts\build.bat` |
-| Compiler | `tools/TLLC/tllc.tllbc`, 1,130,158 bytes, self-hosted by `scripts\bootstrap-tllc.bat`, SHA-256 `8372DAA4…` (identical across two consecutive bootstraps) |
+| Compiler | `tools/TLLC/tllc.tllbc`, 1,130,692 bytes, self-hosted by `scripts\bootstrap-tllc.bat`, SHA-256 `55A33205…` (identical across two consecutive bootstraps) |
 | Seed | `compiler/compiler.tllbc`, 1,190,237 bytes, SHA-256 `95F6E4E2…` |
 | C compiler | gcc (MinGW-w64) — used once, to build the launcher |
 | Date | 2026-12-29 |

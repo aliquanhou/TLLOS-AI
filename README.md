@@ -26,13 +26,14 @@ application logic are TLL.
 | Area | Status | Evidence |
 | --- | --- | --- |
 | Native launcher `tllvm` | works | `scripts/build.bat` / `build.sh` produce it in ~45 s |
-| Self-hosted compiler `tllc` | works, deterministic | two consecutive bootstraps produce identical SHA-256 (`8372DAA4…`) |
-| Language core | works | 47/47 kernel tests, 95/95 scope assertions (hard gate) |
+| Self-hosted compiler `tllc` | works, deterministic | two consecutive bootstraps produce identical SHA-256 (`55A33205…`), byte-identical to the committed `tools/TLLC/tllc.tllbc` |
+| Language core | works | 50/50 kernel tests, 95/95 scope assertions (hard gate) |
 | `fn main` as the entry point | works | the VM calls it exactly once; its return value becomes the exit code |
 | Official templates | 5 READY | G1–G8 verifier, 5/5 PASS |
 | Project generator | works | `tools/tll.ps1 new`, `templates list`, `templates info`, `templates verify` |
 | CI on a clean checkout | green on all three platforms | `templates` passes on `windows-latest`, `ubuntu-latest` and `macos-latest` |
 | Linux / macOS | **verified** | same two-stage bootstrap and 5/5 template verification as Windows, on GitHub-hosted runners |
+| TLL-0 genesis (C seed) | v1.0.0 clean | `genesis/release.ps1` GREEN: 49 clauses / 20 positive + 8 negative cases, R1..R4; see [genesis/HANDOFF.md](genesis/HANDOFF.md) |
 
 The full per-capability ledger is
 [docs/templates/STATUS.md](docs/templates/STATUS.md). Read it before trusting any
@@ -67,8 +68,8 @@ scripts\run-tests.bat
 Expected tail of `run-tests`:
 
 ```
-Total:  47
-Passed: 47
+Total:  50
+Passed: 50
 Failed: 0
 Scope assertions verified: 95/95 (HARD GATE)
 ALL TESTS PASSED

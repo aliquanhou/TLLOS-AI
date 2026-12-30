@@ -1,0 +1,110 @@
+name: genesis
+
+# The TLL-0 genesis ladder: a C seed that compiles to the same bytecode the
+# host VM runs, judged by a hand-written spec and hand-written expectations.
+#
+# This workflow does not restate the gate. It runs ONE command -
+# genesis/release.ps1 - and takes its exit code. That script already contains
+# R1 (verify.ps1), R2 (version + document numbers vs disk), R3 (whole corpus
+# recompiled twice, byte-identical) and R4 (no OPEN ledger rows).
+#
+# Why windows-latest only: genesis gates need host/c/tllvm.exe and gcc, and the
+# ledger's P-001 (Linux/macOS rerun) is explicitly BLOCKED because the author
+# machine is Windows-only. A job here would claim a platform the ledger does not
+# claim. When P-001 unblocks, add the matrix row and delete this paragraph.
+#
+# No continue-on-error anywhere: a red gate is a red build.
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'genesis/**'
+      - 'host/c/**'
+      - '.github/workflows/genesis.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'genesis/**'
+      - 'host/c/**'
+      - '.github/workflows/genesis.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: genesis-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    name: genesis gates (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install mingw gcc
+        shell: pwsh
+        run: |
+          choco install mingw --no-progress -y | Out-Null
+          $cands = @(
+            "C:\ProgramData\mingw64\mingw64\bin",
+            "C:\tools\mingw64\bin",
+            "C:\mingw64\bin",
+            "C:\msys64\mingw64\bin"
+          )
+          $hit = $cands | Where-Object { Test-Path (Join-Path $_ "gcc.exe") } | Select-Object -First 1
+          if (-not $hit) {
+            $found = Get-ChildItem -Path C:\ -Filter gcc.exe -Recurse -Depth 4 -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) { $hit = $found.DirectoryName }
+          }
+          if (-not $hit) { Write-Error "gcc not found after choco install mingw"; exit 1 }
+          Write-Host "gcc dir = $hit"
+          $hit | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & (Join-Path $hit "gcc.exe") --version | Select-Object -First 1
+
+      # The genesis anchors gate re-hashes genesis/seedc.c and compares it with
+      # what the ledger claims. .gitattributes pins genesis/** to LF, so a clean
+      # checkout must produce the same bytes the ledger recorded. If autocrlf
+      # rewrote them, the gate would be red for a reason that is not the code -
+      # so this step makes that failure impossible to mistake for a real one.
+      - name: No line-ending drift on genesis sources
+        shell: pwsh
+        run: |
+          git config core.autocrlf false
+          git config core.eol lf
+          $st = git status --porcelain -- genesis
+          if ($st) {
+            Write-Host "genesis files differ right after checkout:"
+            Write-Host $st
+            Write-Error "checkout is not byte-clean; fix .gitattributes, do not fix the gate"
+            exit 1
+          }
+          $hash = (Get-FileHash genesis/seedc.c -Algorithm SHA256).Hash
+          Write-Host "genesis/seedc.c sha256 = $hash"
+
+      - name: Build the host VM
+        shell: cmd
+        run: scripts\build.bat
+
+      - name: TLL-0 genesis release gate (R1..R4)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .tmp | Out-Null
+          $env:TMP = (Resolve-Path .tmp).Path
+          $env:TEMP = $env:TMP
+          pwsh -NoProfile -File genesis/release.ps1
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "release gate red; the generated report says which door:"
+            if (Test-Path genesis/RELEASE-1.0.0.md) { Get-Content genesis/RELEASE-1.0.0.md }
+            exit $LASTEXITCODE
+          }
+          Get-Content genesis/RELEASE-1.0.0.md | Select-Object -First 20
+
+      - name: Upload the release report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: genesis-release-report
+          path: genesis/RELEASE-*.md
+          if-no-files-found: warn

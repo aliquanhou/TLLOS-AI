@@ -1,5 +1,7 @@
 # TLLos Full-Stack Web Capability Roadmap
 
+> **时点说明（2026-12-30 补）**：本文是历史记录，正文里的 `47/47` 是当时的测试数。当前实际是 **50/50 kernel + 95/95 scope**（见 `docs/templates/STATUS.md`），主线门禁按 50/50 执行。历史数字不复写。
+
 **Priority:** P0 — primary product direction  
 **Baseline main:** `9ea536d0bdf359eea9fe2c227297b5f027dfc45f`  
 **Status:** architecture and gap audit; this document does not claim full-stack capability is complete.
@@ -113,7 +115,7 @@ The first reference app may use standards-based HTML/CSS assets while the browse
 - Do not add a framework-sized C implementation where TLL standard-library code is appropriate.
 - Preserve the independent TLLos product boundary; CAD remains only one possible consumer.
 - Work on a dedicated local feature branch, commit small verified steps, and do not push, merge to main, tag or release without explicit approval.
-- Every change must retain current kernel and scope hard gates (47/47 and 95/95) unless the baseline has deliberately and transparently changed.
+- Every change must retain current kernel and scope hard gates (50/50 and 95/95) unless the baseline has deliberately and transparently changed.
 
 
 ## Progress log — 2026-12-29: HTTP response foundation

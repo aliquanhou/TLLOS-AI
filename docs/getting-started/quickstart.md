@@ -57,8 +57,8 @@ scripts\run-tests.bat
 `run-tests` ends with:
 
 ```
-Total:  47
-Passed: 47
+Total:  50
+Passed: 50
 Failed: 0
 Scope assertions verified: 95/95 (HARD GATE)
 ALL TESTS PASSED

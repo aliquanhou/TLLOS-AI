@@ -2,7 +2,7 @@
 
 > 本文件由 `genesis/release.ps1` 生成，**不要手改**；要改就重跑脚本。
 
-生成时间：2026-12-30 23:02:04 +08:00
+生成时间：2026-12-30 23:18:07 +08:00
 
 | 项 | 值 |
 |---|---|
@@ -47,7 +47,7 @@
 - **P-001**（BLOCKED）Linux 与 macOS 复跑 — 等待：借到 Linux 与 macOS 机器后按 HANDOFF 四步复跑；依据：`genesis/LADDER.md §5 (blocker: 本机只有 Windows 无 Linux 与 macOS)`
 - **G-201**（PLANNED）stage1 自举不动点 — 等待：等 M-001 与 M-002 与 L-107 全部完成后立项；依据：`genesis/LADDER.md §5`
 - **G-301**（PLANNED）TLL-2 类型检查可枚举 — 等待：待 G-201 完成后立项；依据：`genesis/LADDER.md §5`
-- **G-401**（PLANNED）替换旧种子 — 等待：待 G-301 完成后执行并写 RETIRED；依据：`VERIFY-2026-12-30-种子链复核.md`
+- **G-401**（PLANNED）替换旧种子 — 等待：等 G-301 完成 未达条件前删旧种子会断掉从源码重建 tllc 的唯一路径；依据：`genesis/DISPOSAL-2026-12-30.md §C`
 - **M-001**（PLANNED）模块与 import 设计 — 等待：写模块索引与名字解析与初始化顺序与环检测；依据：`genesis/BACKLOG-v1.x.md`
 - **M-002**（PLANNED）闭包与一等函数设计 — 等待：写 upvalue 捕获分析与 BOX_LOCAL 触发条件；依据：`genesis/BACKLOG-v1.x.md`
 
