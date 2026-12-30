@@ -30,4 +30,5 @@
 
 "WEB-029","D 并发与稳定","并发断言测服务器并发，不测客户端起线程","计时窗内不含客户端进程/线程创建；8 个连接在计时前建好；同一二进制的两种模式墙钟可比","WEB-016","E1","P0","M3","`tests/integration/http-core/test.ps1` spec 6.4（两核热身后 224ms vs serialized 1217ms）+ `docs/study/probes/h1_http_concurrency.ps1`","v0.2.3-dev","2026-12-30"
 "WEB-030","D 并发与稳定","每 worker 首个请求的初始化代价可知","冷启动一轮并发的墙钟被单独记录，避免把冷启动当成并发缺陷","WEB-016","E1","P1","M3","h1 采样（两核）：cold=1647ms(vm-per-worker) / 2055ms(serialized)，热身 16 次后 steady=171-263ms","v0.2.3-dev","2026-12-30"
-"WEB-031","D 并发与稳定","serialized 模式在 8 并发下不得静默退出","并发请求期间服务器进程消失即失败；stderr 必须留下崩溃或退出痕迹","WEB-016","E0","P0","M3","两核 5 轮压力：本分支出现 2 次、上游 2e5cbf8 原版出现 1 次（server_alive=False、bad=7、stderr 无异常行）；h1 采样可复跑","v0.2.3-dev","2026-12-30"
+"WEB-031","D 并发与稳定","8 并发下服务器不得静默退出","并发请求期间进程消失即失败；stderr 必须留下崩溃或退出痕迹","WEB-016","E1","P0","M3","`docs/study/probes/h1_http_concurrency.ps1`：修复前两核 4 次里死 2 次（上游 2e5cbf8 原版 3 次里死 1 次，bad=7、stderr 无异常行）；按 WEB-032 关掉「一个 VM 多线程」后两核 6 次×5 轮全存活、bad=0","v0.2.3-dev","2026-12-30"
+"WEB-032","D 并发与稳定","一个 VM 只被一个线程触碰（串行模式单工作线程；无共用 VM 回退）","串行模式启动行报 workers=1；`TLL_HTTP_VM_PER_WORKER=1` 下建不出自用 VM 的 worker 拒绝服务而非借用创建者 VM","WEB-016","E1","P0","M3","`host/c/http_server.c`（worker_count 只在 vm-per-worker 用 TLL_HTTP_WORKERS、hs_worker_run 失败即早退）+ 规范 §6.7；两核压力 6 次×5 轮 bad=0、http-core 33/33","v0.2.3-dev","2026-12-30"

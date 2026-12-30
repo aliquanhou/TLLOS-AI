@@ -1190,17 +1190,24 @@ static void hs_worker_run(HsServer *srv) {
         if (vm) serialized = 0;
     }
     if (!vm) {
-        vm = srv->owner_vm;
-        serialized = 1;
-        /* Only a per-worker server can regress here; in serialized mode the
-           shared VM is the design, not a fallback. */
         if (srv->cfg.vm_per_worker) {
+            /* spec 6.7 (WEB-032): a worker that cannot build its own VM must NOT
+               fall back to the owner's VM. That fallback is exactly the
+               "one VM, several threads" configuration that kills the process
+               under load (WEB-031); refusing to serve is the honest failure. */
 #ifdef _WIN32
             InterlockedIncrement((volatile LONG *)&srv->fallbacks);
 #else
             __sync_add_and_fetch(&srv->fallbacks, 1);
 #endif
+            hs_mutex_lock(&srv->q_lock);
+            srv->ready++;
+            hs_cond_broadcast(&srv->q_cond);
+            hs_mutex_unlock(&srv->q_lock);
+            return;
         }
+        vm = srv->owner_vm;
+        serialized = 1;
     }
     hs_mutex_lock(&srv->q_lock);
     srv->ready++;
@@ -1334,6 +1341,14 @@ TLLValue tll_http_serve(TLLVM *vm, TLLValue *args, int argCount) {
     hs_mutex_init(&srv.count_lock);
     hs_cond_init(&srv.q_cond);
     srv.worker_count = srv.cfg.workers;
+    /* spec 6.7 (WEB-032): serialized mode runs ONE worker, not N workers behind
+       one lock. The lock made the TLL zone single-threaded anyway, so the extra
+       threads bought no parallelism - but they did hand one shared VM to N
+       threads, and on a 2-vCPU host an 8-way burst of /slow sometimes killed the
+       process outright with nothing on stderr (WEB-031). Reproduced on upstream
+       2e5cbf8 as well, so it predates this branch. One VM = one thread.
+       TLL_HTTP_WORKERS therefore sizes the pool only in vm-per-worker mode. */
+    if (!srv.cfg.vm_per_worker) srv.worker_count = 1;
 
     HS_SOCK listen_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (listen_fd == HS_INVALID) {
@@ -1400,14 +1415,35 @@ TLLValue tll_http_serve(TLLVM *vm, TLLValue *args, int argCount) {
         }
         hs_mutex_unlock(&srv.q_lock);
     }
+    /* Every worker refused its VM: there is nobody to serve. Fail loudly instead
+       of queueing connections until they time out (spec 6.7). */
+    if (srv.fallbacks >= srv.worker_count) {
+        fprintf(stderr, "tllvm: no worker could create its own VM (%ld of %d); refusing to start\n",
+                (long)srv.fallbacks, srv.worker_count);
+        hs_mutex_lock(&srv.q_lock);
+        srv.stopping = 1;
+        hs_cond_broadcast(&srv.q_cond);
+        hs_mutex_unlock(&srv.q_lock);
+        for (int i = 0; i < srv.worker_count; i++) {
+#ifdef _WIN32
+            WaitForSingleObject(srv.threads[i], INFINITE);
+            CloseHandle(srv.threads[i]);
+#else
+            pthread_join(srv.threads[i], NULL);
+#endif
+        }
+        hs_close(listen_fd);
+        srv.listen_fd = HS_INVALID;
+        goto cleanup;
+    }
     fprintf(stderr, "tllvm: HTTP server listening on %s:%d (workers=%d, mode=%s)\n",
             host, port, srv.worker_count, srv.cfg.vm_per_worker ? "vm-per-worker" : "serialized");
     if (srv.fallbacks > 0) {
-        /* Say it out loud: a request served from the shared VM is serialized
-           behind the VM lock, so the observed parallelism is lower than the
-           configured worker count. Silently accepting that is how a suite
-           asserting "8 in parallel" starts failing months later. */
-        fprintf(stderr, "tllvm: warning: %ld of %d workers fell back to the shared VM\n",
+        /* Say it out loud (spec 6.7): those workers are not serving, so the
+           effective parallelism is lower than the configured worker count.
+           Silently accepting that is how a suite asserting "8 in parallel"
+           starts failing months later. */
+        fprintf(stderr, "tllvm: warning: %ld of %d workers could not create their own VM and are not serving\n",
                 (long)srv.fallbacks, srv.worker_count);
     }
     fprintf(stderr, "tllvm: http limits: body<=%zu bytes, read timeout=%d ms, graceful shutdown=%s\n",

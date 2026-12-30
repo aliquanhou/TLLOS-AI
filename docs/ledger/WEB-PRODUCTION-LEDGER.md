@@ -99,10 +99,12 @@
 | WEB-025 | gzip 压缩 | `Accept-Encoding: gzip` → `Content-Encoding: gzip`，解压后与原字节一致 | — | E0 | P1 | M4 | HTTP-020 |
 | WEB-026 | 限流（按 IP / token） | 每 IP 每分钟 100 次，超出 429 且带 `Retry-After` | WEB-007 | E0 | P1 | M4 | — |
 | WEB-027 | 健康检查端点 | `/healthz` 返回 200 且不触达业务逻辑；listen 后立即可用 | — | E0 | P1 | M4 | — |
-| WEB-028 | 配置化（端口/上限/日志/静态根） | 以上参数由配置文件或环境变量提供，改配置无需重编译 | — | E0 | P1 | M4 | — |
+| WEB-028 | 配置化（端口/上限/日志/静态根） | 以上参数由配置文件或环境变量提供，改配置无需重编译 | — | E0 | P1 | M4 | — |
+
 | WEB-029 | 并发断言测服务器并发，不测客户端起线程 | 计时窗内不含客户端进程/线程创建；8 个连接在计时前建好；同一二进制的两种模式墙钟可比 | WEB-016 | E1 | P0 | M3 | `tests/integration/http-core/test.ps1` spec 6.4（两核热身后 224ms vs serialized 1217ms）+ `docs/study/probes/h1_http_concurrency.ps1` |
 | WEB-030 | 每 worker 首个请求的初始化代价可知 | 冷启动一轮并发的墙钟被单独记录，避免把冷启动当成并发缺陷 | WEB-016 | E1 | P1 | M3 | h1 采样（两核）：cold=1647ms(vm-per-worker) / 2055ms(serialized)，热身 16 次后 steady=171-263ms |
-| WEB-031 | serialized 模式在 8 并发下不得静默退出 | 并发请求期间服务器进程消失即失败；stderr 必须留下崩溃或退出痕迹 | WEB-016 | E0 | P0 | M3 | 两核 5 轮压力：本分支出现 2 次、上游 2e5cbf8 原版出现 1 次（server_alive=False、bad=7、stderr 无异常行）；h1 采样可复跑 |
+| WEB-031 | 8 并发下服务器不得静默退出 | 并发请求期间进程消失即失败；stderr 必须留下崩溃或退出痕迹 | WEB-016 | E1 | P0 | M3 | `docs/study/probes/h1_http_concurrency.ps1`：修复前两核 4 次里死 2 次（上游 2e5cbf8 原版 3 次里死 1 次，bad=7、stderr 无异常行）；按 WEB-032 关掉「一个 VM 多线程」后两核 6 次×5 轮全存活、bad=0 |
+| WEB-032 | 一个 VM 只被一个线程触碰（串行模式单工作线程；无共用 VM 回退） | 串行模式启动行报 workers=1；`TLL_HTTP_VM_PER_WORKER=1` 下建不出自用 VM 的 worker 拒绝服务而非借用创建者 VM | WEB-016 | E1 | P0 | M3 | `host/c/http_server.c`（worker_count 只在 vm-per-worker 用 TLL_HTTP_WORKERS、hs_worker_run 失败即早退）+ 规范 §6.7；两核压力 6 次×5 轮 bad=0、http-core 33/33 |
 
 ## 4. 依赖图
 
@@ -144,3 +146,5 @@
 
 | 2026-12-30 | **WEB-008 收口（第一个 P0 → E1）**：handler 抛异常时对外只回 `500 Internal Server Error`，异常文本改走 `io.eprintln`（宿主 stderr，无缓冲、kill 前已落盘）。断言写进 `tests/integration/http-static`（先加断言跑红 → 改实现 → 转绿）。同时把 `templates/app-http/vendor/httpd.tll` 副本同步。 |
 
+
+| 2026-12-30 | **WEB-031 收口（P0）**：规范 §6.7 定为安全约束——一个 VM 只能被一个线程触碰。串行模式改为**单工作线程**（`TLL_HTTP_WORKERS` 只在 `vm-per-worker` 决定池大小），`vm-per-worker` 下建不出自用 VM 的 worker **拒绝服务**而不再退回创建者的 VM；全部失败则拒绝启动。依据：两核 8 路 `/slow` 压力下「一个 VM 多线程」偶发整进程静默消失，上游 `2e5cbf8` 原版可复现。改后两核 6 次×5 轮全存活、`http-core` 33/33、11 个集成套件全绿。 |

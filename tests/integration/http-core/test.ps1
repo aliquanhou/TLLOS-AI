@@ -329,7 +329,10 @@ try {
     # mode measured in the same run rather than an absolute number guessed here.
     # Measured on a 2-vCPU host after warm-up: 224 ms vs 1217 ms (WEB-029).
     Check 'spec 6.4 vm-per-worker runs 8x100ms in parallel' (($parallel -lt 500) -and ($parallel -lt ($serial - 300))) "parallel=${parallel}ms serial=${serial}ms"
-    Check 'spec 6.3 serialized mode serializes handlers' ($serial -gt 800) "serial=${serial}ms"
+    # Eight 100 ms sleeps cannot finish faster than 800 ms in serialized mode.
+    # 750 keeps the clause checkable on a fast runner where the sleeps are the
+    # only cost, while still failing any real overlap.
+    Check 'spec 6.3 serialized mode serializes handlers' ($serial -gt 750) "serial=${serial}ms"
 }
 finally { Stop-Srv }
 
