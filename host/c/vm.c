@@ -286,11 +286,22 @@ TLLVM *tll_vm_create_isolated(TLLProgram *prog) {
     TLLVM *vm = tll_vm_create(prog);
     if (!vm) return NULL;
     TLLFunction *base = (TLLFunction*)calloc(1, sizeof(TLLFunction));
-    if (!base) return vm;
+    /* No base frame means no call stack. Returning the VM anyway would hand
+       the caller a VM that faults on its first invoke, and the fault would
+       look like a server crash rather than an allocation failure. */
+    if (!base) {
+        tll_vm_free(vm);
+        return NULL;
+    }
     base->name = (char*)"<http-worker>";
     base->maxRegister = 4096;
     base->localCount = 0;
     TLLFrame *frame = create_frame(base, 0, NULL);
+    if (!frame) {
+        free(base);
+        tll_vm_free(vm);
+        return NULL;
+    }
     frame->returnReg = 0;
     vm->callStack[0] = frame;
     vm->callStackSize = 1;

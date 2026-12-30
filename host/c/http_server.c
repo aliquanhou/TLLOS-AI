@@ -512,6 +512,7 @@ typedef struct HsServer {
     volatile long inflight;
     volatile long queued;
     volatile long ready;      /* workers that finished their VM setup */
+    volatile long fallbacks;  /* workers that could not get their own VM */
     int         worker_count;
     HsConfig    cfg;
     TLLProgram *program;
@@ -1173,16 +1174,33 @@ static HS_SOCK hs_queue_pop(HsServer *srv) {
 static void hs_worker_run(HsServer *srv) {
     TLLVM *vm = NULL;
     int serialized = 1;
+    /* Creating a VM touches process-wide state (the frame pool and the GC
+       registry), so workers take the VM lock for setup only and run unlocked
+       afterwards. A short retry absorbs transient allocation pressure: without
+       it, one failed allocation silently degrades the whole server to one
+       shared VM, which turns every "in parallel" promise into a queue. */
     if (srv->cfg.vm_per_worker) {
-        vm = tll_vm_create_isolated(srv->program);
-        if (vm) {
-            hs_inherit_globals(vm, srv->owner_vm);
-            serialized = 0;
+        hs_mutex_lock(&srv->vm_lock);
+        for (int attempt = 0; attempt < 8 && !vm; attempt++) {
+            if (attempt > 0) hs_sleep_ms(2);
+            vm = tll_vm_create_isolated(srv->program);
+            if (vm) hs_inherit_globals(vm, srv->owner_vm);
         }
+        hs_mutex_unlock(&srv->vm_lock);
+        if (vm) serialized = 0;
     }
     if (!vm) {
         vm = srv->owner_vm;
         serialized = 1;
+        /* Only a per-worker server can regress here; in serialized mode the
+           shared VM is the design, not a fallback. */
+        if (srv->cfg.vm_per_worker) {
+#ifdef _WIN32
+            InterlockedIncrement((volatile LONG *)&srv->fallbacks);
+#else
+            __sync_add_and_fetch(&srv->fallbacks, 1);
+#endif
+        }
     }
     hs_mutex_lock(&srv->q_lock);
     srv->ready++;
@@ -1384,6 +1402,14 @@ TLLValue tll_http_serve(TLLVM *vm, TLLValue *args, int argCount) {
     }
     fprintf(stderr, "tllvm: HTTP server listening on %s:%d (workers=%d, mode=%s)\n",
             host, port, srv.worker_count, srv.cfg.vm_per_worker ? "vm-per-worker" : "serialized");
+    if (srv.fallbacks > 0) {
+        /* Say it out loud: a request served from the shared VM is serialized
+           behind the VM lock, so the observed parallelism is lower than the
+           configured worker count. Silently accepting that is how a suite
+           asserting "8 in parallel" starts failing months later. */
+        fprintf(stderr, "tllvm: warning: %ld of %d workers fell back to the shared VM\n",
+                (long)srv.fallbacks, srv.worker_count);
+    }
     fprintf(stderr, "tllvm: http limits: body<=%zu bytes, read timeout=%d ms, graceful shutdown=%s\n",
             srv.cfg.max_body, srv.cfg.read_timeout_ms,
             srv.cfg.shutdown_token ? "armed" : "off");
