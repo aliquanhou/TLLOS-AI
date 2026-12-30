@@ -56,15 +56,15 @@
 | WEB-004 | `ETag` / `Last-Modified` / 304 | 二次 GET 带 `If-None-Match` → 304 无 body；静态文件带 `Last-Modified` | WEB-002 | E1 | P0 | M0 | `tests/integration/http-cache`：ETag 格式、Last-Modified、304 无 body、`*` 通配 |
 | WEB-005 | `Range` / 206 单段 | `Range: bytes=0-2` → 206 + 3 字节 + `Content-Range`；越界 → 416 | WEB-004 | E1 | P0 | M0 | `tests/integration/http-cache`：闭合段/开放段/后缀段/越界 416 |
 | WEB-006 | `OPTIONS` 预检与 CORS 白名单 | 预检 → 204 + 白名单 `ACAO`；不在白名单的 Origin 不回 `ACAO` | — | E1 | P0 | M0 | `tests/integration/http-methods`：预检 204/ACAO/ACAM/ACAH、外来 Origin 无 ACAO、真实请求同规则、未知路径 404 |
-| WEB-007 | 访问日志 + `X-Request-Id` | 每请求一行（方法/路径/状态/字节/耗时）；响应头含回显或新生成的 `X-Request-Id` | — | E1 | P0 | M0 | `tests/integration/http-cache`：stderr 逐行断言 200/304/206/416 + id 生成与回显 |
+| WEB-007 | 访问日志 + `X-Request-Id` | 每请求一行（方法/路径/状态/字节/耗时）；响应头含回显或新生成的 `X-Request-Id` | — | E1 | P0 | M0 | `tests/integration/http-cache`：stderr 逐行断言 200/304/206/416 + id 生成与回显；整行在锁内一次写出（8 worker 并发不再撕裂） |
 | WEB-008 | 错误页不泄漏内部信息 | handler 抛异常对外只回通用 500 文案，异常文本只进日志 | WEB-007 | E1 | P0 | M0 | `tests/integration/http-static`：body 断言不含异常文本 + stderr 断言含 `[httpd] 500 /api/boom` |
 
 ### B 会话与表单（M1，全部 P0）
 
 | id | 能力 | 判据 | 依赖 | 等级 | 阻断 | 里程碑 | 证据 |
 |---|---|---|---|---|---|---|---|
-| WEB-009 | urlencoded 表单体解析 | POST 三字段 → 三键值正确；同名键取首个；非 ASCII 与加号正确 | — | E0 | P0 | M1 | HTTP-017 |
-| WEB-010 | Cookie 读写 | `Set-Cookie` 支持 Path/HttpOnly/SameSite；`Cookie` 头解析为 map，重复名取首个 | — | E0 | P0 | M1 | HTTP-016 |
+| WEB-009 | urlencoded 表单体解析 | POST 三字段 → 三键值正确；同名键取首个；非 ASCII 与加号正确 | — | E1 | P0 | M1 | `tests/integration/http-session`：三字段键值逐项断言 + 同名键取首个 + `+`/`%XX` 解码 |
+| WEB-010 | Cookie 读写 | `Set-Cookie` 支持 Path/HttpOnly/SameSite；`Cookie` 头解析为 map，重复名取首个 | — | E1 | P0 | M1 | `tests/integration/http-session`：两条 `Set-Cookie` 分行断言 + `Cookie` 头同名取首个 |
 | WEB-011 | Session 存储与签名 | 会话 ID 不可预测；HMAC 签名防篡改；过期清理；进程重启后会话可恢复（文件后端） | WEB-010 | E0 | P0 | M1 | HTTP-016 |
 | WEB-012 | CSRF 令牌 | 令牌绑定会话；缺失或不匹配 → 403；合法令牌放行 | WEB-011 | E0 | P0 | M1 | — |
 

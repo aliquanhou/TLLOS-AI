@@ -127,6 +127,12 @@ int WINAPI MultiByteToWideChar(UINT, DWORD, LPCCH, int, LPWSTR, int);
 static CRITICAL_SECTION g_vm_lock;
 static int g_vm_lock_initialized = 0;
 
+/* WEB-007: the access log is written by all workers at once. The CRT does not
+   make a multi-byte stderr write atomic, so an unlocked fprintf interleaves
+   characters across two requests and shreds both lines. One lock, one write. */
+static CRITICAL_SECTION g_log_lock;
+static int g_log_lock_initialized = 0;
+
 /* === Worker Pool === */
 /* Fixed pool of worker threads + thread-safe task queue.
    Replaces thread-per-connection to avoid OS thread explosion at high connection counts. */
@@ -222,6 +228,7 @@ static void http_process_task(HttpTask *task);
 /* Global VM lock - Linux pthread */
 static pthread_mutex_t g_vm_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_vm_lock_initialized = 1;
+static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* === Worker Pool - Linux pthread === */
 #define WORKER_POOL_SIZE 8
@@ -321,18 +328,81 @@ static int http_header_is_reserved(const char *name) {
            http_ascii_case_equal(name, "Content-Type");
 }
 
-/* Append application headers that are safe to emit. Returns 1 on success. */
+/* Copy a string out of the VM. Anything the server still needs after the VM
+   lock is released must be a copy: the VM allocates and collects inside itself. */
+static char *http_dup_string(const char *s) {
+    size_t n = s ? strlen(s) : 0;
+    char *out = (char *)malloc(n + 1);
+    if (!out) return NULL;
+    if (n) memcpy(out, s, n);
+    out[n] = '\0';
+    return out;
+}
+
+static int http_append_header_line(char **out, size_t *len, size_t *cap,
+                                   const char *name, const char *value) {
+    size_t need = strlen(name) + strlen(value) + 4;
+    if (*len + need + 1 > *cap) {
+        size_t next = *cap ? *cap : 256;
+        while (next < *len + need + 1) next *= 2;
+        char *grown = (char *)realloc(*out, next);
+        if (!grown) return 0;
+        *out = grown;
+        *cap = next;
+    }
+    int w = snprintf(*out + *len, *cap - *len, "%s: %s\r\n", name, value);
+    if (w <= 0 || (size_t)w >= *cap - *len) return 0;
+    *len += (size_t)w;
+    return 1;
+}
+
+/* Flatten the application header map into validated "Name: value\r\n" lines
+   while the VM lock is still held (see http_append_header_line). */
+static void http_collect_app_headers(TLLValue headers, char **out, size_t *len,
+                                     size_t *cap) {
+    if (headers.type != TLL_MAP) return;
+    for (int b = 0; b < headers.as.map->bucketCount; b++) {
+        TLLMapEntry *e = headers.as.map->buckets[b];
+        while (e) {
+            if (e->key && http_header_name_valid(e->key) && !http_header_is_reserved(e->key)) {
+                if (e->value.type == TLL_STRING && http_header_value_valid(e->value.as.string)) {
+                    http_append_header_line(out, len, cap, e->key, e->value.as.string);
+                } else if (e->value.type == TLL_ARRAY) {
+                    for (int i = 0; i < e->value.as.array->length; i++) {
+                        TLLValue item = e->value.as.array->items[i];
+                        if (item.type != TLL_STRING || !http_header_value_valid(item.as.string)) continue;
+                        http_append_header_line(out, len, cap, e->key, item.as.string);
+                    }
+                }
+            }
+            e = e->next;
+        }
+    }
+}
+
+/* Append application headers that are safe to emit. Returns 1 on success.
+   A header value may be a string (one line) or an array of strings (one line
+   each) - Set-Cookie is why the array form exists: cookies cannot be folded
+   into a single line. */
 static int http_append_app_headers(char *buf, size_t cap, size_t *used, TLLValue headers) {
     if (headers.type != TLL_MAP) return 1;
     for (int b = 0; b < headers.as.map->bucketCount; b++) {
         TLLMapEntry *e = headers.as.map->buckets[b];
         while (e) {
-            if (e->value.type == TLL_STRING && e->key &&
-                http_header_name_valid(e->key) && http_header_value_valid(e->value.as.string) &&
-                !http_header_is_reserved(e->key)) {
-                int w = snprintf(buf + *used, cap - *used, "%s: %s\r\n", e->key, e->value.as.string);
-                if (w < 0 || (size_t)w >= cap - *used) return 0;
-                *used += (size_t)w;
+            if (e->key && http_header_name_valid(e->key) && !http_header_is_reserved(e->key)) {
+                if (e->value.type == TLL_STRING && http_header_value_valid(e->value.as.string)) {
+                    int w = snprintf(buf + *used, cap - *used, "%s: %s\r\n", e->key, e->value.as.string);
+                    if (w < 0 || (size_t)w >= cap - *used) return 0;
+                    *used += (size_t)w;
+                } else if (e->value.type == TLL_ARRAY) {
+                    for (int i = 0; i < e->value.as.array->length; i++) {
+                        TLLValue item = e->value.as.array->items[i];
+                        if (item.type != TLL_STRING || !http_header_value_valid(item.as.string)) continue;
+                        int w = snprintf(buf + *used, cap - *used, "%s: %s\r\n", e->key, item.as.string);
+                        if (w < 0 || (size_t)w >= cap - *used) return 0;
+                        *used += (size_t)w;
+                    }
+                }
             }
             e = e->next;
         }
@@ -497,15 +567,32 @@ static void http_next_request_id(char *out, size_t cap) {
 }
 
 /* WEB-007: one line per request. stderr is unbuffered, so the line survives a
-   kill -9 that would truncate a buffered stdout log. */
+   kill -9 that would truncate a buffered stdout log. Format first, then emit the
+   whole line under a lock: the worker pool logs concurrently and a torn line is
+   unreadable to the operator and unparseable to the suite. */
 static int http_log_request(const char *method, const char *path, int status,
                             size_t bytes, long long started_ms, const char *id) {
     long long took = http_now_ms() - started_ms;
     if (took < 0) took = 0;
-    fprintf(stderr, "[http] %s %s %d %zu %lldms id=%s\n",
-            method && method[0] ? method : "-", path && path[0] ? path : "-",
-            status, bytes, took, id ? id : "-");
+    char line[512];
+    int len = snprintf(line, sizeof(line), "[http] %s %s %d %zu %lldms id=%s\n",
+                       method && method[0] ? method : "-",
+                       path && path[0] ? path : "-",
+                       status, bytes, took, id ? id : "-");
+    if (len <= 0) return 0;
+    if ((size_t)len >= sizeof(line)) len = (int)sizeof(line) - 1;
+#ifdef _WIN32
+    EnterCriticalSection(&g_log_lock);
+#else
+    pthread_mutex_lock(&g_log_lock);
+#endif
+    fwrite(line, 1, (size_t)len, stderr);
     fflush(stderr);
+#ifdef _WIN32
+    LeaveCriticalSection(&g_log_lock);
+#else
+    pthread_mutex_unlock(&g_log_lock);
+#endif
     return 0;
 }
 
@@ -832,7 +919,17 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
        suppressed at send time, so Content-Length stays that of a GET. */
     keep_alive = http_request_wants_keep_alive(req_buf, line_end, request_header_end);
     int is_head = (strcmp(method, "HEAD") == 0);
-    /* Parse headers into map */
+    /* Parse headers into map. Every VM call of one request - building the
+       request value, invoking the handler and copying what we keep out of the
+       returned value - happens under this lock. The VM allocates and collects
+       inside itself, so a pointer into it (a body string, a header value) is
+       only valid while the lock is held; eight workers building maps and
+       strings at once corrupted the heap after a handful of requests. */
+#ifdef _WIN32
+    EnterCriticalSection(&g_vm_lock);
+#else
+    pthread_mutex_lock(&g_vm_lock);
+#endif
     TLLValue headersMap = tll_map();
     char *header_start = line_end ? line_end + 2 : req_buf;
     char *header_end = strstr(header_start, "\r\n\r\n");
@@ -868,6 +965,11 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
             tll_value_free(queryKeys);
             tll_value_free(queryValues);
             tll_value_free(headersMap);
+#ifdef _WIN32
+            LeaveCriticalSection(&g_vm_lock);
+#else
+            pthread_mutex_unlock(&g_vm_lock);
+#endif
             http_send_simple_error(client_fd, 500);
             free(req_buf);
             return 0;
@@ -905,42 +1007,51 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
 
     /* Call TLL handler under VM lock */
     TLLValue handlerArgs[1] = { reqMap };
-#ifdef _WIN32
-    EnterCriticalSection(&g_vm_lock);
-#else
-    pthread_mutex_lock(&g_vm_lock);
-#endif
     TLLValue resp = tll_vm_invoke(vm, handlerFn, handlerArgs, 1);
-#ifdef _WIN32
-    LeaveCriticalSection(&g_vm_lock);
-#else
-    pthread_mutex_unlock(&g_vm_lock);
-#endif
 
     /* Build response using a bounded dynamic buffer. Never send beyond an
        allocated buffer and never allow application headers to inject lines
        or override HTTP message framing. */
     int status = 200;
-    const char *body = "";
-    const char *content_type = "text/html; charset=utf-8";
-    const char *file_path = NULL;
-    TLLValue respHeaders = tll_null();
+    /* Copies, not pointers: the VM lock is released before anything reaches the
+       socket, and every one of these values lives inside the VM. */
+    char *body = http_dup_string("");
+    char *content_type = http_dup_string("text/html; charset=utf-8");
+    char *file_path = NULL;
+    char *app_headers = NULL;   /* pre-formatted, validated "Name: value" lines */
+    size_t app_headers_len = 0;
+    size_t app_headers_cap = 0;
     if (resp.type == TLL_MAP) {
         TLLValue sv = map_get(resp.as.map, "status");
         if (sv.type == TLL_INT) status = (int)sv.as.integer;
         TLLValue bv = map_get(resp.as.map, "body");
-        if (bv.type == TLL_STRING) body = bv.as.string;
+        if (bv.type == TLL_STRING && bv.as.string) {
+            free(body);
+            body = http_dup_string(bv.as.string);
+        }
         TLLValue cv = map_get(resp.as.map, "contentType");
-        if (cv.type == TLL_STRING) content_type = cv.as.string;
+        if (cv.type == TLL_STRING && cv.as.string) {
+            free(content_type);
+            content_type = http_dup_string(cv.as.string);
+        }
         TLLValue fv = map_get(resp.as.map, "file");
-        if (fv.type == TLL_STRING && fv.as.string && fv.as.string[0]) file_path = fv.as.string;
+        if (fv.type == TLL_STRING && fv.as.string && fv.as.string[0]) {
+            file_path = http_dup_string(fv.as.string);
+        }
         TLLValue hv = map_get(resp.as.map, "headers");
-        if (hv.type == TLL_MAP) respHeaders = hv;
-    } else if (resp.type == TLL_STRING) {
-        body = resp.as.string;
+        if (hv.type == TLL_MAP) {
+            http_collect_app_headers(hv, &app_headers, &app_headers_len, &app_headers_cap);
+        }
+    } else if (resp.type == TLL_STRING && resp.as.string) {
+        free(body);
+        body = http_dup_string(resp.as.string);
     }
+    if (!body) body = http_dup_string("");
     if (status < 100 || status > 599) status = 500;
-    if (!http_header_value_valid(content_type)) content_type = "text/plain; charset=utf-8";
+    if (!http_header_value_valid(content_type)) {
+        free(content_type);
+        content_type = http_dup_string("text/plain; charset=utf-8");
+    }
     const char *reason = "OK";
     if (status == 201) reason = "Created";
     else if (status == 202) reason = "Accepted";
@@ -978,12 +1089,14 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
            traversal segment must never reach the filesystem from here either. */
         if (strstr(file_path, "..") != NULL) {
             http_send_simple_error(client_fd, 500);
+            free(body); free(content_type); free(file_path); free(app_headers);
             free(req_buf);
             return http_log_request(method, path, 500, 0, started_ms, NULL);
         }
         FILE *probe = fopen(file_path, "rb");
         if (!probe) {
             http_send_simple_error(client_fd, 404);
+            free(body); free(content_type); free(file_path); free(app_headers);
             free(req_buf);
             return http_log_request(method, path, 404, 0, started_ms, NULL);
         }
@@ -991,6 +1104,7 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
         fclose(probe);
         if (file_size < 0) {
             http_send_simple_error(client_fd, 500);
+            free(body); free(content_type); free(file_path); free(app_headers);
             free(req_buf);
             return http_log_request(method, path, 500, 0, started_ms, NULL);
         }
@@ -1050,23 +1164,17 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
         snprintf(extra_headers, sizeof(extra_headers), "X-Request-Id: %s\r\n", request_id);
     }
 
-    size_t capacity = (file_path ? 0 : body_len) + strlen(content_type) + strlen(extra_headers) + 512;
-    if (respHeaders.type == TLL_MAP) {
-        for (int b = 0; b < respHeaders.as.map->bucketCount; b++) {
-            TLLMapEntry *e = respHeaders.as.map->buckets[b];
-            while (e) {
-                if (e->value.type == TLL_STRING && e->key && http_header_name_valid(e->key) &&
-                    http_header_value_valid(e->value.as.string) &&
-                    !http_header_is_reserved(e->key)) {
-                    size_t add = strlen(e->key) + strlen(e->value.as.string) + 4;
-                    if (capacity > SIZE_MAX - add) { capacity = 0; break; }
-                    capacity += add;
-                }
-                e = e->next;
-            }
-            if (capacity == 0) break;
-        }
-    }
+    /* Everything taken from the VM is copied by now; the socket work below runs
+       outside the lock, so concurrent requests still overlap on I/O. */
+#ifdef _WIN32
+    LeaveCriticalSection(&g_vm_lock);
+#else
+    pthread_mutex_unlock(&g_vm_lock);
+#endif
+
+    size_t capacity = (file_path ? 0 : body_len) + strlen(content_type) +
+                      strlen(extra_headers) + app_headers_len + 512;
+    if (capacity > 268435456u) capacity = 0;
     if (capacity == 0 || capacity > 268435456u) {
         const char *fallback = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         http_send_all(client_fd, fallback, strlen(fallback));
@@ -1079,7 +1187,14 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
                 keep_alive ? "keep-alive" : "close", extra_headers);
             int valid = hdr_len > 0 && (size_t)hdr_len < capacity;
             size_t used = (size_t)hdr_len;
-            if (valid && !http_append_app_headers(resp_buf, capacity, &used, respHeaders)) valid = 0;
+            if (valid && app_headers_len) {
+                if (used + app_headers_len >= capacity) {
+                    valid = 0;
+                } else {
+                    memcpy(resp_buf + used, app_headers, app_headers_len);
+                    used += app_headers_len;
+                }
+            }
             if (valid) {
                 int w = snprintf(resp_buf + used, capacity - used, "\r\n");
                 if (w < 0 || (size_t)w >= capacity - used) valid = 0;
@@ -1112,8 +1227,87 @@ static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
         }
     }
     http_log_request(method, path, status, body_len, started_ms, request_id);
+    free(body);
+    free(content_type);
+    free(file_path);
+    free(app_headers);
     free(req_buf);
     return keep_alive;
+}
+
+/* True when something already accepts connections on host:port. SO_REUSEADDR
+   (kept for TIME_WAIT reuse) makes a second bind succeed on Windows, so bind
+   success proves nothing; only a connect does. Bounded to 300 ms. */
+static int http_port_in_use(const char *host, int port) {
+    SOCKET probe = socket(AF_INET, SOCK_STREAM, 0);
+    if (probe == INVALID_SOCKET) return 1;
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = inet_addr(host);
+    addr.sin_port = htons((unsigned short)port);
+#ifdef _WIN32
+    u_long nonblock = 1;
+    ioctlsocket(probe, FIONBIO, &nonblock);
+#else
+    fcntl(probe, F_SETFL, fcntl(probe, F_GETFL, 0) | O_NONBLOCK);
+#endif
+    int in_use = 0;
+    int rc = connect(probe, (struct sockaddr *)&addr, sizeof(addr));
+#ifdef _WIN32
+    int in_progress = (rc == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK);
+#else
+    int in_progress = (rc == -1 && errno == EINPROGRESS);
+#endif
+    if (rc == 0) {
+        in_use = 1;
+    } else if (in_progress) {
+        fd_set write_set;
+        FD_ZERO(&write_set);
+        FD_SET(probe, &write_set);
+        struct timeval wait = { 0, 300000 };
+#ifdef _WIN32
+        in_use = select(0, NULL, &write_set, NULL, &wait) > 0;
+#else
+        in_use = select((int)probe + 1, NULL, &write_set, NULL, &wait) > 0;
+#endif
+    }
+    closesocket(probe);
+    return in_use;
+}
+
+/* Close without RST. Closing a socket while unread request bytes still sit in the
+   receive buffer makes the stack send RST, and the peer sees "connection forcibly
+   closed" instead of the 400/414/405 response it was just handed. That is exactly
+   how a legal over-limit target looked like a dead server. Half-close first, drain
+   what the peer is still writing - bounded, so a stuck peer never pins a worker -
+   and only then close. */
+static void http_close_graceful(SOCKET client_fd) {
+#ifdef _WIN32
+    shutdown(client_fd, SD_SEND);
+#else
+    shutdown(client_fd, SHUT_WR);
+#endif
+    /* Wait for the peer's FIN inside a fixed budget. A 50 ms gap without data is
+       not the end of the exchange - the client is still reading the response -
+       and closing there throws away unsent bytes and RSTs the connection. */
+    long long deadline = http_now_ms() + 300;
+    while (http_now_ms() < deadline) {
+        fd_set read_set;
+        FD_ZERO(&read_set);
+        FD_SET(client_fd, &read_set);
+        struct timeval wait = { 0, 20000 }; /* 20 ms poll */
+#ifdef _WIN32
+        int ready = select(0, &read_set, NULL, NULL, &wait);
+#else
+        int ready = select((int)client_fd + 1, &read_set, NULL, NULL, &wait);
+#endif
+        if (ready < 0) break;
+        if (ready == 0) continue;
+        char sink[4096];
+        if (recv(client_fd, sink, (int)sizeof(sink), 0) <= 0) break;
+    }
+    closesocket(client_fd);
 }
 
 /* WEB-001: one worker thread owns one connection; while the client keeps it
@@ -1124,7 +1318,7 @@ static void http_process_task(HttpTask *data) {
     while (alive) {
         alive = http_serve_one(data->vm, data->handler_fn, client_fd);
     }
-    closesocket(client_fd);
+    http_close_graceful(client_fd);
 }
 
 /* === Helper: string operations === */
@@ -2132,6 +2326,14 @@ TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
                 fprintf(stderr, "tllvm: socket failed\n");
                 return tll_null();
             }
+            /* SO_REUSEADDR lets a second process bind this port on Windows, and
+               then two servers split the traffic: a client gets resets from a
+               server that never logged its request. Ask before binding. */
+            if (http_port_in_use(host, port)) {
+                fprintf(stderr, "tllvm: %s:%d is already in use by another server\n", host, port);
+                closesocket(server_fd);
+                return tll_null();
+            }
             int opt = 1;
             setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
             struct sockaddr_in address;
@@ -2153,6 +2355,10 @@ TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
             if (!g_vm_lock_initialized) {
                 InitializeCriticalSection(&g_vm_lock);
                 g_vm_lock_initialized = 1;
+            }
+            if (!g_log_lock_initialized) {
+                InitializeCriticalSection(&g_log_lock);
+                g_log_lock_initialized = 1;
             }
             if (!g_pool_initialized) {
                 init_worker_pool();
@@ -2195,6 +2401,14 @@ TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
             SOCKET server_fd = socket(AF_INET, SOCK_STREAM, 0);
             if (server_fd == INVALID_SOCKET) {
                 fprintf(stderr, "tllvm: socket failed\n");
+                return tll_null();
+            }
+            /* SO_REUSEADDR lets a second process bind this port on Windows, and
+               then two servers split the traffic: a client gets resets from a
+               server that never logged its request. Ask before binding. */
+            if (http_port_in_use(host, port)) {
+                fprintf(stderr, "tllvm: %s:%d is already in use by another server\n", host, port);
+                closesocket(server_fd);
                 return tll_null();
             }
             int opt = 1;
@@ -2288,6 +2502,14 @@ TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
             SOCKET server_fd = socket(AF_INET, SOCK_STREAM, 0);
             if (server_fd == INVALID_SOCKET) {
                 fprintf(stderr, "tllvm: socket failed\n");
+                return tll_null();
+            }
+            /* SO_REUSEADDR lets a second process bind this port on Windows, and
+               then two servers split the traffic: a client gets resets from a
+               server that never logged its request. Ask before binding. */
+            if (http_port_in_use(host, port)) {
+                fprintf(stderr, "tllvm: %s:%d is already in use by another server\n", host, port);
+                closesocket(server_fd);
                 return tll_null();
             }
             int opt = 1;

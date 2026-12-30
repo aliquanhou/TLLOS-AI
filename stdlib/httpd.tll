@@ -114,6 +114,166 @@ fn httpd_path(req: map) -> string {
     return convert.toString(req["path"])
 }
 
+// === Form body (WEB-009) ===
+
+// Whether the request body is an urlencoded form. A charset parameter is
+// tolerated ("application/x-www-form-urlencoded; charset=utf-8").
+fn httpd_isFormRequest(req: map) -> bool {
+    let ct = strings.toLower(httpd_header(req, "Content-Type"))
+    if ct == "" {
+        ct = strings.toLower(httpd_header(req, "content-type"))
+    }
+    return strings.startsWith(ct, "application/x-www-form-urlencoded")
+}
+
+// Parse the urlencoded request body into a map. The host hands the body over
+// untouched, so the escape rules live in exactly one place: string_pctDecode,
+// the same decoder query strings use ('+' means space).
+// A name that appears twice keeps its first value - the same rule the query
+// parser follows, so a form and a query string never disagree.
+fn httpd_formMap(req: map) -> map {
+    let out: map = {}
+    let body = req["body"]
+    if body == null {
+        return out
+    }
+    let text = convert.toString(body)
+    if text == "" {
+        return out
+    }
+    let pairs = strings.split(text, "&")
+    let i = 0
+    while i < arrays.length(pairs) {
+        let pair = convert.toString(arrays.get(pairs, i))
+        if pair != "" {
+            let eq = strings.indexOf(pair, "=")
+            let rawKey = pair
+            let rawValue = ""
+            if eq >= 0 {
+                rawKey = strings.substring(pair, 0, eq)
+                rawValue = strings.substring(pair, eq + 1, strings.length(pair))
+            }
+            let key = string_pctDecode(rawKey)
+            if out[key] == null {
+                out[key] = string_pctDecode(rawValue)
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// One urlencoded form field. Empty string when absent, so callers do not have
+// to null-check every read.
+fn httpd_formValue(req: map, key: string) -> string {
+    let form = httpd_formMap(req)
+    let v = form[key]
+    if v == null {
+        return ""
+    }
+    return convert.toString(v)
+}
+
+// === Cookies (WEB-010) ===
+
+// Parse the Cookie request header into a name -> value map. Names are trimmed
+// and a repeated name keeps its first value, matching how browsers send them.
+fn httpd_cookies(req: map) -> map {
+    let out: map = {}
+    let raw = httpd_header(req, "Cookie")
+    if raw == "" {
+        raw = httpd_header(req, "cookie")
+    }
+    if raw == "" {
+        return out
+    }
+    let pairs = strings.split(raw, ";")
+    let i = 0
+    while i < arrays.length(pairs) {
+        let pair = strings.trim(convert.toString(arrays.get(pairs, i)))
+        if pair != "" {
+            let eq = strings.indexOf(pair, "=")
+            if eq > 0 {
+                let name = strings.trim(strings.substring(pair, 0, eq))
+                let value = strings.trim(strings.substring(pair, eq + 1, strings.length(pair)))
+                if out[name] == null {
+                    out[name] = value
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn httpd_cookie(req: map, name: string) -> string {
+    let all = httpd_cookies(req)
+    let v = all[name]
+    if v == null {
+        return ""
+    }
+    return convert.toString(v)
+}
+
+// Append one value to a response header that may repeat. Set-Cookie is the
+// reason this exists: several cookies cannot be folded into one line, so the
+// value is held as an array and the host emits one line per element.
+fn httpd_addHeaderValue(resp: map, name: string, value: string) -> void {
+    let headers = resp["headers"]
+    if headers == null {
+        headers = {}
+    }
+    let existing = headers[name]
+    if existing == null {
+        headers[name] = [value]
+    } else {
+        let pushed = false
+        try {
+            arrays.push(existing, value)
+            pushed = true
+        } catch e {
+            pushed = false
+        }
+        if pushed == false {
+            headers[name] = [convert.toString(existing), value]
+        }
+    }
+    resp["headers"] = headers
+}
+
+// Set one cookie. opts understands path, maxAge, sameSite, httpOnly, secure;
+// an absent key simply omits the attribute. A value containing ';', ',', CR or
+// LF is refused instead of being emitted - a cookie value cannot be quoted and
+// must never be able to break the header line.
+fn httpd_setCookie(resp: map, name: string, value: string, opts: map) -> void {
+    if name == "" || strings.contains(name, "=") || strings.contains(name, ";") {
+        return
+    }
+    if strings.contains(value, ";") || strings.contains(value, ",") ||
+        strings.contains(value, "\r") || strings.contains(value, "\n") {
+        return
+    }
+    let cookie = name + "=" + value
+    if opts != null {
+        if opts["path"] != null {
+            cookie = cookie + "; Path=" + convert.toString(opts["path"])
+        }
+        if opts["maxAge"] != null {
+            cookie = cookie + "; Max-Age=" + convert.toString(opts["maxAge"])
+        }
+        if opts["sameSite"] != null {
+            cookie = cookie + "; SameSite=" + convert.toString(opts["sameSite"])
+        }
+        if opts["httpOnly"] == true {
+            cookie = cookie + "; HttpOnly"
+        }
+        if opts["secure"] == true {
+            cookie = cookie + "; Secure"
+        }
+    }
+    httpd_addHeaderValue(resp, "Set-Cookie", cookie)
+}
+
 // === Router ===
 
 // Route entry: { method: string, pattern: string, handler: fn }

@@ -1,0 +1,49 @@
+// WEB-009 / WEB-010 fixture: urlencoded form bodies and cookies.
+//
+// Start: tllvm main.tllbc <addr>
+//   POST /form        -> 200 JSON of the whole parsed form
+//   POST /echo        -> 200 text of the "name" field (proves '+' and escapes)
+//   POST /echoCity    -> 200 text of the "city" field (non-ASCII round trip)
+//   GET  /readcookie  -> 200 JSON { sid, theme } read from the Cookie header
+//   GET  /setcookie   -> 200 JSON + two Set-Cookie headers
+
+from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_post, httpd_listen, httpd_json, httpd_text, httpd_formMap, httpd_formValue, httpd_cookies, httpd_setCookie
+
+fn form(req: map) -> map {
+    return httpd_json(httpd_formMap(req), 200)
+}
+
+fn echo(req: map) -> map {
+    return httpd_text(httpd_formValue(req, "name"), 200)
+}
+
+fn echoCity(req: map) -> map {
+    return httpd_text(httpd_formValue(req, "city"), 200)
+}
+
+fn readCookie(req: map) -> map {
+    let all = httpd_cookies(req)
+    return httpd_json({
+        sid: convert.toString(all["sid"]),
+        theme: convert.toString(all["theme"])
+    }, 200)
+}
+
+fn setCookie(req: map) -> map {
+    let resp = httpd_json({ ok: true }, 200)
+    httpd_setCookie(resp, "sid", "abc123", { path: "/", httpOnly: true, sameSite: "Lax" })
+    httpd_setCookie(resp, "theme", "dark", { maxAge: 3600 })
+    return resp
+}
+
+fn main() {
+    let args = process.argv
+    let addr = convert.toString(arrays.get(args, 2))
+    let router = httpd_newRouter()
+    httpd_post(router, "/form", form)
+    httpd_post(router, "/echo", echo)
+    httpd_post(router, "/echoCity", echoCity)
+    httpd_get(router, "/readcookie", readCookie)
+    httpd_get(router, "/setcookie", setCookie)
+    httpd_listen(router, addr)
+}

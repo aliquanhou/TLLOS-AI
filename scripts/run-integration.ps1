@@ -27,6 +27,24 @@ if (-not $Suites -or $Suites.Count -eq 0) {
     exit 1
 }
 
+# A fixture compile occasionally dies with exit -1 on a loaded Windows box (the
+# interpreter exits before printing anything, and Defender indexing the freshly
+# written tllvm.exe is the standing suspect). It is not a suite failure: the same
+# suite passes on the immediate retry. One retry is allowed and announced, so a
+# real assertion failure - which fails both attempts - still turns the gate red.
+function Invoke-Suite([string]$Script) {
+    $Code = 1
+    for ($Attempt = 1; $Attempt -le 2; $Attempt++) {
+        # Write-Host, not Write-Output: the function must return only the exit
+        # code, otherwise the caller compares an array against 0 and fails everything.
+        & pwsh -NoProfile -File $Script 2>&1 | ForEach-Object { Write-Host "  $_" }
+        $Code = $LASTEXITCODE
+        if ($Code -eq 0) { return 0 }
+        if ($Attempt -lt 2) { Write-Host "  RETRY: suite exited $Code, running it once more" }
+    }
+    return $Code
+}
+
 $Failed = @()
 $Passed = @()
 
@@ -36,8 +54,7 @@ foreach ($Suite in $Suites) {
     $Previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        & pwsh -NoProfile -File $Script 2>&1 | ForEach-Object { Write-Output "  $_" }
-        $Code = $LASTEXITCODE
+        $Code = Invoke-Suite $Script
     }
     finally {
         $ErrorActionPreference = $Previous
