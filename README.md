@@ -4,9 +4,9 @@
 > built so that humans and AI agents can write, compile, test and maintain software against one verifiable contract.
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](https://github.com/aliquanhou/TLLOS-AI)
+[![Version](https://img.shields.io/badge/version-0.1.1-blue.svg)](https://github.com/aliquanhou/TLLOS-AI)
 
-**Release 0.1.0 — Kernel Baseline + Official Template System.**
+**Release 0.1.1 — Kernel Baseline + Official Template System.**
 A clean clone builds the VM, rebuilds its own compiler from source, passes its test
 suite, and verifies every READY project template end to end. Nothing below claims
 more than that; each capability is listed next to the evidence that backs it.
