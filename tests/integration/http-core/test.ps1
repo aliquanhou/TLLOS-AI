@@ -256,38 +256,78 @@ try {
 finally { Stop-Srv }
 
 # --- spec 6 concurrency ---------------------------------------------------
+# 测量口径（2026-12-31 改三稿，前两稿都红在测量工具上，不是红在服务端）：
+#
+#   一稿：循环里 Start-ThreadJob ×8，秒表在建线程之前就按下了 → 窗口里混进了 8 个
+#        runspace 的创建时间（本机几十毫秒、2 核 runner 上秒级），测的是线程启动。
+#   二稿：单线程先连 8 条再一起发 → 客户端的 connect/write 本身就占几十毫秒一条，
+#        8 条串起来又是半秒，测的是 PowerShell 的套接字开销。
+#
+# 三稿（现行）：**不看客户端时钟，只看服务端自己打的日志**。spec §8 要求每请求一行
+# `[http] METHOD PATH STATUS BYTES Nms`，这个 Nms 是从"开始处理这个请求"到"响应写完"，
+# 队列等待算在内——正好就是 §6.3 与 §6.4 要区分的东西：
+#   串行：8 个请求排队，耗时逐条递增（约 150/310/470/…/1200ms）
+#   真并行：8 条耗时都是 ~100ms（sleep 是墙上时间，与核数无关）
+# 客户端只负责"同时压 8 条连接"，压完怎么慢都不影响判决。
 try {
-    $script:Times = @{}
+    $script:SlowReqMs = @{}
+    $SlowN = 8
+    $SlowMs = 100
     foreach ($mode in @(@{ Name = 'serialized'; Env = @{ TLL_HTTP_WORKERS = '8' } },
                         @{ Name = 'vm-per-worker'; Env = @{ TLL_HTTP_WORKERS = '8'; TLL_HTTP_VM_PER_WORKER = '1' } })) {
         Start-Srv $mode.Env | Out-Null
         $port = $script:Server.Port
-        $sw = [Diagnostics.Stopwatch]::StartNew()
-        $jobs = 1..8 | ForEach-Object {
-            Start-ThreadJob -ScriptBlock {
-                param($port)
-                $c = [Net.Sockets.TcpClient]::new(); $c.Connect('127.0.0.1', $port); $s = $c.GetStream()
-                $CRLF = [string][char]13 + [string][char]10
-                $b = [Text.Encoding]::ASCII.GetBytes("GET /slow HTTP/1.1$CRLF" + "Host: h$CRLF" + "Connection: close$CRLF$CRLF")
-                $s.Write($b, 0, $b.Length)
-                $ms = [IO.MemoryStream]::new(); $buf = New-Object byte[] 4096
-                while (($n = $s.Read($buf, 0, $buf.Length)) -gt 0) { $ms.Write($buf, 0, $n) }
-                $c.Close()
-                [Text.Encoding]::UTF8.GetString($ms.ToArray())
-            } -ArgumentList $port
+        $errPath = $script:Server.Err
+
+        # 建一条就立刻发一条：8 条连接在服务端同时存在，才算"8 个并发请求"。
+        $reqBytes = [Text.Encoding]::ASCII.GetBytes("GET /slow HTTP/1.1$CRLF" + "Host: h$CRLF" + "Connection: close$CRLF$CRLF")
+        $clients = @(); $streams = @()
+        for ($i = 0; $i -lt $SlowN; $i++) {
+            $c = [Net.Sockets.TcpClient]::new()
+            $c.Connect('127.0.0.1', $port)
+            $c.GetStream().Write($reqBytes, 0, $reqBytes.Length)
+            $clients += $c; $streams += $c.GetStream()
         }
-        $results = $jobs | Wait-Job | Receive-Job
-        $jobs | Remove-Job
-        $sw.Stop()
-        $script:Times[$mode.Name] = $sw.ElapsedMilliseconds
-        $allSlow = ($results | Where-Object { $_ -notmatch "slow$" }).Count -eq 0
-        Check "spec 6 8 parallel handlers all answer in $($mode.Name) mode" $allSlow
+        $results = @()
+        foreach ($s in $streams) {
+            $ms = [IO.MemoryStream]::new(); $buf = New-Object byte[] 4096
+            while (($n = $s.Read($buf, 0, $buf.Length)) -gt 0) { $ms.Write($buf, 0, $n) }
+            $results += [Text.Encoding]::UTF8.GetString($ms.ToArray())
+        }
+        foreach ($c in $clients) { $c.Close() }
         Stop-Srv
+
+        $allSlow = ($results.Count -eq $SlowN) -and (($results | Where-Object { $_ -notmatch "slow$" }).Count -eq 0)
+        Check "spec 6 8 parallel handlers all answer in $($mode.Name) mode" $allSlow
+
+        # 服务端日志：每请求 Nms，只取本模式这 8 条
+        $served = @()
+        if (Test-Path -LiteralPath $errPath) {
+            $served = [IO.File]::ReadAllText($errPath) -split "`n" |
+                Select-String -Pattern '\[http\] GET /slow 200 \d+ (\d+)ms' |
+                ForEach-Object { [int]$_.Matches[0].Groups[1].Value } |
+                Select-Object -Last $SlowN
+        }
+        $script:SlowReqMs[$mode.Name] = @($served)
+        Check "spec 6 all $SlowN requests logged their own Nms in $($mode.Name) mode" ($served.Count -eq $SlowN) "logged=$($served.Count)"
     }
-    $serial = $script:Times['serialized']
-    $parallel = $script:Times['vm-per-worker']
-    Check 'spec 6.4 vm-per-worker runs 8x100ms in parallel' ($parallel -lt 800) "parallel=${parallel}ms"
-    Check 'spec 6.3 serialized mode serializes handlers' ($serial -gt 850) "serial=${serial}ms"
+
+    $serialMs = @($script:SlowReqMs['serialized'])
+    $parallelMs = @($script:SlowReqMs['vm-per-worker'])
+    function Get-Median([int[]]$v) {
+        if ($v.Count -eq 0) { return -1 }
+        $s = $v | Sort-Object
+        return $s[[int][Math]::Floor($s.Count / 2)]
+    }
+    $serialMed = Get-Median $serialMs
+    $parallelMed = Get-Median $parallelMs
+
+    # 串行：排队可见，中位数必须明显高于单次 sleep
+    Check 'spec 6.3 serialized mode serializes handlers' ($serialMed -gt ($SlowMs * 3)) "median=${serialMed}ms"
+    # 并行：中位数贴近单次 sleep，且没有任何一条排到了第二位
+    Check 'spec 6.4 vm-per-worker runs 8x100ms in parallel' (($parallelMed -lt ($SlowMs * 2)) -and (($parallelMs | Measure-Object -Maximum).Maximum -lt ($SlowMs * 4))) "median=${parallelMed}ms max=$(($parallelMs | Measure-Object -Maximum).Maximum)ms"
+    # 两种模式必须拉开差距，否则"并行"只是说法
+    Check 'spec 6.3/6.4 parallel is at least 2x faster than serialized' (($parallelMed * 2) -lt $serialMed) "parallel_median=${parallelMed}ms serial_median=${serialMed}ms"
 }
 finally { Stop-Srv }
 
