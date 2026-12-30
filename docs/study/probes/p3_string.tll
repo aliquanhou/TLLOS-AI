@@ -1,0 +1,33 @@
+// 独立探针 3：字符串 UTF-8 口径
+
+fn main() -> int {
+    let s = "中文"
+    io.println("len_bytes 中文 = " + convert.toString(strings.length(s)))
+    io.println("charAt(中文,0) = " + strings.charAt(s, 0))
+    io.println("charAt(中文,1) = " + strings.charAt(s, 1))
+    io.println("s[0] = " + s[0])
+    io.println("s[1] = " + s[1])
+    io.println("charCodeAt(0) = " + convert.toString(strings.charCodeAt(s, 0)))
+    io.println("concat = " + ("a" + "b"))
+    io.println("lt = " + convert.toString("a" < "b"))
+    io.println("split = " + convert.toString(strings.length(strings.split("a,b,c", ","))))
+    io.println("join = " + strings.join(strings.split("a,b,c", ","), "-"))
+    io.println("substring(0,3) = " + strings.substring(s, 0, 3))
+    io.println("replace = " + strings.replace("aaa", "a", "b"))
+    io.println("replaceAll = " + strings.replaceAll("aaa", "a", "b"))
+    io.println("reverse(abc) = " + strings.reverse("abc"))
+    io.println("isEmpty = " + convert.toString(strings.isEmpty("")))
+    io.println("toUpper = " + strings.toUpper("abc"))
+    io.println("indexOf(abc,b) = " + convert.toString(strings.indexOf("abc", "b")))
+    // 越界
+    io.println("charAt(3位越界) = [" + strings.charAt("abc", 10) + "]")
+    io.println("substring越界 = [" + strings.substring("abc", 1, 99) + "]")
+    // 转义与特殊字符
+    io.println("tab=[" + "\t" + "]")
+    io.println("newline_len = " + convert.toString(strings.length("a\nb")))
+    // 数字转字符串
+    io.println("num2str = " + convert.toString(12345))
+    io.println("float2str = " + convert.toString(1234.5678))
+    io.println("charCode大小写 = " + convert.toString(convert.charCode("A")))
+    return 0
+}

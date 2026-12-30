@@ -1,0 +1,10 @@
+// 模块导入探针：相对路径、循环导入、缺失模块
+from "./lib/mathx" import addx, twicex
+from "./lib/cyc_a" import ca
+
+fn main() -> int {
+    io.println("addx(2,3)=" + convert.toString(addx(2, 3)))
+    io.println("twicex(21)=" + convert.toString(twicex(21)))
+    io.println("cyclic=" + ca())
+    return 0
+}

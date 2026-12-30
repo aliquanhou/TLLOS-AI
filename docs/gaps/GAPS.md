@@ -1,26 +1,26 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `c56c5e1`。
+> 源提交 `a2a89f5`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 76 |
-| 未关闭 | 39 |
-| 未关闭·去重后 | 30 |
-| P0（挡住对外可用） | 19 |
-| P0·去重后 | 10 |
+| 登记总数 | 85 |
+| 未关闭 | 33 |
+| 未关闭·去重后 | 24 |
+| P0（挡住对外可用） | 13 |
+| P0·去重后 | 4 |
 | P1（能跑但不够生产） | 18 |
 | P2（体验与生态） | 2 |
-| 已关闭（E1） | 37 |
+| 已关闭（E1） | 52 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
 去重规则：同一件事在语言台账与 web 台账各记一次时，`docs/gaps/aliases.csv` 指定唯一主条目；带 `≈` 的行是被主条目覆盖的重复登记，只用于追溯，不计入"去重后"。
 
-## P0 · 挡住"能对外用" (19)
+## P0 · 挡住"能对外用" (13)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -34,15 +34,9 @@
 | HTTP-019 | language | TLS / HTTPS 终止 ≈ WEB-024 | 只能跑在反向代理后；直连即明文 | 明确"仅支持反代终止 TLS"并写入部署文档，或接 TLS 库 | ledger:language |
 | HTTP-020 | language | 响应压缩（gzip/deflate） ≈ WEB-025 | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） | ledger:language |
 | HTTP-022 | language | 动态响应体上限 256 MiB ≈ WEB-018 | 动态生成 >256 MiB 直接 500，且大响应全量在内存 | 动态响应改分块写（依赖 HTTP-007 chunked） | ledger:language |
-| WEB-012 | web | CSRF 令牌 | 令牌绑定会话；缺失或不匹配 → 403；合法令牌放行 | M1 | ledger:web |
 | WEB-013 | web | bytes 类型（NUL 安全） | 读写含 0x00 的字节序列、length 正确、可切分与拼接；与 string 显式互转 | M2 | ledger:web |
 | WEB-014 | web | multipart/form-data 解析 | 1 文件 + 2 字段的文件名/类型/内容正确；超上限 → 413 | M2 | ledger:web |
 | WEB-015 | web | 二进制响应（动态生成） | 动态生成 PNG/PDF 浏览器可正确接收：Content-Type 正确、字节完整、长度一致 | M2 | ledger:web |
-| WEB-016 | web | handler 并发执行 | 8 并发 × 每 handler 100 ms ≤ 1.5× 单请求耗时；100 并发零 5xx | M3 | ledger:web |
-| WEB-017 | web | 读超时（防 Slowloris） | 半开连接 N 秒后被关闭，worker 不被长期占用 | M3 | ledger:web |
-| WEB-018 | web | 请求体/上传上限可配 | 超限 → 413；上限来自配置而非编译常量 | M3 | ledger:web |
-| WEB-019 | web | 优雅关闭 | SIGTERM 后在途请求完成、新连接被拒、退出码 0 | M3 | ledger:web |
-| WEB-020 | web | 大响应流式写出 | 200 MiB 动态响应不 OOM，进程峰值内存低于 100 MiB | M3 | ledger:web |
 
 ## P1 · 能跑但不够生产 (18)
 
@@ -74,7 +68,7 @@
 | AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
 | TOOL-004 | toolchain | 断点 / 单步 / 栈回溯 | 能在一个 .tll 上断点，异常时打印完整 TLL 栈帧 | 设计最小 CLI 调试器或 DAP | manual |
 
-## 已关闭 · E1（有可失败的门禁） (37)
+## 已关闭 · E1（有可失败的门禁） (52)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -83,6 +77,9 @@
 | CORE-003 | language | 自举确定性（编译器编译自身同哈希） | 只 windows/linux 双跑过 | 把自举哈希写进 CI 日志断言 | ledger:language |
 | CORE-004 | language | 内置函数三向一致性（spec ↔ 编译器 ↔ 宿主） | deferred 项只登记不校验 | deferred 清单逐条落地或降级为 E0 | ledger:language |
 | CORE-006 | language | 字节/字符双口径已定名并落文档 | `strings.length` 仍是字节数（兼容保留）；`string_len` 同为字节口径，属历史名 | 新代码一律用 `string_byteLength` / `string_charLength`；`string_len` 待弃用 | ledger:language |
+| CORE-007 | language | 错误路径唯一退出通道（不再从 C 层 `exit()`，错误前输出不丢） | `TLL_NO_EXIT_ON_UNCAUGHT` 保留为兼容位但不再改变退出通道；`TLL_TRACE_EXIT=1` 时退出打 phase+code 到 stderr | 崩溃取证补 minidump（目前只有异常码与地址一行） | ledger:language |
+| CORE-008 | language | 三平台构建源清单一致（`http_server.c` 与 POSIX `pthread.h` 已补齐，Linux 可编译） | `http_server.c` 此前只进 `build.bat`、`vm.c` 帧池锁在 POSIX 侧缺 `pthread.h`，故 templates/linux-x64 在 … | POSIX 真编译由 templates 作业每轮证明；清单再变时该门禁先红 | ledger:language |
+| CORE-009 | language | 调用深度上限：栈溢出报可捕获错误而非静默错误值 | 无 | 按需把上限做成 VM 选项 | ledger:language |
 | HTTP-001 | language | 请求行严格解析（限定方法 token、版本、单空格） | — | — | ledger:language |
 | HTTP-002 | language | 请求头上限 64 KiB → 431；请求体上限 1 MiB → 413 | 常量硬编码在 C | 常量进配置 | ledger:language |
 | HTTP-003 | language | 请求目标上限 8 KiB，超出 → **414 URI Too Long** | 上限 8 KiB 是本次自定值，未与用户确认 | 若需更大，改 `HTTP_MAX_TARGET_BYTES` 一处 | ledger:language |
@@ -115,6 +112,18 @@
 | WEB-009 | web | urlencoded 表单体解析 | POST 三字段 → 三键值正确；同名键取首个；非 ASCII 与加号正确 | M1 | ledger:web |
 | WEB-010 | web | Cookie 读写 | Set-Cookie 支持 Path/HttpOnly/SameSite；Cookie 请求头解析为 map，重复名取首个 | M1 | ledger:web |
 | WEB-011 | web | Session 存储与签名 | 会话 ID 不可预测；HMAC 签名防篡改；过期清理；进程重启后会话可恢复（文件后端） | M1 | ledger:web |
+| WEB-012 | web | CSRF 令牌 | 令牌 = HMAC(store key, \csrf:\"+会话 id)；缺失或不匹配 → 403（同一文案），合法令牌放行；跨会话令牌必须被拒" | M1 | ledger:web |
+| WEB-016 | web | handler 并发执行 | 同轮相对串行模式的加速比 ≥ 1.5×（8 并发 × 每 handler 100 ms）；100 并发零 5xx | M3 | ledger:web |
+| WEB-017 | web | 读超时（防 Slowloris） | 半开连接在 TLL_HTTP_READ_TIMEOUT_MS（默认 15000 ms，下限 100 ms）内被关闭且不发字节；部分头部后超时回 408；worker 占用被该超时封… | M3 | ledger:web |
+| WEB-018 | web | 请求体/上传上限可配 | 上限来自 TLL_HTTP_MAX_BODY_BYTES（默认 1 MiB）而非编译常量；超限 → 413 且不读 body | M3 | ledger:web |
+| WEB-019 | web | 优雅关闭 | 关闭令牌 POST /__tll/shutdown：错令牌 403、对令牌 202 draining；在飞请求写完、join 后 serve 返回、退出码 0（Windows 无 … | M3 | ledger:web |
+| WEB-020 | web | 大响应流式写出 | stream 函数按 chunked 分块写出；200 MiB 动态响应不 OOM，进程峰值工作集 < 100 MiB | M3 | ledger:web |
+| WEB-029 | web | 并发断言测服务器并发，不测客户端起线程 | 计时窗内不含客户端进程/线程创建；8 个连接在计时前建好；同一二进制的两种模式墙钟可比 | M3 | ledger:web |
+| WEB-030 | web | 每 worker 首个请求的初始化代价可知 | 冷启动一轮并发的墙钟被单独记录，避免把冷启动当成并发缺陷 | M3 | ledger:web |
+| WEB-031 | web | 8 并发下服务器不得静默退出 | 并发请求期间进程消失即失败；stderr 必须留下崩溃或退出痕迹 | M3 | ledger:web |
+| WEB-032 | web | 一个 VM 只被一个线程触碰（串行模式单工作线程；无共用 VM 回退） | 串行模式启动行报 workers=1；`TLL_HTTP_VM_PER_WORKER=1` 下建不出自用 VM 的 worker 拒绝服务而非借用创建者 VM | M3 | ledger:web |
+| WEB-033 | web | vm-per-worker 8 并发下整进程因堆损坏消失 | 8 路并发首轮与持续轮次均无连接被掐断；进程退出码不得为 0xC0000374/0xC0000005 | M3 | ledger:web |
+| WEB-034 | web | 请求级对象在处理结束后归还 | 同一进程连续处理 N 个请求后 req map 与 resp map 引用归零，不依赖进程重启回收 | M3 | ledger:web |
 
 ## 怎么关掉一条
 

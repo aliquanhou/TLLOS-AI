@@ -1,0 +1,12 @@
+// 负样本 2：未定义变量 / 未定义函数 / 实参个数不符 / 除零
+
+fn one(a) {
+    return a
+}
+
+fn main() -> int {
+    io.println("undef=" + convert.toString(nosuchvar))
+    io.println("undeffn=" + convert.toString(nosuchfn(1)))
+    io.println("argcount=" + convert.toString(one(1, 2, 3)))
+    return 0
+}

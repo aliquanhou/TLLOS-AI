@@ -559,8 +559,17 @@ static TLLValue hs_fork_value(TLLValue v, int depth) {
             }
             return out;
         }
+        case TLL_FUNCTION: {
+            /* A function value carries a closure env whose refCount is what
+               keeps it alive. A forked copy is a second owner, so it must hold
+               its own reference: without this, one VM freeing its global took
+               the env out from under the other seven and the heap died
+               (WEB-033, STATUS_HEAP_CORRUPTION 0xC0000374). */
+            tll_value_incref(v);
+            return v;
+        }
         default:
-            return v;   /* functions/bytecode are immutable; scalars are by value */
+            return v;   /* builtins/bytecode are immutable; scalars are by value */
     }
 }
 
@@ -1125,6 +1134,13 @@ static void hs_handle_conn(HsServer *srv, TLLVM *vm, int serialized, HS_SOCK fd)
         TLLValue resp = hs_invoke(srv, vm, serialized, srv->handler, args, 1);
         int reuse = hs_respond(srv, fd, &req, resp, started, vm, serialized);
         if (serialized) hs_mutex_unlock(&srv->vm_lock);
+        /* WEB-034: every request used to leak the request map and the whole
+           response value (maps, strings, the headers map). tll_vm_invoke hands
+           back one owned reference on top of the one the invoke register keeps,
+           so the caller owns these two and must give them back. Without this,
+           resident memory crept up for the life of the process. */
+        tll_value_free(resp);
+        tll_value_free(req_map);
         free(buf);
         buf = NULL;
         if (!reuse || srv->stopping) return;
@@ -1181,8 +1197,16 @@ static void hs_worker_run(HsServer *srv) {
        shared VM, which turns every "in parallel" promise into a queue. */
     if (srv->cfg.vm_per_worker) {
         hs_mutex_lock(&srv->vm_lock);
-        for (int attempt = 0; attempt < 8 && !vm; attempt++) {
-            if (attempt > 0) hs_sleep_ms(2);
+        /* WEB-033: eight workers building their VMs at the same moment on a
+           2-vCPU runner can lose the allocation race. Retry until a deadline
+           rather than a fixed count of 2 ms naps, so a transient shortage
+           costs latency instead of an entire pool that refuses to serve. */
+        long long deadline = hs_now_ms() + 1000;
+        for (int attempt = 0; !vm; attempt++) {
+            if (attempt > 0) {
+                if (hs_now_ms() >= deadline) break;
+                hs_sleep_ms(5);
+            }
             vm = tll_vm_create_isolated(srv->program);
             if (vm) hs_inherit_globals(vm, srv->owner_vm);
         }
@@ -1190,17 +1214,24 @@ static void hs_worker_run(HsServer *srv) {
         if (vm) serialized = 0;
     }
     if (!vm) {
-        vm = srv->owner_vm;
-        serialized = 1;
-        /* Only a per-worker server can regress here; in serialized mode the
-           shared VM is the design, not a fallback. */
         if (srv->cfg.vm_per_worker) {
+            /* spec 6.7 (WEB-032): a worker that cannot build its own VM must NOT
+               fall back to the owner's VM. That fallback is exactly the
+               "one VM, several threads" configuration that kills the process
+               under load (WEB-031); refusing to serve is the honest failure. */
 #ifdef _WIN32
             InterlockedIncrement((volatile LONG *)&srv->fallbacks);
 #else
             __sync_add_and_fetch(&srv->fallbacks, 1);
 #endif
+            hs_mutex_lock(&srv->q_lock);
+            srv->ready++;
+            hs_cond_broadcast(&srv->q_cond);
+            hs_mutex_unlock(&srv->q_lock);
+            return;
         }
+        vm = srv->owner_vm;
+        serialized = 1;
     }
     hs_mutex_lock(&srv->q_lock);
     srv->ready++;
@@ -1334,6 +1365,14 @@ TLLValue tll_http_serve(TLLVM *vm, TLLValue *args, int argCount) {
     hs_mutex_init(&srv.count_lock);
     hs_cond_init(&srv.q_cond);
     srv.worker_count = srv.cfg.workers;
+    /* spec 6.7 (WEB-032): serialized mode runs ONE worker, not N workers behind
+       one lock. The lock made the TLL zone single-threaded anyway, so the extra
+       threads bought no parallelism - but they did hand one shared VM to N
+       threads, and on a 2-vCPU host an 8-way burst of /slow sometimes killed the
+       process outright with nothing on stderr (WEB-031). Reproduced on upstream
+       2e5cbf8 as well, so it predates this branch. One VM = one thread.
+       TLL_HTTP_WORKERS therefore sizes the pool only in vm-per-worker mode. */
+    if (!srv.cfg.vm_per_worker) srv.worker_count = 1;
 
     HS_SOCK listen_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (listen_fd == HS_INVALID) {
@@ -1400,14 +1439,35 @@ TLLValue tll_http_serve(TLLVM *vm, TLLValue *args, int argCount) {
         }
         hs_mutex_unlock(&srv.q_lock);
     }
+    /* Every worker refused its VM: there is nobody to serve. Fail loudly instead
+       of queueing connections until they time out (spec 6.7). */
+    if (srv.fallbacks >= srv.worker_count) {
+        fprintf(stderr, "tllvm: no worker could create its own VM (%ld of %d); refusing to start\n",
+                (long)srv.fallbacks, srv.worker_count);
+        hs_mutex_lock(&srv.q_lock);
+        srv.stopping = 1;
+        hs_cond_broadcast(&srv.q_cond);
+        hs_mutex_unlock(&srv.q_lock);
+        for (int i = 0; i < srv.worker_count; i++) {
+#ifdef _WIN32
+            WaitForSingleObject(srv.threads[i], INFINITE);
+            CloseHandle(srv.threads[i]);
+#else
+            pthread_join(srv.threads[i], NULL);
+#endif
+        }
+        hs_close(listen_fd);
+        srv.listen_fd = HS_INVALID;
+        goto cleanup;
+    }
     fprintf(stderr, "tllvm: HTTP server listening on %s:%d (workers=%d, mode=%s)\n",
             host, port, srv.worker_count, srv.cfg.vm_per_worker ? "vm-per-worker" : "serialized");
     if (srv.fallbacks > 0) {
-        /* Say it out loud: a request served from the shared VM is serialized
-           behind the VM lock, so the observed parallelism is lower than the
-           configured worker count. Silently accepting that is how a suite
-           asserting "8 in parallel" starts failing months later. */
-        fprintf(stderr, "tllvm: warning: %ld of %d workers fell back to the shared VM\n",
+        /* Say it out loud (spec 6.7): those workers are not serving, so the
+           effective parallelism is lower than the configured worker count.
+           Silently accepting that is how a suite asserting "8 in parallel"
+           starts failing months later. */
+        fprintf(stderr, "tllvm: warning: %ld of %d workers could not create their own VM and are not serving\n",
                 (long)srv.fallbacks, srv.worker_count);
     }
     fprintf(stderr, "tllvm: http limits: body<=%zu bytes, read timeout=%d ms, graceful shutdown=%s\n",

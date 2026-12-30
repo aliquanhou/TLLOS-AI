@@ -1,0 +1,40 @@
+# h1_http_concurrency.ps1 采样（本机限 2 核模拟 CI runner，2026-12-30 16:17）
+
+=== vm-per-worker ===
+mode=vm-per-worker vm=F:\TLLOS-AI-study\host\c\tllvm.exe rounds=5
+cold  8x/slow wall=1647ms bad=0
+warm  16x/ok done
+steady round=1 wall=221ms bad=0
+steady round=2 wall=263ms bad=0
+steady round=3 wall=202ms bad=0
+steady round=4 wall=180ms bad=0
+steady round=5 wall=171ms bad=0
+server_alive=True
+--- server /slow lines ---
+[http] GET /slow 200 4 109ms id=15b5bca300000037
+[http] GET /slow 200 4 109ms id=15b5bca300000038
+[http] GET /slow 200 4 109ms id=15b5be2a0000003a
+[http] GET /slow 200 4 109ms id=15b5be2a00000039
+[http] GET /slow 200 4 109ms id=15b5be2a0000003b
+[http] GET /slow 200 4 109ms id=15b5be2a0000003c
+[http] GET /slow 200 4 109ms id=15b5be2a0000003d
+[http] GET /slow 200 4 109ms id=15b5be2a0000003e
+[http] GET /slow 200 4 109ms id=15b5be2a0000003f
+[http] GET /slow 200 4 109ms id=15b5be2a00000040
+
+=== serialized ===
+mode=serialized vm=F:\TLLOS-AI-study\host\c\tllvm.exe rounds=5
+cold  8x/slow wall=2055ms bad=0
+warm  16x/ok done
+steady round=1 wall=1837ms bad=7
+SERVER DIED after round 1 (WEB-031 symptom)
+--- server /slow lines ---
+[http] GET /slow 200 4 156ms id=15b5ce0800000001
+[http] GET /slow 200 4 422ms id=15b5cf2200000002
+[http] GET /slow 200 4 719ms id=15b5d05a00000003
+[http] GET /slow 200 4 891ms id=15b5d10600000004
+[http] GET /slow 200 4 1125ms id=15b5d1f000000005
+[http] GET /slow 200 4 1360ms id=15b5d2db00000006
+[http] GET /slow 200 4 1547ms id=15b5d39600000007
+[http] GET /slow 200 4 1735ms id=15b5d45200000008
+[http] GET /slow 200 4 109ms id=15b5d66500000019

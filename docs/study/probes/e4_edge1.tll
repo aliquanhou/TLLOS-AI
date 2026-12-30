@@ -1,0 +1,13 @@
+// 边界 1：除零与越界（逐条，避免一条抛异常吞掉后面的）
+fn main() -> int {
+    io.println("a_int_div0 = " + convert.toString(7 / 0))
+    io.println("b_neg_int_div0 = " + convert.toString(-7 / 0))
+    io.println("c_float_div0 = " + convert.toString(7.0 / 0.0))
+    io.println("d_0_div_0 = " + convert.toString(0.0 / 0.0))
+    let arr = [1, 2, 3]
+    io.println("e_oob_get = " + convert.toString(arr[99]))
+    io.println("f_neg_index = " + convert.toString(arr[-1]))
+    io.println("g_str_plus_int = " + ("ab" + 1))
+    io.println("h_int_plus_str = " + convert.toString(1 + "ab"))
+    return 0
+}

@@ -1,0 +1,56 @@
+# WEB-033 / WEB-034 取证记录（2026-12-30，本机两核限核 i3-1231v3）
+
+机台：Windows，`ProcessorAffinity=3`（2 逻辑核），二进制 `host/c/tllvm.exe`（release），
+固定件 `tests/integration/http-core/main.tllbc`（路由 `/slow` = `time.sleep(100)` 后返回 4 字节）。
+
+## 1. 症状与定位过程
+
+| 步骤 | 做法 | 结果 |
+|---|---|---|
+| 直接复现 | `docs/study/probes/w1_heap_hunt.ps1 -NoGdb -Rounds 120` | 修复前第 2/3/19 轮必死，`server exit=-1073740940`（`0xC0000374` STATUS_HEAP_CORRUPTION），伴随 `EMPTY: rN=k`（200 但 body 0 字节） |
+| gdb 抓栈 | 同上去掉 `-NoGdb` | 停在 `map_get(map=0x10eb00)` ← `hs_respond` ← `hs_handle_conn` ← `hs_worker_run`；另一线程栈为 `fprintf` ← `hs_log` ← `hs_respond`；同轮 `resp.as.map` 完全无效 |
+| 关帧池 | `FRAME_POOL_MAX` 临时改 0 | 仍死（`0xC0000005`），排除帧池复用 |
+| 局部化 | 三个探针 app（`docs/study/probes/apps/`）：A 常量字符串 / B 每次新建响应 map / C 路由+新建 map（无 sleep），各 80 轮 × 8 客户端 | 三者全部存活 → 缺陷需要「多线程同时停留在 VM 内」这一条件，`/slow` 的 sleep 正好制造该窗口 |
+| 单线程/单并发 | `-Workers 1 -Clients 8` 60 轮；`-Workers 8 -Clients 1` 150 轮 | 均存活 → 排除「一个 VM 多线程」与「多 VM 串行」 |
+| 自建堆取证 | `docs/study/probes/heap_probe/`（`-Dmalloc=hp_*` 重命名 + 16B 块头 + 128B 红区 + 幽灵隔离 + 写后监控线程） | 幽灵隔离模式 80 轮无 `HP-DOUBLE-FREE`/`HP-OVERFLOW`/`HP-WRITE-AFTER-FREE`；把幽灵交回 CRT 时必在 `RtlFreeHeap` 内断 → 说明损坏来自「块入 CRT 之后仍被使用」 |
+
+## 2. 已定位并修复的三处根因
+
+1. **invoke 路径白扣闭包环境引用**：`tll_vm_invoke` 从未为 `env` 增加引用，而 `free_frame` 无条件 decref。
+   每次 invoke 少一个引用，数百请求后环境被释放而 VM 仍在用 → 堆损坏。
+   修法：`vm.c` 建帧前 `TLL_RC_INC(&env->refCount)`，建帧失败时归还。
+2. **共享对象引用计数非原子**：program 常量池字符串被所有 VM 共享，`refCount++/--` 在多线程下丢更新。
+   修法：`runtime/tll_runtime.h` 新增 `TLL_RC_INC/TLL_RC_DEC`（`_MSC_VER` 走 `_Interlocked*`，其余 `__atomic_*`），
+   `runtime/value.c` 9 处、`host/c/vm.c` 5 处全部改走原语。
+3. **分配失败未检查**：帧/VM/寄存器 `calloc` 失败后仍继续写 → 写穿 NULL。
+   修法：`frame_pool_acquire`、`tll_vm_create`、`create_frame` 及各 call 站点全部 NULL 保护；
+   worker 建 VM 改为 1 s 截止重试，全失败拒绝启动。
+
+## 3. 修复后实测（release 二进制，8 客户端并发）
+
+| 批次 | 轮次 | 结果 |
+|---|---|---|
+| 1 | 150 | SURVIVED，`EMPTY: none` |
+| 2 | 150 | SURVIVED，`EMPTY: none` |
+| 3 | 150 | SURVIVED，`EMPTY: none` |
+| 4 | 120 | SURVIVED，`EMPTY: none` |
+| 5 | 200（含 WEB-034 归还修复） | SURVIVED，`EMPTY: none` |
+| 6 | 200（同上） | SURVIVED，`EMPTY: none` |
+| 7 | 100（新增 CI 门禁形式 `-AsGate`） | exit=0，SURVIVED |
+
+合计 1070 轮 × 8 客户端，无进程死亡、无空 body。
+
+同期回归：`scripts/run-tests.bat` 50/50、`scripts/run-integration.ps1` 11/11（http-core 33/33）、
+`verify-ledger` / `verify-web-production-ledger` / `verify-gaps` / `verify-build-parity` /
+`verify-builtin-spec-conformance` 全绿。
+
+## 4. 顺带修复与新增
+
+- **WEB-034 请求级泄漏**：`hs_handle_conn` 既不释放 `resp` 也不释放 `req_map`，每请求泄漏一张请求 map
+  （含 headers 数组与全部字符串）与整个响应 map；现按「调用方持有」在写响应后归还。
+- **WEB-035 调用深度上限**：`do_call` 在 `callStackSize >= 2000` 抛 `call stack depth exceeded`。
+  修复前 `tests/regression/a2-circular-dependency`（互递归）耗尽帧分配器后**返回空值、退出 0**
+  （更早的版本则是 `0xC0000005` 崩溃），即该用例的「expectError」此前靠崩溃满足；
+  现在得到 `Uncaught exception: call stack depth exceeded`、exit=1。
+- **CI 新门禁**：`.github/workflows/ci.yml` 增 `Concurrency stability (8 clients x 60 rounds)`，
+  跑 `w1_heap_hunt.ps1 -AsGate`，死亡或空 body 即失败——此前所有套件都只发单请求，压不到并发窗口。

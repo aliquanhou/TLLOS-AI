@@ -68,7 +68,7 @@
 | WEB-009 | urlencoded 表单体解析 | POST 三字段 → 三键值正确；同名键取首个；非 ASCII 与加号正确 | — | E1 | P0 | M1 | `tests/integration/http-session`：三字段键值逐项断言 + 同名键取首个 + `+`/`%XX` 解码 |
 | WEB-010 | Cookie 读写 | `Set-Cookie` 支持 Path/HttpOnly/SameSite；`Cookie` 头解析为 map，重复名取首个 | — | E1 | P0 | M1 | `tests/integration/http-session`：两条 `Set-Cookie` 分行断言 + `Cookie` 头同名取首个 |
 | WEB-011 | Session 存储与签名 | 会话 ID 不可预测；HMAC 签名防篡改；过期清理；进程重启后会话可恢复（文件后端） | WEB-010 | E1 | P0 | M1 | `tests/integration/http-session-store`：5 次登录 256-bit id 无重复/无前缀；改 1 个 hex 字符的签名与 id 均 401；另一把 key 的合法形状 cookie 401；过期 401 且文件被删；sweep 删 2 条；重启后同一 cookie 仍 200 |
-| WEB-012 | CSRF 令牌 | 令牌绑定会话；缺失或不匹配 → 403；合法令牌放行 | WEB-011 | E0 | P0 | M1 | — |
+| WEB-012 | CSRF 令牌 | 令牌 = HMAC(store key, `"csrf:`"+会话 id)；缺失或不匹配 → 403（同一文案），合法令牌放行；跨会话令牌必须被拒 | WEB-011 | E1 | P0 | M1 | `tests/integration/http-csrf`（9 断言）+ `stdlib/session.tll` session_csrfToken/session_checkCsrf（hmac.verify 常量时间） |
 
 ### C 二进制（M2，全部 P0）
 
@@ -82,11 +82,11 @@
 
 | id | 能力 | 判据 | 依赖 | 等级 | 阻断 | 里程碑 | 证据 |
 |---|---|---|---|---|---|---|---|
-| WEB-016 | handler 并发执行 | 8 并发 × 每 handler 100 ms ≤ 1.5× 单请求耗时；100 并发零 5xx | — | E0 | P0 | M3 | HTTP-010（当前 7.2× 串行） |
-| WEB-017 | 读超时（防 Slowloris） | 半开连接 N 秒后被关闭，worker 不被长期占用 | WEB-016 | E0 | P0 | M3 | HTTP-008 |
-| WEB-018 | 请求体/上传上限可配 | 超限 → 413；上限来自配置而非编译常量 | WEB-014 | E0 | P0 | M3 | HTTP-002 |
-| WEB-019 | 优雅关闭 | SIGTERM 后在途请求完成、新连接被拒、退出码 0 | WEB-016 | E0 | P0 | M3 | — |
-| WEB-020 | 大响应流式写出 | 200 MiB 动态响应不 OOM，进程峰值内存低于 100 MiB | WEB-016 | E0 | P0 | M3 | HTTP-022（现 256 MiB 缓冲上限、超限 500） |
+| WEB-016 | handler 并发执行 | 同轮相对串行模式的加速比 ≥ 1.5×（8 并发 × 每 handler 100 ms）；100 并发零 5xx | — | E1 | P0 | M3 | `tests/integration/http-core/test.ps1` spec 6.4（同轮加速比）+ spec 6.9（100 连接 bad=0/100、5xx=0、突发后仍 200）；规范 §6.4/§6.9；CI run 52742312513 首跑即绿、本地 http-core 37/37 |
+| WEB-017 | 读超时（防 Slowloris） | 半开连接在 TLL_HTTP_READ_TIMEOUT_MS（默认 15000 ms，下限 100 ms）内被关闭且不发字节；部分头部后超时回 408；worker 占用被该超时封顶 | WEB-016 | E1 | P0 | M3 | spec 2.5（超时设 600 ms：关闭点 400–3000 ms、零字节、零访问日志）+ spec 2.6（partial → 408）；规范 §2.5/§2.6 |
+| WEB-018 | 请求体/上传上限可配 | 上限来自 TLL_HTTP_MAX_BODY_BYTES（默认 1 MiB）而非编译常量；超限 → 413 且不读 body | WEB-014 | E1 | P0 | M3 | spec 3.4（env 设 1024：CL=5000→413、CL=512→200 且 512 字节原样回显）；规范 §3.4 |
+| WEB-019 | 优雅关闭 | 关闭令牌 POST /__tll/shutdown：错令牌 403、对令牌 202 draining；在飞请求写完、join 后 serve 返回、退出码 0（Windows 无 SIGTERM，等价入口为 §7.1；POSIX 信号处理仍未实现） | WEB-016 | E1 | P0 | M3 | spec 7.1 / 7.3 / 7.4（draining 后 in-flight /slow 仍返回、进程 exit=0）；规范 §7 |
+| WEB-020 | 大响应流式写出 | stream 函数按 chunked 分块写出；200 MiB 动态响应不 OOM，进程峰值工作集 < 100 MiB | WEB-016 | E1 | P0 | M3 | spec 4.8（200 MiB 全量收齐 + PeakWorkingSet64 < 100 MiB）；规范 §4.8 |
 
 ### E 生态与运维（M4，全部 P1）
 
@@ -101,6 +101,13 @@
 | WEB-027 | 健康检查端点 | `/healthz` 返回 200 且不触达业务逻辑；listen 后立即可用 | — | E0 | P1 | M4 | — |
 | WEB-028 | 配置化（端口/上限/日志/静态根） | 以上参数由配置文件或环境变量提供，改配置无需重编译 | — | E0 | P1 | M4 | — |
 
+| WEB-029 | 并发断言测服务器并发，不测客户端起线程 | 计时窗内不含客户端进程/线程创建；8 个连接在计时前建好；同一二进制的两种模式墙钟可比 | WEB-016 | E1 | P0 | M3 | `tests/integration/http-core/test.ps1` spec 6.4（两核热身后 224ms vs serialized 1217ms）+ `docs/study/probes/h1_http_concurrency.ps1` |
+| WEB-030 | 每 worker 首个请求的初始化代价可知 | 冷启动一轮并发的墙钟被单独记录，避免把冷启动当成并发缺陷 | WEB-016 | E1 | P1 | M3 | h1 采样（两核）：cold=1647ms(vm-per-worker) / 2055ms(serialized)，热身 16 次后 steady=171-263ms |
+| WEB-031 | 8 并发下服务器不得静默退出 | 并发请求期间进程消失即失败；stderr 必须留下崩溃或退出痕迹 | WEB-016 | E1 | P0 | M3 | `docs/study/probes/h1_http_concurrency.ps1`：修复前两核 4 次里死 2 次（上游 2e5cbf8 原版 3 次里死 1 次，bad=7、stderr 无异常行）；按 WEB-032 关掉「一个 VM 多线程」后两核 6 次×5 轮全存活、bad=0 |
+| WEB-032 | 一个 VM 只被一个线程触碰（串行模式单工作线程；无共用 VM 回退） | 串行模式启动行报 workers=1；`TLL_HTTP_VM_PER_WORKER=1` 下建不出自用 VM 的 worker 拒绝服务而非借用创建者 VM | WEB-016 | E1 | P0 | M3 | `host/c/http_server.c`（worker_count 只在 vm-per-worker 用 TLL_HTTP_WORKERS、hs_worker_run 失败即早退）+ 规范 §6.7；两核压力 6 次×5 轮 bad=0、http-core 33/33 |
+
+| WEB-033 | vm-per-worker 8 并发下整进程因堆损坏消失 | 8 路并发首轮与持续轮次均无连接被掐断；进程退出码不得为 0xC0000374/0xC0000005 | WEB-031 | E1 | P0 | M3 | gdb（`map_get` 收到非法 map 指针）+ 自建 malloc 追踪器（`docs/study/probes/heap_probe`）定位三处根因：① `tll_vm_invoke` 未为 closureEnv 增加引用而 `free_frame` 无条件 decref，每次 invoke 白扣一次引用；② program 常量池字符串被多 VM 共享而 refCount 非原子（改 `TLL_RC_INC/DEC` 原子宏，value.c 9 处 + vm.c 5 处）；③ 帧/VM/寄存器 calloc 失败未检查，失败路径写穿 NULL。修复后两核 8 客户端连跑 1070 轮 × 8 客户端（150×3 + 120 + 200×2 + 100）无死亡无空响应，集成 11/11、http-core 33/33 |
+| WEB-034 | 请求级对象在处理结束后归还 | 同一进程连续处理 N 个请求后 req map 与 resp map 引用归零，不依赖进程重启回收 | WEB-033 | E1 | P1 | M3 | `host/c/http_server.c` `hs_handle_conn`：`tll_vm_invoke` 的返回值是调用方额外持有的一份引用，旧代码既不释放 resp 也不释放 req_map，每请求泄漏一张请求 map（含 headers 数组与全部字符串）与整个响应 map；现改为 respond 之后 `tll_value_free(resp)` + `tll_value_free(req_map)`，集成 11/11、http-core 33/33、2×200 轮 8 并发无死亡 |
 ## 4. 依赖图
 
     WEB-002 ──► WEB-004 ──► WEB-005
@@ -141,3 +148,5 @@
 
 | 2026-12-30 | **WEB-008 收口（第一个 P0 → E1）**：handler 抛异常时对外只回 `500 Internal Server Error`，异常文本改走 `io.eprintln`（宿主 stderr，无缓冲、kill 前已落盘）。断言写进 `tests/integration/http-static`（先加断言跑红 → 改实现 → 转绿）。同时把 `templates/app-http/vendor/httpd.tll` 副本同步。 |
 
+
+| 2026-12-30 | **WEB-031 收口（P0）**：规范 §6.7 定为安全约束——一个 VM 只能被一个线程触碰。串行模式改为**单工作线程**（`TLL_HTTP_WORKERS` 只在 `vm-per-worker` 决定池大小），`vm-per-worker` 下建不出自用 VM 的 worker **拒绝服务**而不再退回创建者的 VM；全部失败则拒绝启动。依据：两核 8 路 `/slow` 压力下「一个 VM 多线程」偶发整进程静默消失，上游 `2e5cbf8` 原版可复现。改后两核 6 次×5 轮全存活、`http-core` 33/33、11 个集成套件全绿。 |

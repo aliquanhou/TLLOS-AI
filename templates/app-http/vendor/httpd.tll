@@ -174,6 +174,35 @@ fn httpd_formValue(req: map, key: string) -> string {
     return convert.toString(v)
 }
 
+// === CSRF (WEB-012) ===
+
+// Where a client may put the token. A browser form posts it in a hidden field
+// named _csrf; fetch/XHR usually sends the header. Both are read here so the
+// rule lives in one place instead of in every handler.
+// The form field is only consulted for an urlencoded body: reading it out of an
+// arbitrary body would accept a token hidden inside JSON, which no browser flow
+// needs and which would make the check silently weaker.
+fn httpd_csrfFromRequest(req: map) -> string {
+    let t = httpd_header(req, "X-CSRF-Token")
+    if t == "" {
+        t = httpd_header(req, "x-csrf-token")
+    }
+    if t != "" {
+        return t
+    }
+    if httpd_isFormRequest(req) == true {
+        return httpd_formValue(req, "_csrf")
+    }
+    return ""
+}
+
+// The refusal a failed check must produce. Deliberately one shape and no detail:
+// the caller already knows which check failed, an attacker does not get to learn
+// whether the session was missing, the token was wrong, or both.
+fn httpd_csrfReject() -> map {
+    return httpd_json({ error: "csrf_token_invalid" }, 403)
+}
+
 // === Cookies (WEB-010) ===
 
 // Parse the Cookie request header into a name -> value map. Names are trimmed

@@ -11,7 +11,7 @@
 // file; both load and sweep enforce it, so an expired session is never served
 // even if the sweep has not run yet.
 
-from "./httpd" import httpd_cookie, httpd_setCookie
+from "./httpd" import httpd_cookie, httpd_setCookie, httpd_csrfFromRequest
 
 // Build a store. opts understands dir ("sessions"), key (signing key), ttl
 // (seconds), cookie (cookie name) and sameSite; anything absent keeps its default.
@@ -119,6 +119,42 @@ fn session_attach(store: map, resp: map, sess: map) -> void {
             httpOnly: true,
             sameSite: convert.toString(store["sameSite"])
         })
+}
+
+// === CSRF (WEB-012) ===
+// The token is an HMAC over the session id under the store key, with a domain
+// prefix. Three properties follow from that, and each is asserted in
+// tests/integration/http-csrf:
+//   1. bound to the session: a token minted for session A fails against B,
+//      because the id is part of the signed message;
+//   2. unforgeable without the key: a client cannot compute its own;
+//   3. re-usable within the session and stable across requests, so it can be
+//      embedded in every form of a page without server-side per-form state.
+// The "csrf:" prefix is what keeps it distinct from the cookie signature in
+// session_signature: without it one value would verify as the other.
+fn session_csrfToken(store: map, sess: map) -> string {
+    if sess == null {
+        return ""
+    }
+    return hmac.sha256(convert.toString(store["key"]),
+        "csrf:" + convert.toString(sess["id"]))
+}
+
+// True only when the request carries a token that verifies for this session.
+// hmac.verify is constant-time, so a wrong token leaks nothing about how wrong
+// it is - a byte-by-byte comparator would let an attacker walk the signature.
+// Missing session, missing token and wrong token all answer false; the caller
+// must map that to one indistinguishable 403 (httpd_csrfReject).
+fn session_checkCsrf(store: map, req: map, sess: map) -> bool {
+    if sess == null {
+        return false
+    }
+    let got = httpd_csrfFromRequest(req)
+    if got == "" {
+        return false
+    }
+    return hmac.verify(convert.toString(store["key"]),
+        "csrf:" + convert.toString(sess["id"]), got)
 }
 
 // Drop the record and expire the cookie in the response.

@@ -1,0 +1,5 @@
+from "./cyc_b" import cb
+
+fn ca() {
+    return "A->B:" + cb()
+}

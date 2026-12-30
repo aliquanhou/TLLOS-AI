@@ -1,0 +1,13 @@
+// Probe app C: routing on the request path, then a fresh map (the /slow shape
+// without the sleep).
+fn handle(req: map) -> any {
+    let path = convert.toString(req["path"])
+    if path == "/slow" {
+        return { status: 200, body: "slow", contentType: "text/plain" }
+    }
+    return { status: 200, body: "ok", contentType: "text/plain" }
+}
+fn main() {
+    let addr = convert.toString(arrays.get(process.argv, 2))
+    http.serve(addr, handle)
+}

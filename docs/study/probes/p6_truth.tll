@@ -1,0 +1,66 @@
+// 独立探针 6：真值、空值合并、break/continue、循环形式（按实际语法 for x in ...）
+
+fn tf(v) {
+    if v {
+        return "T"
+    }
+    return "F"
+}
+
+fn main() -> int {
+    io.println("truth 0       = " + tf(0))
+    io.println("truth 0.0     = " + tf(0.0))
+    io.println("truth ''      = " + tf(""))
+    io.println("truth []      = " + tf([]))
+    io.println("truth {}      = " + tf({}))
+    io.println("truth null    = " + tf(null))
+    io.println("truth false   = " + tf(false))
+    io.println("truth '0'     = " + tf("0"))
+    io.println("truth -1      = " + tf(-1))
+
+    let n = null
+    let r = n ?? "fallback"
+    io.println("coalesce      = " + r)
+    let z = 0
+    let r2 = z ?? 7
+    io.println("coalesce0     = " + convert.toString(r2))
+
+    let sum = 0
+    for i in arrays.range(0, 5) {
+        sum = sum + i
+    }
+    io.println("forin_sum     = " + convert.toString(sum))
+
+    let hits = 0
+    for j in arrays.range(0, 10) {
+        if j == 3 {
+            continue
+        }
+        if j == 6 {
+            break
+        }
+        hits = hits + 1
+    }
+    io.println("break_continue= " + convert.toString(hits))
+
+    let w = 0
+    while w < 3 {
+        w = w + 1
+    }
+    io.println("while         = " + convert.toString(w))
+
+    // 空数组的 for-in
+    let cnt = 0
+    for q in [] {
+        cnt = cnt + 1
+    }
+    io.println("empty_forin   = " + convert.toString(cnt))
+
+    // 字符串能否 for-in
+    let chars = 0
+    for ch in "abc" {
+        chars = chars + 1
+    }
+    io.println("str_forin     = " + convert.toString(chars))
+    return 0
+}

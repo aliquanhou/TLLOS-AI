@@ -1,0 +1,12 @@
+// 负样本 1：显式类型标注与实参类型是否被静态拦截
+fn takesInt(a: int) -> int {
+    return a
+}
+
+fn main() -> int {
+    let x: int = "this is a string"
+    io.println("annot_mismatch_compiled x=" + convert.toString(x))
+    let y = takesInt("wrong type")
+    io.println("arg_mismatch_compiled y=" + convert.toString(y))
+    return 0
+}

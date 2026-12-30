@@ -1,0 +1,8 @@
+// Probe app B: fresh response map each call.
+fn handle(req: map) -> any {
+    return { status: 200, body: "ok", contentType: "text/plain" }
+}
+fn main() {
+    let addr = convert.toString(arrays.get(process.argv, 2))
+    http.serve(addr, handle)
+}
