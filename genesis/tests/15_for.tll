@@ -1,0 +1,20 @@
+fn main() -> int {
+    let a = [10, 20, 30]
+    let total = 0
+    for v in a {
+        total = total + v
+    }
+    io.println(total)
+    for i in arrays.range(1, 4) {
+        io.println(i)
+    }
+    let b = [1, 2, 3, 4]
+    let evens = 0
+    for n in b {
+        if n % 2 == 0 {
+            evens = evens + 1
+        }
+    }
+    io.println(evens)
+    return 0
+}

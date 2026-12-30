@@ -31,7 +31,7 @@ H-004,doc,台账门禁,DONE,台账脚本 -Check 与 verify.ps1 全绿,verify.ps1
 L-101,lang,内置函数调用（LOAD_BUILTIN 与间接 CALL）,DONE,mod.fn(args) 编译为 逐参 PUSH + LOAD_BUILTIN 36 + CALL reg+100000 且输出与期望一致,run-genesis.ps1 -> 12_builtin 21 bytes exact,表外名字由负例 unknown_builtin 守着 新内置须同时进表和 gate 2b,S-002,spec/OPCODES.md 36
 L-102,lang,数组字面量与索引读写,DONE,[e1 e2] 从左到右求值且 a[i] 读 a[i]=v 写 均与期望一致,run-genesis.ps1 -> 13_arrays 13 bytes exact,[a][b] 链式索引与越界行为未进规范 不许先用,L-101,spec/TLL0-SPEC.md R-45..R-47
 L-103,lang,map 字面量与键读写,DONE,{k:v} 键值对压栈顺序正确 且 m["k"] 读 m["k"]=v 写 嵌套索引可用,run-genesis.ps1 -> 14_maps 13 bytes exact,m.k 点号取字段仍在子集外 由 dot_field_access 负例守着,L-101,spec/TLL0-SPEC.md R-48 R-49
-L-104,lang,for-in 与 arrays.range,OPEN,for x in [10 20] 输出两行且与参考相同,无,用索引与 length 展开成循环 不新增 opcode,L-101 L-102,spec/BYTECODE.md
+L-104,lang,for-in 与 arrays.range,DONE,for x in [10 20] 输出两行且与参考相同,genesis\run-genesis.ps1 -> 15_for 11 bytes exact / expectations 15 pass 0 fail / negative 7 rejected 0 holes / reference 0 differ / verify.ps1 -> VERIFY GREEN,无 L-105 起继续,L-101 L-102,spec/TLL0-SPEC.md R-50 R-51 R-52
 L-105,lang,字符串内置,OPEN,strings.length 与 charAt 与 substring 三例与参考相同,无,同 L-101 走内置调用,L-101,tests/acceptance/08_strings.tll
 L-106,lang,文件读写内置,OPEN,fs.writeFile 后 fs.readFile 内容相等且与参考相同,无,同 L-101,L-101,tests/acceptance/14_fs.tll
 L-107,lang,全局变量与顶层 let,OPEN,顶层 let 自增三次后函数内读到 3,无,STORE_GLOBAL 41 与 LOAD_GLOBAL 40 并正确输出 globalCount,S-001,spec/OPCODES.md 40
@@ -40,7 +40,7 @@ L-109,lang,闭包与一等函数,OPEN,makeCounter 连续调用输出 1 2 3 与�
 L-110,lang,块级作用域与遮蔽,OPEN,if 内 let x 不影响外层同名 x 且与参考相同,无,引入作用域栈替换每函数平表,L-003,seedc.c add_var
 L-111,lang,逻辑与或短路,OPEN,左操作数为假时右操作数不被求值且副作用可观测,无,改跳转展开 不再用 15 与 16 号操作码,L-103,spec/OPCODES.md 15
 V-004,gate,证据锚点门,DONE,台账声明的 seedc.c sha256 前缀必须等于磁盘实际哈希,verify.ps1 -> MATCH S-001 与磁盘一致,新证据类型同时加入锚点解析,-,genesis/verify.ps1
-V-003,gate,语料扩到 20 正例与 5 负例,OPEN,differential 大于等于 20 且 negative 大于等于 5 全绿,无,每完成一条 L-10x 同提交加例,L-101,genesis/tests
+V-003,gate,语料扩到 20 正例与 5 负例（现 15 正 7 负）,OPEN,differential 大于等于 20 且 negative 大于等于 5 全绿,genesis\run-genesis.ps1 -> 15 pass 0 fail / 7 rejected,每完成一条 L-10x 同提交加例 还差 5 个正例,L-101,genesis/tests
 P-001,platform,Linux 与 macOS 复跑,BLOCKED,三平台 verify.ps1 全绿,无,在 Linux 与 macOS 各跑一次并贴输出,V-001,blocker 本机只有 Windows
 G-201,build,stage1 自举不动点,PLANNED,stage2 与 stage1 字节相同,无,待语言面能力齐备,L-108 L-109 L-107,genesis/LADDER.md 阶梯
 G-301,build,TLL-2 类型检查可枚举,PLANNED,未推断站点可按文件白名单豁免,无,待 G2 完成后立项,G-201,docs/typechecker/COVERAGE-AUDIT.md

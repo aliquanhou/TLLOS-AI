@@ -239,6 +239,7 @@ static Fn   *g_fn = NULL;
 static int   g_nfn = 0, g_fncap = 0;
 static int   g_cur = -1;        /* function being generated */
 static int   g_nextreg = 0;     /* monotonic: no register is ever reused     */
+static int   g_loopseq = 0;     /* synthesised loop locals must not collide  */
 
 typedef struct { char *name; int slot; } Var;
 static Var *g_var = NULL;
@@ -423,6 +424,17 @@ static int gen_builtin_call(int idx) {
     fn_push_instr(OP_LOAD_BUILTIN, fnReg, idx, 0, 2);
     int dst = newreg();
     fn_push_instr(OP_CALL, dst, fnReg + 100000, argc, 3);
+    return dst;
+}
+
+/* Calls a builtin whose single argument is already in a register. `for x in a`
+   needs this for arrays.length(a); parsing from tokens would re-evaluate `a`. */
+static int emit_builtin_call_reg(int idx, int argReg) {
+    fn_push_instr(OP_PUSH, argReg, 0, 0, 1);
+    int fnReg = newreg();
+    fn_push_instr(OP_LOAD_BUILTIN, fnReg, idx, 0, 2);
+    int dst = newreg();
+    fn_push_instr(OP_CALL, dst, fnReg + 100000, 1, 3);
     return dst;
 }
 
@@ -721,8 +733,66 @@ static void parse_stmt(void) {
         cur()->code[jf].ops[1] = cur()->len;
         return;
     }
+
+    /* for x in arr { body } -- lowered to an index loop, no new opcode:
+         idx = 0
+       loop:
+         if !(idx < arrays.length(arr)) goto end
+         x = arr[idx]
+         body
+         idx = idx + 1
+         goto loop
+       The array expression is evaluated once, before the loop. */
+    if (is_id("for")) {
+        advance();
+        char var[128];
+        expect_id(var, sizeof(var));
+        if (!is_id("in")) die("expected 'in' after the for-variable '%s'", var);
+        advance();
+        int arrReg = parse_expr();
+
+        int elemSlot = g_nvar;
+        add_var(var, elemSlot);
+        char ctr[64];
+        snprintf(ctr, sizeof(ctr), "$for%d", g_loopseq++);
+        int ctrSlot = g_nvar;
+        add_var(ctr, ctrSlot);
+
+        int z = newreg();
+        int zi = const_add(C_INT, 0, NULL);
+        fn_push_instr(OP_LOAD_CONST, z, zi, 0, 2);
+        fn_push_instr(OP_STORE_VAR, ctrSlot, z, 0, 2);
+
+        int start = cur()->len;
+        int c = newreg();
+        fn_push_instr(OP_LOAD_VAR, c, ctrSlot, 0, 2);
+        int lenReg = emit_builtin_call_reg(builtin_index("arrays", "length"), arrReg);
+        int lt = newreg();
+        fn_push_instr(OP_LT, lt, c, lenReg, 3);
+        int jf = cur()->len;
+        fn_push_instr(OP_JMP_IF_FALSE, lt, 0, 0, 2);
+
+        int i2 = newreg();
+        fn_push_instr(OP_LOAD_VAR, i2, ctrSlot, 0, 2);
+        int ev = newreg();
+        fn_push_instr(OP_INDEX_GET, ev, arrReg, i2, 3);
+        fn_push_instr(OP_STORE_VAR, elemSlot, ev, 0, 2);
+
+        parse_block();
+
+        int c2 = newreg();
+        fn_push_instr(OP_LOAD_VAR, c2, ctrSlot, 0, 2);
+        int one = newreg();
+        int oi = const_add(C_INT, 1, NULL);
+        fn_push_instr(OP_LOAD_CONST, one, oi, 0, 2);
+        int sum = newreg();
+        fn_push_instr(OP_ADD, sum, c2, one, 3);
+        fn_push_instr(OP_STORE_VAR, ctrSlot, sum, 0, 2);
+        fn_push_instr(OP_JMP, start, 0, 0, 1);
+        cur()->code[jf].ops[1] = cur()->len;
+        return;
+    }
     if (is_id("fn")) die("nested functions are outside TLL-0");
-    if (is_id("for")) die("'for' loops are outside TLL-0 (not in the subset yet)");
     if (is_id("from") || is_id("import")) die("imports are outside TLL-0 (single-module programs only)");
 
     /* indexed assignment:  name[i] = value */

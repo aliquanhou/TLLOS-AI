@@ -1,6 +1,6 @@
 fn main() -> int {
     let a = [1, 2, 3]
-    for x in a {
+    for x a {
         io.println(x)
     }
     return 0

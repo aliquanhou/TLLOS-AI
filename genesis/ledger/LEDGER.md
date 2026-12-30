@@ -8,8 +8,8 @@
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 46 |
-| 已完成（DONE） | 33 |
-| 待做（OPEN） | 9 |
+| 已完成（DONE） | 34 |
+| 待做（OPEN） | 8 |
 | 阻塞（BLOCKED） | 1 |
 | 未开工（PLANNED） | 3 |
 
@@ -51,13 +51,13 @@
 | L-101 | lang | 内置函数调用（LOAD_BUILTIN 与间接 CALL） | mod.fn(args) 编译为 逐参 PUSH + LOAD_BUILTIN 36 + CALL reg+100000 且输出与期望一致 | run-genesis.ps1 -> 12_builtin 21 bytes exact |
 | L-102 | lang | 数组字面量与索引读写 | [e1 e2] 从左到右求值且 a[i] 读 a[i]=v 写 均与期望一致 | run-genesis.ps1 -> 13_arrays 13 bytes exact |
 | L-103 | lang | map 字面量与键读写 | {k:v} 键值对压栈顺序正确 且 m["k"] 读 m["k"]=v 写 嵌套索引可用 | run-genesis.ps1 -> 14_maps 13 bytes exact |
+| L-104 | lang | for-in 与 arrays.range | for x in [10 20] 输出两行且与参考相同 | genesis\run-genesis.ps1 -> 15_for 11 bytes exact / expectations 15 pass 0 fail / negative 7 rejected 0 holes / reference 0 differ / verify.ps1 -> VERIFY GREEN |
 | V-004 | gate | 证据锚点门 | 台账声明的 seedc.c sha256 前缀必须等于磁盘实际哈希 | verify.ps1 -> MATCH S-001 与磁盘一致 |
 
 ## 下一步队列（按序清）
 
 | id | 条目 | 判据（机器可判） | 动作 | 依赖 |
 |---|---|---|---|---|
-| L-104 | for-in 与 arrays.range | for x in [10 20] 输出两行且与参考相同 | 用索引与 length 展开成循环 不新增 opcode | L-101 L-102 |
 | L-105 | 字符串内置 | strings.length 与 charAt 与 substring 三例与参考相同 | 同 L-101 走内置调用 | L-101 |
 | L-106 | 文件读写内置 | fs.writeFile 后 fs.readFile 内容相等且与参考相同 | 同 L-101 | L-101 |
 | L-107 | 全局变量与顶层 let | 顶层 let 自增三次后函数内读到 3 | STORE_GLOBAL 41 与 LOAD_GLOBAL 40 并正确输出 globalCount | S-001 |
@@ -65,7 +65,7 @@
 | L-109 | 闭包与一等函数 | makeCounter 连续调用输出 1 2 3 与参考相同 | CLOSURE 42 与 GET_UPVALUE 43 与 SET_UPVALUE 44 与 BOX_LOCAL 45 | L-102 |
 | L-110 | 块级作用域与遮蔽 | if 内 let x 不影响外层同名 x 且与参考相同 | 引入作用域栈替换每函数平表 | L-003 |
 | L-111 | 逻辑与或短路 | 左操作数为假时右操作数不被求值且副作用可观测 | 改跳转展开 不再用 15 与 16 号操作码 | L-103 |
-| V-003 | 语料扩到 20 正例与 5 负例 | differential 大于等于 20 且 negative 大于等于 5 全绿 | 每完成一条 L-10x 同提交加例 | L-101 |
+| V-003 | 语料扩到 20 正例与 5 负例（现 15 正 7 负） | differential 大于等于 20 且 negative 大于等于 5 全绿 | 每完成一条 L-10x 同提交加例 还差 5 个正例 | L-101 |
 
 ## 阻塞
 

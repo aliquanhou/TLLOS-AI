@@ -29,3 +29,24 @@ fn main() -> int {
     return 0
 }
 ```
+
+## negative/for_in.tll (retired 2026-12-30, L-104)
+
+Reason: `for x in arr` entered the subset in L-104, so this file is now a valid
+program (it is covered positively by `tests/15_for.tll`). Keeping it as a
+negative would make gate 2 fail on a legal program, which is the gate working.
+
+Replacement: `negative/for_missing_in.tll` (`for x a { ... }` -- the \in\
+keyword is required, and dropping it must be refused by the compiler).
+
+Original file:
+
+```
+fn main() -> int {
+    let a = [1, 2, 3]
+    for x in a {
+        io.println(x)
+    }
+    return 0
+}
+```
