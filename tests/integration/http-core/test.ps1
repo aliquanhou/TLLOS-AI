@@ -218,7 +218,13 @@ try {
     Start-Srv @{ TLL_HTTP_READ_TIMEOUT_MS = '600' } | Out-Null
 
     # 2.4: an idle connection is closed silently, with no bytes and no log line.
-    $before = (Get-Content -LiteralPath $script:Server.Err -Raw)
+    # The baseline is taken after the startup banner has flushed: on CI the
+    # banner can land a few hundred ms after the socket starts listening, and a
+    # baseline read too early made "no new line" fail on the banner, not on the
+    # idle close (CI run 5642454, twice).
+    Start-Sleep -Milliseconds 500
+    $before = if (Test-Path -LiteralPath $script:Server.Err) { Get-Content -LiteralPath $script:Server.Err -Raw } else { '' }
+    if ($null -eq $before) { $before = '' }
     $c = [Net.Sockets.TcpClient]::new(); $c.Connect('127.0.0.1', $script:Server.Port); $s = $c.GetStream()
     $s.ReadTimeout = 4000
     $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -227,9 +233,10 @@ try {
     $sw.Stop()
     $c.Close()
     Start-Sleep -Milliseconds 200
-    $after = (Get-Content -LiteralPath $script:Server.Err -Raw)
+    $after = if (Test-Path -LiteralPath $script:Server.Err) { Get-Content -LiteralPath $script:Server.Err -Raw } else { '' }
+    if ($null -eq $after) { $after = '' }
     Check 'spec 2.4 idle close sends no bytes' ($n -eq 0 -or $n -eq -1)
-    Check 'spec 2.4 idle close is logged as nothing' ($after.Length -eq $before.Length)
+    Check 'spec 2.4 idle close is logged as nothing' ($after.Length -eq $before.Length) "before=$($before.Length)B after=$($after.Length)B new='$(if ($after.Length -gt $before.Length) { $after.Substring($before.Length, [Math]::Min(120, $after.Length - $before.Length)).Replace("`r",' ').Replace("`n",' | ') })'"
     Check 'spec 2.5 idle close happens near the timeout' ($sw.ElapsedMilliseconds -ge 400 -and $sw.ElapsedMilliseconds -le 3000)
 
     # 2.6: a partial header block then silence answers 408.
@@ -318,17 +325,29 @@ try {
         }
         $sw.Stop()
         $script:Times[$mode.Name] = $sw.ElapsedMilliseconds
-        $allSlow = ($results | Where-Object { $_ -notmatch "slow$" }).Count -eq 0
-        Check "spec 6 8 parallel handlers all answer in $($mode.Name) mode" $allSlow
+        # Report the offenders, not just a count: on CI the same clause failed
+        # for vm-per-worker only and an empty detail left the cause unknown.
+        $bad = @()
+        for ($i = 0; $i -lt $results.Count; $i++) {
+            if ($results[$i] -match 'slow$') { continue }
+            $t = ($results[$i] -replace "`r", ' ' -replace "`n", ' / ')
+            if ($t.Length -gt 90) { $t = $t.Substring(0, 90) + '...' }
+            $bad += "client$($i + 1)=[$t]"
+        }
+        $allSlow = ($bad.Count -eq 0)
+        Check "spec 6 8 parallel handlers all answer in $($mode.Name) mode" $allSlow ("bad=$($bad.Count)/8 " + ($bad -join ' ; '))
         Stop-Srv
     }
     $serial = $script:Times['serialized']
     $parallel = $script:Times['vm-per-worker']
-    # A per-worker VM must overlap the 8 x 100ms handlers: keep a ceiling for a
-    # slow runner, and require it to be materially faster than the serialized
-    # mode measured in the same run rather than an absolute number guessed here.
+    # A per-worker VM must overlap the 8 x 100ms handlers. The ceiling is
+    # relative to the serialized mode measured in the same run: a shared runner
+    # is slower per request (CI: 260 ms/request, serial 2086 ms), so an absolute
+    # 500 ms ceiling fails there while the overlap itself is correct (CI parallel
+    # 719 ms = 2.9x). 60% of serial still rejects "no overlap at all".
     # Measured on a 2-vCPU host after warm-up: 224 ms vs 1217 ms (WEB-029).
-    Check 'spec 6.4 vm-per-worker runs 8x100ms in parallel' (($parallel -lt 500) -and ($parallel -lt ($serial - 300))) "parallel=${parallel}ms serial=${serial}ms"
+    $limit = [int]($serial * 0.6)
+    Check 'spec 6.4 vm-per-worker runs 8x100ms in parallel' ($parallel -lt $limit) "parallel=${parallel}ms serial=${serial}ms limit=${limit}ms"
     # Eight 100 ms sleeps cannot finish faster than 800 ms in serialized mode.
     # 750 keeps the clause checkable on a fast runner where the sleeps are the
     # only cost, while still failing any real overlap.
