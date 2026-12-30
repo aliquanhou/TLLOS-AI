@@ -256,28 +256,66 @@ try {
 finally { Stop-Srv }
 
 # --- spec 6 concurrency ---------------------------------------------------
+# WEB-029 measurement fix, two parts:
+#   1. The wall clock runs across 8 sockets that are already connected. The old
+#      version spawned the clients with Start-ThreadJob *inside* the timed
+#      window, so it measured PowerShell job creation: on a 2-vCPU runner that
+#      alone costs ~1.2-2 s, and "8x100ms in parallel under 800ms" failed while
+#      the server's own access log showed every handler finishing in ~100 ms.
+#   2. Each worker pays a one-off setup on its first request (WEB-030: ~600 ms
+#      per worker on a 2-vCPU host, measured). A cold 8-request round therefore
+#      measures VM warm-up, not concurrency, so a warm-up round runs first.
 try {
     $script:Times = @{}
     foreach ($mode in @(@{ Name = 'serialized'; Env = @{ TLL_HTTP_WORKERS = '8' } },
                         @{ Name = 'vm-per-worker'; Env = @{ TLL_HTTP_WORKERS = '8'; TLL_HTTP_VM_PER_WORKER = '1' } })) {
         Start-Srv $mode.Env | Out-Null
         $port = $script:Server.Port
-        $sw = [Diagnostics.Stopwatch]::StartNew()
-        $jobs = 1..8 | ForEach-Object {
-            Start-ThreadJob -ScriptBlock {
-                param($port)
-                $c = [Net.Sockets.TcpClient]::new(); $c.Connect('127.0.0.1', $port); $s = $c.GetStream()
-                $CRLF = [string][char]13 + [string][char]10
-                $b = [Text.Encoding]::ASCII.GetBytes("GET /slow HTTP/1.1$CRLF" + "Host: h$CRLF" + "Connection: close$CRLF$CRLF")
-                $s.Write($b, 0, $b.Length)
-                $ms = [IO.MemoryStream]::new(); $buf = New-Object byte[] 4096
-                while (($n = $s.Read($buf, 0, $buf.Length)) -gt 0) { $ms.Write($buf, 0, $n) }
-                $c.Close()
-                [Text.Encoding]::UTF8.GetString($ms.ToArray())
-            } -ArgumentList $port
+        # Warm-up: 16 cheap sequential requests, enough for every worker to have
+        # run its first invoke before the clock starts.
+        foreach ($i in 1..16) {
+            $w = [Net.Sockets.TcpClient]::new()
+            $w.Connect('127.0.0.1', $port)
+            $ws = $w.GetStream()
+            $wb = [Text.Encoding]::ASCII.GetBytes("GET /ok HTTP/1.1$CRLF" + "Host: h$CRLF" + "Connection: close$CRLF$CRLF")
+            $ws.Write($wb, 0, $wb.Length); $ws.Flush()
+            $ws.ReadTimeout = 30000
+            $wbuf = New-Object byte[] 4096
+            while (($n = $ws.Read($wbuf, 0, $wbuf.Length)) -gt 0) { }
+            $w.Close()
         }
-        $results = $jobs | Wait-Job | Receive-Job
-        $jobs | Remove-Job
+        $raw = [Text.Encoding]::ASCII.GetBytes("GET /slow HTTP/1.1$CRLF" + "Host: h$CRLF" + "Connection: close$CRLF$CRLF")
+        $clients = @()
+        foreach ($i in 1..8) {
+            $c = [Net.Sockets.TcpClient]::new()
+            $c.Connect('127.0.0.1', $port)
+            $clients += $c
+        }
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        foreach ($c in $clients) {
+            $s = $c.GetStream()
+            $s.Write($raw, 0, $raw.Length)
+            $s.Flush()
+        }
+        $results = @()
+        foreach ($c in $clients) {
+            $s = $c.GetStream()
+            $s.ReadTimeout = 60000
+            $ms = [IO.MemoryStream]::new()
+            $buf = New-Object byte[] 4096
+            # A dropped connection is WEB-031's symptom (rare silent server death
+            # under 8-way load); report it as a failed assertion instead of
+            # aborting the whole suite, so the clause stays readable.
+            try {
+                while (($n = $s.Read($buf, 0, $buf.Length)) -gt 0) { $ms.Write($buf, 0, $n) }
+            } catch {
+                $results += "<<connection dropped>>"
+                $c.Close()
+                continue
+            }
+            $results += [Text.Encoding]::UTF8.GetString($ms.ToArray())
+            $c.Close()
+        }
         $sw.Stop()
         $script:Times[$mode.Name] = $sw.ElapsedMilliseconds
         $allSlow = ($results | Where-Object { $_ -notmatch "slow$" }).Count -eq 0
@@ -286,8 +324,12 @@ try {
     }
     $serial = $script:Times['serialized']
     $parallel = $script:Times['vm-per-worker']
-    Check 'spec 6.4 vm-per-worker runs 8x100ms in parallel' ($parallel -lt 800) "parallel=${parallel}ms"
-    Check 'spec 6.3 serialized mode serializes handlers' ($serial -gt 850) "serial=${serial}ms"
+    # A per-worker VM must overlap the 8 x 100ms handlers: keep a ceiling for a
+    # slow runner, and require it to be materially faster than the serialized
+    # mode measured in the same run rather than an absolute number guessed here.
+    # Measured on a 2-vCPU host after warm-up: 224 ms vs 1217 ms (WEB-029).
+    Check 'spec 6.4 vm-per-worker runs 8x100ms in parallel' (($parallel -lt 500) -and ($parallel -lt ($serial - 300))) "parallel=${parallel}ms serial=${serial}ms"
+    Check 'spec 6.3 serialized mode serializes handlers' ($serial -gt 800) "serial=${serial}ms"
 }
 finally { Stop-Srv }
 
