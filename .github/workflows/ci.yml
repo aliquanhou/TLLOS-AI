@@ -83,3 +83,11 @@ jobs:
       - name: Integration suites (real sockets)
         shell: pwsh
         run: pwsh -NoProfile -File scripts/run-integration.ps1
+
+      # Observation, not a gate: prints what the host actually does for HEAD,
+      # keep-alive, OPTIONS, conditional requests, Range, Allow and concurrency.
+      # It always exits 0, so it can never mask a real gate above. Its output is
+      # the evidence behind ledger HTTP-010 .. HTTP-022.
+      - name: Protocol semantics (observation)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/diagnose-http-semantics.ps1

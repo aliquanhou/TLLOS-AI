@@ -1,0 +1,153 @@
+# Protocol-semantics observation for the TLL HTTP host.
+#
+# Purpose: this script does NOT assert. It prints what the server actually does
+# for the protocol features a production site needs, so the ledger can cite a
+# reproducible command instead of a one-off manual probe.
+#
+# Every line below is a KNOWN GAP recorded in docs/ledger/LANGUAGE-LEDGER.md
+# (HTTP-010 .. HTTP-022). When a gap is fixed, do not delete the line: move the
+# expectation into tests/integration/http-semantics as a real assertion wired
+# into scripts/run-integration.ps1, and only then flip the ledger grade to E1.
+#
+# Usage: pwsh -NoProfile -File scripts/diagnose-http-semantics.ps1 [-Port 18424]
+# Exit:  always 0 (observation only); 2 if the fixture cannot start.
+[CmdletBinding()]
+param([int]$Port = 18424)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$fixtureSrc = Join-Path $root 'tests/integration/http-semantics/main.tll'
+$fixtureOut = Join-Path $root 'tests/integration/http-semantics/main.tllbc'
+$vm = Join-Path $root 'host/c/tllvm.exe'
+$driver = Join-Path $root 'tools/TLLC/tllc.tllbc'
+$webRoot = Join-Path $env:TEMP "tll-http-semantics-$Port"
+$CRLF = "`r`n"
+
+if (-not (Test-Path $vm)) { Write-Output "diagnose: missing $vm (run scripts\build.bat first)"; exit 2 }
+if (-not (Test-Path $driver)) { Write-Output "diagnose: missing $driver (run scripts\bootstrap-tllc.bat first)"; exit 2 }
+
+& $vm $driver compile $fixtureSrc -o $fixtureOut 2>&1 | Out-Null
+if (-not (Test-Path $fixtureOut)) { Write-Output 'diagnose: fixture failed to compile'; exit 2 }
+
+New-Item -ItemType Directory -Path $webRoot -Force | Out-Null
+Set-Content -Path (Join-Path $webRoot 'index.html') -Value 'hello world!' -Encoding ascii -NoNewline
+
+$server = Start-Process -FilePath $vm -ArgumentList @($fixtureOut, $webRoot, "127.0.0.1:$Port") `
+    -PassThru -WindowStyle Hidden -RedirectStandardError (Join-Path $env:TEMP "tll-http-semantics-$Port.err")
+
+try {
+    $up = $false
+    foreach ($i in 1..100) {
+        try {
+            $c = [Net.Sockets.TcpClient]::new(); $c.Connect('127.0.0.1', $Port); $c.Close(); $up = $true; break
+        } catch { Start-Sleep -Milliseconds 100 }
+    }
+    if (-not $up) { Write-Output 'diagnose: server never accepted a connection'; exit 2 }
+
+    function Send-Raw([string]$Text) {
+        $c = [Net.Sockets.TcpClient]::new()
+        $c.Connect('127.0.0.1', $Port)
+        $s = $c.GetStream()
+        $b = [Text.Encoding]::ASCII.GetBytes($Text)
+        $s.Write($b, 0, $b.Length)
+        $buf = New-Object byte[] 65536
+        $ms = [IO.MemoryStream]::new()
+        while (($n = $s.Read($buf, 0, $buf.Length)) -gt 0) { $ms.Write($buf, 0, $n) }
+        $c.Close()
+        return [Text.Encoding]::UTF8.GetString($ms.ToArray())
+    }
+    function Split-Head([string]$Raw) {
+        $i = $Raw.IndexOf($CRLF + $CRLF)
+        if ($i -lt 0) { return @{ head = $Raw; body = '' } }
+        return @{ head = $Raw.Substring(0, $i); body = $Raw.Substring($i + 4) }
+    }
+    function Get-Status([string]$Head) { return ($Head -split $CRLF)[0].Trim() }
+    function Get-Header([string]$Head, [string]$Name) {
+        $m = [regex]::Match($Head, "(?im)^$([regex]::Escape($Name)):\s*(.*)$")
+        if ($m.Success) { return $m.Groups[1].Value.Trim() }
+        return ''
+    }
+
+    Write-Output "=== TLL HTTP protocol semantics (port $Port) ==="
+
+    # 1/2. HEAD
+    $headPing = Send-Raw ("HEAD /api/ping HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + $CRLF)
+    $h = Split-Head $headPing
+    Write-Output ("HEAD /api/ping        -> " + (Get-Status $h.head) + "  [gap HTTP-011: HEAD must reuse GET, expected 200]")
+
+    $headFile = Send-Raw ("HEAD /index.html HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + $CRLF)
+    $h = Split-Head $headFile
+    $cl = Get-Header $h.head 'Content-Length'
+    Write-Output ("HEAD /index.html      -> " + (Get-Status $h.head) + "  Content-Length=$cl bodyBytes=" + $h.body.Length + "  [gap HTTP-011: body sent for HEAD, expected 0]")
+
+    # 3. keep-alive
+    $c = [Net.Sockets.TcpClient]::new(); $c.Connect('127.0.0.1', $Port); $s = $c.GetStream()
+    $b = [Text.Encoding]::ASCII.GetBytes("GET /api/ping HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + $CRLF)
+    $s.Write($b, 0, $b.Length); Start-Sleep -Milliseconds 300
+    $buf = New-Object byte[] 65536; $ms = [IO.MemoryStream]::new()
+    while ($s.DataAvailable -and ($n = $s.Read($buf, 0, $buf.Length)) -gt 0) { $ms.Write($buf, 0, $n) }
+    $first = [Text.Encoding]::UTF8.GetString($ms.ToArray())
+    $connHdr = Get-Header $first 'Connection'
+    $second = 'unknown'
+    try { $s.Write($b, 0, $b.Length); Start-Sleep -Milliseconds 400; $second = if ($s.Read($buf, 0, $buf.Length) -gt 0) { 'answered' } else { 'zero-bytes' } }
+    catch { $second = 'closed-by-server' }
+    $c.Close()
+    Write-Output ("keep-alive            -> Connection: $connHdr  second request: $second  [gap HTTP-012: expected keep-alive + reuse]")
+
+    # 4. OPTIONS
+    $opt = Send-Raw ("OPTIONS /api/ping HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + "Origin: http://example.com" + $CRLF + $CRLF)
+    $h = Split-Head $opt
+    $acao = Get-Header $h.head 'Access-Control-Allow-Origin'
+    Write-Output ("OPTIONS /api/ping     -> " + (Get-Status $h.head) + "  ACAO='$acao'  [gap HTTP-013: expected 204 + CORS headers]")
+
+    # 5. conditional request
+    $inm = Send-Raw ("GET /index.html HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + "If-None-Match: `"abc`"" + $CRLF + $CRLF)
+    $h = Split-Head $inm
+    Write-Output ("If-None-Match         -> " + (Get-Status $h.head) + "  ETag='" + (Get-Header $h.head 'ETag') + "'  [gap HTTP-014: expected 304]")
+
+    # 6. Range
+    $rng = Send-Raw ("GET /index.html HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + "Range: bytes=0-2" + $CRLF + $CRLF)
+    $h = Split-Head $rng
+    Write-Output ("Range: bytes=0-2      -> " + (Get-Status $h.head) + "  bodyBytes=" + $h.body.Length + "  Accept-Ranges='" + (Get-Header $h.head 'Accept-Ranges') + "'  [gap HTTP-014: expected 206 of 3 bytes]")
+
+    # 7. missing Host
+    $noHost = Send-Raw ("GET /api/ping HTTP/1.1" + $CRLF + $CRLF)
+    Write-Output ("no Host (HTTP/1.1)    -> " + (Get-Status ((Split-Head $noHost).head)) + "  [correct: 400]")
+
+    # 8. 405 Allow
+    $post = Send-Raw ("POST /api/ping HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + "Content-Length: 0" + $CRLF + $CRLF)
+    $h = Split-Head $post
+    Write-Output ("POST /api/ping        -> " + (Get-Status $h.head) + "  Allow='" + (Get-Header $h.head 'Allow') + "'  [gap HTTP-018: Allow must list only registered methods]")
+
+    # 9. trailing slash
+    $trail = Send-Raw ("GET /api/ping/ HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + $CRLF)
+    Write-Output ("GET /api/ping/        -> " + (Get-Status ((Split-Head $trail).head)) + "  [gap HTTP-018: no trailing-slash normalisation]")
+
+    # 10. concurrency
+    $slowUri = "http://127.0.0.1:$Port/slow"
+    $null = Invoke-WebRequest -Uri $slowUri -UseBasicParsing -TimeoutSec 30   # warm-up: don't time the first request
+    $single = [Diagnostics.Stopwatch]::StartNew()
+    $null = Invoke-WebRequest -Uri $slowUri -UseBasicParsing -TimeoutSec 30
+    $single.Stop()
+    $par = [Diagnostics.Stopwatch]::StartNew()
+    1..8 | ForEach-Object -Parallel {
+        $c = [Net.Sockets.TcpClient]::new()
+        $c.Connect('127.0.0.1', $using:Port)
+        $s = $c.GetStream()
+        $b = [Text.Encoding]::ASCII.GetBytes("GET /slow HTTP/1.1`r`nHost: localhost`r`n`r`n")
+        $s.Write($b, 0, $b.Length)
+        $buf = New-Object byte[] 8192
+        while ($s.Read($buf, 0, $buf.Length) -gt 0) { }
+        $c.Close()
+    } -ThrottleLimit 8
+    $par.Stop()
+    $ratio = [math]::Round($par.ElapsedMilliseconds / [math]::Max($single.ElapsedMilliseconds, 1), 1)
+    Write-Output ("concurrency           -> 1 req: $($single.ElapsedMilliseconds) ms   8 req: $($par.ElapsedMilliseconds) ms   ratio=$($ratio)x  [gap HTTP-010: ratio ~1 means parallel, ~8 means serialised by g_vm_lock]")
+
+    Write-Output '=== end (observation only; no assertions) ==='
+}
+finally {
+    if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+    Remove-Item $webRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+exit 0

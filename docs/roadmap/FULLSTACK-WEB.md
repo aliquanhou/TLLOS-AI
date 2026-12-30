@@ -486,3 +486,69 @@ Known limit kept honestly: query keys/values are still bounded by the 8 KiB
 request-target limit, and the split is byte-wise, so a `%26` inside a value is
 decoded after splitting (correct) while a raw `&` inside a value splits it
 (correct by the form-encoding spec, surprising to callers who forget to encode).
+## 9. Protocol gaps observed on 2026-12-30 (the honest "not yet a web server" list)
+
+Reproduce all of it with one command:
+
+    pwsh -NoProfile -File scripts\diagnose-http-semantics.ps1
+
+The script only observes; it asserts nothing and always exits 0, because every
+line below is a *known gap*. When one is fixed, its expectation moves into
+`tests/integration/http-semantics` as a real assertion wired into
+`scripts/run-integration.ps1`, and only then does its ledger grade become E1.
+
+Observed output (Windows, `v0.2.2` + this commit's ledger):
+
+| # | Probe | Observed | Should be | Ledger |
+|---|---|---|---|---|
+| 1 | `HEAD /api/ping` | 405 (HEAD not mapped to GET) | 200, no body | HTTP-011 |
+| 2 | `HEAD /index.html` | 200 but `bodyBytes=12` | headers only | HTTP-011 |
+| 3 | second request on one socket | `Connection: close`, socket closed | keep-alive + reuse | HTTP-012 |
+| 4 | `OPTIONS /api/ping` + `Origin` | 405, no `Access-Control-*` | 204 + CORS headers | HTTP-013 |
+| 5 | `If-None-Match: "abc"` | 200, no `ETag` | 304 | HTTP-014 |
+| 6 | `Range: bytes=0-2` | 200, all 12 bytes, no `Accept-Ranges` | 206, 3 bytes | HTTP-014 |
+| 7 | missing `Host` on HTTP/1.1 | 400 | 400 (correct) | — |
+| 8 | `POST /api/ping` | 405 `Allow: GET, POST, PUT, DELETE` (hard-coded) | `Allow` lists registered methods only | HTTP-018 |
+| 9 | `GET /api/ping/` | 404 | 200 (trailing slash normalised) | HTTP-018 |
+| 10 | 1 req vs 8 concurrent, handler sleeps 100 ms | 125 ms vs 905 ms (7.2x) | ~1x | HTTP-010 |
+
+Code-level absences (whole-repo grep, zero hits): `cookie` / `Set-Cookie` /
+`session` (HTTP-016), `urlencoded` / `multipart` / `parseForm` (HTTP-017),
+`Access-Control` (HTTP-013), `gzip` / `deflate` / `Content-Encoding` (HTTP-020),
+`SSL_` / OpenSSL / mbedTLS on the *server* side (HTTP-019), per-request access
+log (HTTP-021), template engine (DATA-003), web-site template (EXT-002).
+
+Structural limits that are not bugs but block parity with PHP:
+
+- **Concurrency is 1.** `WORKER_POOL_SIZE = 8`, but every `tll_vm_invoke` runs
+  inside the global `g_vm_lock`, so a 100 ms handler delays all other requests
+  (HTTP-010). PHP's `php-fpm` gets process isolation for free; here one slow
+  route is everybody's latency.
+- **No binary bytes.** A TLL string is NUL-terminated, so `strings.chr(0)` cannot
+  exist and a request body containing NUL is rejected with 400 (asserted in
+  `http-request`). Multipart upload, image/PDF generation and binary downloads
+  are therefore impossible until a real `bytes` type exists (HTTP-015).
+- **Every response is buffered.** Dynamic bodies are assembled in memory with a
+  256 MiB ceiling (HTTP-022); only static files stream (`file_path` →
+  `http_send_file_body`).
+- **`$_POST` has no equivalent.** Query strings are parsed; request bodies are not
+  (HTTP-017). A standard HTML form submission currently requires hand-written
+  parsing in the handler.
+- **`spec/BUILTINS.json` is stale for `http.serve`** — still `status: "stub"`
+  although the host implements it. The file's own note demands
+  "Spec must match `host/c/builtin.c` exactly"; this is recorded so it is not
+  mistaken for a feature gap.
+
+Order of work that actually closes the gap to PHP (each step is one deliverable,
+not a framework story):
+
+1. HTTP-010 concurrency: move `tll_vm_invoke` off the global lock (per-worker VM
+   or a read/write split), then a concurrency assertion joins
+   `run-integration.ps1`.
+2. HTTP-017 form parsing + HTTP-016 cookie/session: without these there is no
+   login, no form, no state.
+3. HTTP-015 bytes type: unblocks upload, binary download and multipart.
+4. HTTP-012 keep-alive, HTTP-011 HEAD, HTTP-014 ETag/Range: the four protocol
+   behaviours every HTTP client assumes.
+5. DATA-003 template engine + EXT-002 `app-web` template: the "write a page, not
+   a framework" experience, which is exactly PHP's core advantage.

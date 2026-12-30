@@ -54,7 +54,7 @@
 | STD-004 | `stdlib/string.tll` 可编译 | E1 | `compile-tests.bat` 的 stdlib 阶段（此前从未编译过，见 §7.2） | 曾因 `let match = true` 编译不过 | — |
 | STD-005 | `stdlib/events.tll` 可编译 | E1 | 同上 | 曾带 UTF-8 BOM，词法第 1 行即报错 | — |
 | STD-006 | `stdlib/tool.tll` | **E0** | 显式 `SKIP`：import `stdlib/capability.tll` 但该文件不存在 | 无法编译，任何模板都不会用到 | 先定 capability 契约再实现 |
-| STD-007 | `stdlib/httpd.tll` 路由/静态/JSON | E1 | `tests/integration/http-{static,crud,response,request}` | 静态服务无缓存头、无 `Range` | 见 §5 |
+| STD-007 | `stdlib/httpd.tll` 路由/静态/JSON | E1 | `tests/integration/http-{static,crud,response,request}` | 静态服务有可配 `Cache-Control`，但无 `ETag`/`Last-Modified`、无 `Range`；路由匹配要求段数严格相等 | 见 §5 |
 | STD-008 | 具名长度 API：`string_byteLength` / `string_charLength` | E1 | 同 CORE-006 | `charLength` 为 O(n)；非法字节按消耗字节计，不造替换字符 | 压测长文本 |
 
 ## 5. HTTP 宿主与协议（`host/c/builtin.c`）
@@ -69,7 +69,20 @@
 | HTTP-006 | 集成套件**挂在 CI 上** | E1 | `scripts/run-integration.ps1` + `ci.yml` 新步骤；注入 `exit 1` 探针实测 `INTEGRATION GATE FAILED` / 退出 1 | 套件依赖本地端口 18191/18193/18195/18197/18199 | 端口从环境变量取，便于并行 |
 | HTTP-007 | chunked 传输编码 | **E0** | 501 Not Implemented（`http-request` 断言） | 无 chunked 即无法接大流量代理 | 实现或明确不支持 |
 | HTTP-008 | 连接超时 / 每连接生命周期控制 | **E0** | 无实现，无测试 | 慢连接会占线程 | 先加读超时 |
-| HTTP-009 | `ETag` / `HEAD` 响应体抑制 / 缓存头 | **E0** | 无实现，无测试 | 静态资源每次都全量传 | 静态服务补 `HEAD` 抑制 |
+| HTTP-009 | `ETag` / `HEAD` 响应体抑制 / 缓存头 | **E0** | `scripts/diagnose-http-semantics.ps1`（见 HTTP-011/HTTP-014 的实测输出） | 静态只发可配 `Cache-Control`，无 `ETag`/`Last-Modified` | 静态服务补 `HEAD` 抑制 + 校验器 |
+| HTTP-010 | handler 并发执行 | **E0** | `scripts/diagnose-http-semantics.ps1`：8 并发 × 每 handler `time.sleep(100)` → 总计 **1120 ms**（单请求 108 ms），完全串行 | `WORKER_POOL_SIZE = 8`，但每次 `tll_vm_invoke` 都包在全局 `g_vm_lock`，**有效并发度 = 1**；一个慢 handler 阻塞全部请求 | 分区锁（读写分离/按会话）或每 worker 独立 VM |
+| HTTP-011 | `HEAD` 语义 | **E0** | 同脚本：`HEAD /api/ping` → **405**（HEAD 未映射到 GET）；`HEAD /index.html` → 200 但 `bodyBytes=12`（**仍发 body**） | HEAD 既不自动复用 GET，也不抑制响应体；导致 HEAD 探测/健康检查全部失效 | 路由层 HEAD→GET 复用同一 handler；宿主在 HEAD 时只发头 |
+| HTTP-012 | keep-alive / 连接复用 | **E0** | 同脚本：响应头 `Connection: close`，同连接第二次请求 → `closed-by-server` | 每请求一条 TCP 连接，无 pipelining | 支持 `Connection: keep-alive` + 请求循环 + 每连接请求上限 |
+| HTTP-013 | `OPTIONS` / CORS 预检 | **E0** | 同脚本：`OPTIONS /api/ping` → **405**；全仓 grep 无 `Access-Control` | 浏览器跨域调用不可用，前端与后端必须同源部署 | 宿主回 204 + 可配置 CORS 头（白名单制） |
+| HTTP-014 | 条件请求与 Range（`ETag`/`304`/`206`） | **E0** | 同脚本：`If-None-Match: "abc"` → **200**；`Range: bytes=0-2` → **200 全文 12 B**，`Accept-Ranges` 为空 | 无 304 即每次全量重传；无 206 即断点续传/视频拖动不可用 | 静态服务按 mtime 生成 `Last-Modified`/`ETag`，再实现单段 `Range` |
+| HTTP-015 | 二进制安全 body（NUL 字节） | **E0** | `http-request` 断言含 NUL 的请求体 → 400；TLL 字符串以 NUL 结尾，`strings.chr(0)` 不可表达 | **multipart 上传、图片/PDF/zip 动态生成、二进制下载全部做不了**（静态文件例外，走 `file_path`） | 引入 bytes 类型（长度+指针）或 base64 通道由宿主解码 |
+| HTTP-016 | Cookie / Session | **E0** | 全仓 grep 无 `cookie`/`Set-Cookie`/`session` 实现 | 无登录态，无 `$_SESSION` 等价；用户态只能靠 query 或自定义头 | `stdlib/cookie.tll` + `stdlib/session.tll`（内存/文件后端，HMAC 签名） |
+| HTTP-017 | 请求体表单解析（urlencoded / multipart） | **E0** | 全仓 grep 无 `urlencoded`/`multipart`/`parseForm`；`httpd_queryParam` 只读 URL query | **`$_POST` 等价能力缺失**，标准 HTML 表单提交后要手写解析 | `httpd_formParam` 解析 `application/x-www-form-urlencoded`；multipart 依赖 HTTP-015 |
+| HTTP-018 | `405 Allow` 头与路径归一化 | **E0** | 同脚本：`POST /api/ping` → 405 且 `Allow: GET, POST, PUT, DELETE`（**硬编码**，与实际注册方法不符）；`GET /api/ping/` → **404**（尾斜杠不归一） | RFC 9110 要求 `Allow` 只列该资源真实支持的方法；硬编码等于谎报 | 由 router 汇总该 pattern 已注册方法生成 `Allow`；尾斜杠当归一可选开关 |
+| HTTP-019 | TLS / HTTPS 终止 | **E0** | `http.serve` 为明文 socket；全仓无 `SSL_`/OpenSSL/mbedTLS 引用（客户端走 WinHTTP，与服务端无关） | 只能跑在反向代理后；直连即明文 | 明确"仅支持反代终止 TLS"并写入部署文档，或接 TLS 库 |
+| HTTP-020 | 响应压缩（gzip/deflate） | **E0** | 全仓 grep 无 `gzip`/`deflate`/`Content-Encoding` | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） |
+| HTTP-021 | 访问日志 / 请求 ID | **E0** | 宿主只打印启动与 worker 初始化日志，无 per-request 日志 | 生产排障无据、无法审计，也拿不到耗时分布 | 每请求一行（方法/路径/状态/字节/耗时）+ 透传 `X-Request-Id` |
+| HTTP-022 | 动态响应体上限 256 MiB | **E0** | 代码 `capacity > 268435456` → 500；静态 `file_path` 走流式不受此限 | 动态生成 >256 MiB 直接 500，且大响应全量在内存 | 动态响应改分块写（依赖 HTTP-007 chunked） |
 
 ## 6. 数据与扩展
 
@@ -77,6 +90,8 @@
 |---|---|---|---|---|---|
 | DATA-001 | `stdlib/db.tll` SQL 访问 | **E0** | 无集成套件；实现为转义拼串 | **不是参数绑定**，注入面靠转义 | 绑定参数 + sqlite 套件 |
 | DATA-002 | 事务 | **E0** | 无 | — | 依赖 DATA-001 |
+| DATA-003 | 模板引擎（HTML 插值/布局/默认转义） | **E0** | 无实现；`httpd_html` 只回字符串，页面靠字符串拼接 + `string_htmlEscape` 手调 | 对标 PHP 的核心优势（模板即页面）缺失；手拼 HTML 即 XSS 风险面 | `stdlib/view.tll`：`{{name}}` 插值默认转义 + 布局继承 + 局部视图 |
+| EXT-002 | 官方 Web 站模板（session/auth/upload/CRUD-UI） | **E0** | `spec/templates/TEMPLATE_REGISTRY.json` 只有 `app-http` 等 READY 模板，无 Web 站形态 | "开箱即用"叙事没有物证；目前首个 Web 应用仍要从 `app-http` 手改 | 依赖 HTTP-015/016/017 后再出 `app-web` |
 | EXT-001 | `agent.*`（98–111）/ `workflow.*`（112–119）内置 | **E0** | 编译可发，**运行必失败** | 只登记在 spec 的 deferred | 要么实现，要么从 spec 移除 |
 
 ## 7. 门禁史：三次"假门禁"（本台账存在的理由）

@@ -1,0 +1,30 @@
+// Integration fixture for protocol-semantics observation (see
+// scripts/diagnose-http-semantics.ps1).
+//
+// Start: tllvm main.tllbc <web-root> <addr>
+//   GET  /api/ping  -> 200 {"ok":true}
+//   GET  /slow      -> 200 {"ok":true} after sleeping 100 ms (concurrency probe)
+//   POST /api/ping  -> 405 with a hard-coded Allow header
+//   anything else   -> static file under <web-root>, else 404
+
+from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_static, httpd_listen, httpd_json
+
+fn ping(req: map) -> map {
+    return httpd_json({ ok: true }, 200)
+}
+
+fn slow(req: map) -> map {
+    time.sleep(100)
+    return httpd_json({ ok: true }, 200)
+}
+
+fn main() {
+    let args = process.argv
+    let root = convert.toString(arrays.get(args, 2))
+    let addr = convert.toString(arrays.get(args, 3))
+    let router = httpd_newRouter()
+    httpd_get(router, "/api/ping", ping)
+    httpd_get(router, "/slow", slow)
+    httpd_static(router, "", root)
+    httpd_listen(router, addr)
+}
