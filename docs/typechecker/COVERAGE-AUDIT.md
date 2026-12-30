@@ -7,9 +7,9 @@
 
 ## Verified baseline
 
-- Native launcher build completed: `host/c/tllvm.exe`, 1,133,219 bytes.
+- Native launcher build completed: `host/c/tllvm.exe` (size not recorded — PE header is non-deterministic, see `docs/templates/STATUS.md`).
 - Two-stage bootstrap reached Stage 2 and produced `tools/TLLC/tllc.tllbc`.
-- Kernel suite: **50/50 PASS**.
+- Kernel suite: **47/47 PASS** at this baseline; the suite has since grown to 50 cases — current number is in `README.md`.
 - Scope semantics hard gate: **95/95 PASS**.
 - Seed bootstrap reported **997 uninferable sites** while compiling its 421-statement bootstrap input.
 - A second direct compile of the restored `compiler/compiler.tll` reported **1,084 uninferable sites**, zero type errors, and 438 statements. This is the more relevant current compiler-source baseline; neither count applies to every possible TLL program.

@@ -2,14 +2,19 @@
 
 **读法**：本文件只有一种含义——"有证据的才算已支持"。没有证据锚点的能力一律按未支持处理，不论代码里是否存在相关文件。
 
+> **时点说明（2026-12-31 补）**：下表是 **2026-12-29 那次取证** 的原始数字，按快照保留、不追改（改快照数字等于伪造证据）。
+> 当前 HEAD 的实际值：`tools/TLLC/tllc.tllbc` 1,130,692 bytes / `sha256 55A33205…`（与提交件逐字节相同）；
+> `host/c/tllvm.exe` **不记哈希**——PE 头带 `TimeDateStamp`/`CheckSum`，两次构建差 6 字节，记了就是假锚点。
+> 现行门禁见 `genesis/release.ps1` 与 `genesis/RELEASE-1.0.0.md`。
+
 ## 1. 本次取证的固定条件
 
 | 项 | 值 |
 |---|---|
 | 平台 | Windows（本机），PowerShell 7.6.4 |
 | 编译器 | gcc MinGW-w64 16.2.0（`D:\Tools\mingw64`） |
-| `tllvm.exe` | 1,147,974 bytes（本机重建实测）。**不记哈希**：MSVC 与 MinGW 的 PE 头里带 `TimeDateStamp`/`CheckSum`，两次构建相差 6 字节，哈希不可复现，记了就是假锚点 |
-| `tllc.tllbc` | 1,130,692 bytes / `sha256 55A332057DB093D6F89A9C6A08A78224FF7BA8F42564CEF6F6CC49CDDBF7127B`（两次自举同值，且与提交件逐字节相同） |
+| `tllvm.exe` | 1,133,219 bytes / `sha256 612475F53DEA46C1D9E9A8A20247BC5423140F0796B807D46419B68924D0DEE6`（2026-12-29 快照，非当前值） |
+| `tllc.tllbc` | 1,130,158 bytes / `sha256 8372DAA4C2CE8EBC8A8CB5229147F53D02DEE6F6B7E1960916055E5B2290CF44`（2026-12-29 快照，非当前值） |
 | 种子 | `compiler/compiler.tllbc` 1,190,237 bytes / `sha256 95F6E4E236F66465AA9F1240664D2C6392D062F46B78B1CBB05081205C82F93F` |
 | 仓库提交 | 见本文件所在提交（`git log -1`）；模板报告 CSV 的 `repository_commit` 字段记录取证时的 SHA |
 | 编译/运行方式 | `tllvm.exe tools\TLLC\tllc.tllbc compile <src> -o <out>` → `tllvm.exe <out>` |
