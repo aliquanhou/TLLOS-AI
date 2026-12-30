@@ -76,6 +76,12 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-web-production-ledger.ps1
 
+      # The unified gap register is a generated file; this step fails if it
+      # disagrees with the two source ledgers (docs/gaps/GAPS.md + register.csv).
+      - name: Gap register consistency (generated from the ledgers)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-gaps.ps1
+
       # Report only (exit 0): today the verdict is BLOCKED and a permanently red
       # job would make the gates above unreadable. The failing form exists and is
       # exercised locally with -Enforce; CI flips to it when M3's P0 items are E1.
