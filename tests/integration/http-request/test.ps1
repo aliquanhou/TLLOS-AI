@@ -19,6 +19,14 @@ if ($LASTEXITCODE -ne 0) { throw "HTTP request fixture compilation failed: $LAST
 $Server = Start-Process -FilePath $Vm -ArgumentList @($Output) -PassThru -WindowStyle Hidden -RedirectStandardError $Stderr
 
 function Invoke-RawHttp([string]$Header, [byte[]]$Body = @(), [bool]$ShutdownSend = $false) {
+    # This suite asserts request framing, not connection lifetime. Since the host
+    # now honours keep-alive (WEB-001), ask for close so the helper can keep
+    # reading the response to EOF; the client-supplied Connection header still
+    # wins when a case wants to test it.
+    if ($Header -notmatch '(?i)connection:') {
+        $Mark = $Header.LastIndexOf($CRLF + $CRLF)
+        if ($Mark -ge 0) { $Header = $Header.Substring(0, $Mark) + $CRLF + 'Connection: close' + $CRLF + $CRLF }
+    }
     $Client = [System.Net.Sockets.TcpClient]::new()
     $Client.Connect('127.0.0.1', $Port)
     $Stream = $Client.GetStream()

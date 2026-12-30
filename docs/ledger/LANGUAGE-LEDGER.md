@@ -71,8 +71,8 @@
 | HTTP-008 | 连接超时 / 每连接生命周期控制 | **E0** | 无实现，无测试 | 慢连接会占线程 | 先加读超时 |
 | HTTP-009 | `ETag` / `HEAD` 响应体抑制 / 缓存头 | **E0** | `scripts/diagnose-http-semantics.ps1`（见 HTTP-011/HTTP-014 的实测输出） | 静态只发可配 `Cache-Control`，无 `ETag`/`Last-Modified` | 静态服务补 `HEAD` 抑制 + 校验器 |
 | HTTP-010 | handler 并发执行 | **E0** | `scripts/diagnose-http-semantics.ps1`：8 并发 × 每 handler `time.sleep(100)` → 总计 **1120 ms**（单请求 108 ms），完全串行 | `WORKER_POOL_SIZE = 8`，但每次 `tll_vm_invoke` 都包在全局 `g_vm_lock`，**有效并发度 = 1**；一个慢 handler 阻塞全部请求 | 分区锁（读写分离/按会话）或每 worker 独立 VM |
-| HTTP-011 | `HEAD` 语义 | **E0** | 同脚本：`HEAD /api/ping` → **405**（HEAD 未映射到 GET）；`HEAD /index.html` → 200 但 `bodyBytes=12`（**仍发 body**） | HEAD 既不自动复用 GET，也不抑制响应体；导致 HEAD 探测/健康检查全部失效 | 路由层 HEAD→GET 复用同一 handler；宿主在 HEAD 时只发头 |
-| HTTP-012 | keep-alive / 连接复用 | **E0** | 同脚本：响应头 `Connection: close`，同连接第二次请求 → `closed-by-server` | 每请求一条 TCP 连接，无 pipelining | 支持 `Connection: keep-alive` + 请求循环 + 每连接请求上限 |
+| HTTP-011 | `HEAD` 语义 | E1 | `tests/integration/http-protocol`（HEAD 复用 GET 路由、body 0 字节、`Content-Length` 与 GET 一致，路由资源与静态文件各一条） | HEAD 与 GET 共用同一 handler，无独立 HEAD handler | — |
+| HTTP-012 | keep-alive / 连接复用 | E1 | `tests/integration/http-protocol`（同 socket 3 请求均 200、显式 `Connection: close` 后关闭、HTTP/1.0 默认 close） | 无读超时（HTTP-008）、不支持 pipelining | 读超时归 WEB-017 |
 | HTTP-013 | `OPTIONS` / CORS 预检 | **E0** | 同脚本：`OPTIONS /api/ping` → **405**；全仓 grep 无 `Access-Control` | 浏览器跨域调用不可用，前端与后端必须同源部署 | 宿主回 204 + 可配置 CORS 头（白名单制） |
 | HTTP-014 | 条件请求与 Range（`ETag`/`304`/`206`） | **E0** | 同脚本：`If-None-Match: "abc"` → **200**；`Range: bytes=0-2` → **200 全文 12 B**，`Accept-Ranges` 为空 | 无 304 即每次全量重传；无 206 即断点续传/视频拖动不可用 | 静态服务按 mtime 生成 `Last-Modified`/`ETag`，再实现单段 `Range` |
 | HTTP-015 | 二进制安全 body（NUL 字节） | **E0** | `http-request` 断言含 NUL 的请求体 → 400；TLL 字符串以 NUL 结尾，`strings.chr(0)` 不可表达 | **multipart 上传、图片/PDF/zip 动态生成、二进制下载全部做不了**（静态文件例外，走 `file_path`） | 引入 bytes 类型（长度+指针）或 base64 通道由宿主解码 |

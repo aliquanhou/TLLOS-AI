@@ -1,0 +1,21 @@
+// WEB-001 / WEB-002 fixture: connection reuse and HEAD semantics.
+//
+// Start: tllvm main.tllbc <web-root> <addr>
+//   GET  /api/ping  -> 200 {"ok":true}
+//   anything else   -> static file under <web-root>, else 404
+
+from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_static, httpd_listen, httpd_json
+
+fn ping(req: map) -> map {
+    return httpd_json({ ok: true }, 200)
+}
+
+fn main() {
+    let args = process.argv
+    let root = convert.toString(arrays.get(args, 2))
+    let addr = convert.toString(arrays.get(args, 3))
+    let router = httpd_newRouter()
+    httpd_get(router, "/api/ping", ping)
+    httpd_static(router, "", root)
+    httpd_listen(router, addr)
+}

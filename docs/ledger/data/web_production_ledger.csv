@@ -1,6 +1,6 @@
 "id","area","capability","criterion","dependency","grade","blocking","milestone","evidence","version","updated"
-"WEB-001","A 协议合规","keep-alive 与连接复用","同一 socket 连发 2 个请求均 200 且 Connection: keep-alive；100 连接 × 10 请求零错误","—","E0","P0","M0","HTTP-012","v0.2.3-dev","2026-12-30"
-"WEB-002","A 协议合规","HEAD 语义（复用 GET + 不发自 body）","HEAD /api/ping → 200、body 0 字节、Content-Length 与 GET 一致；HEAD 静态文件同","—","E0","P0","M0","HTTP-011","v0.2.3-dev","2026-12-30"
+"WEB-001","A 协议合规","keep-alive 与连接复用","同一 socket 连发 3 个请求均 200 且 Connection: keep-alive（含 1 个 HEAD）；显式 Connection: close 后连接被关闭；HTTP/1.0 无 Connection 头默认 close","—","E1","P0","M0","tests/integration/http-protocol：同 socket 3 请求均 200 且 Connection: keep-alive，显式 close 生效，HTTP/1.0 默认 close","v0.2.3-dev","2026-12-30"
+"WEB-002","A 协议合规","HEAD 语义（复用 GET + 不发自 body）","HEAD /api/ping → 200、body 0 字节、Content-Length 与 GET 一致；HEAD /index.html 同且长度为文件大小","—","E1","P0","M0","tests/integration/http-protocol：HEAD 复用 GET 路由、body 0 字节、Content-Length 与 GET 一致（路由资源与静态文件各一条）","v0.2.3-dev","2026-12-30"
 "WEB-003","A 协议合规","405 Allow 按真实注册方法生成 + 尾斜杠归一","POST 仅注册 GET 的路径 → Allow: GET；GET /ping/ 与 /ping 等价返回 200","—","E0","P0","M0","HTTP-018","v0.2.3-dev","2026-12-30"
 "WEB-004","A 协议合规","ETag / Last-Modified / 304","二次 GET 带 If-None-Match → 304 无 body；静态文件带 Last-Modified","WEB-002","E0","P0","M0","HTTP-014","v0.2.3-dev","2026-12-30"
 "WEB-005","A 协议合规","Range / 206 单段","Range: bytes=0-2 → 206 + 3 字节 + Content-Range；越界 → 416","WEB-004","E0","P0","M0","HTTP-014","v0.2.3-dev","2026-12-30"

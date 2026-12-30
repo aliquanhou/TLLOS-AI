@@ -1,4 +1,4 @@
-﻿/* TLL Builtin functions - Host ABI + stdlib implementation for bootstrap VM.
+/* TLL Builtin functions - Host ABI + stdlib implementation for bootstrap VM.
  * Note: In the final architecture, json/math/strings/arrays/convert should be
  * implemented in TLL stdlib. This C implementation is for bootstrap only.
  */
@@ -491,21 +491,70 @@ static int http_decode_url_path(const char *src, char *dst, size_t dst_size) {
     return 1;
 }
 
+/* WEB-001: connection reuse policy. HTTP/1.1 defaults to keep-alive, HTTP/1.0
+   to close; an explicit Connection header always wins, and "close" wins over
+   "keep-alive" when a client sends both (it is asking to be let go). */
+static int http_ascii_case_prefix(const char *s, const char *prefix) {
+    while (*prefix) {
+        char a = *s;
+        char b = *prefix;
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b) return 0;
+        s++;
+        prefix++;
+    }
+    return 1;
+}
+
+static int http_request_wants_keep_alive(const char *request, const char *line_end, const char *header_end) {
+    /* line_end points at the first line's CR, which the request-line parser
+       already turned into a NUL, so the version sits at line_end-8. */
+    int http11 = 0;
+    if (line_end && (size_t)(line_end - request) >= 8) {
+        if (strncmp(line_end - 8, "HTTP/1.1", 8) == 0) http11 = 1;
+    }
+    int explicit_close = 0;
+    int explicit_keep = 0;
+    const char *line = line_end ? line_end + 2 : NULL;
+    while (line && header_end && line < header_end) {
+        const char *next = strstr(line, "\r\n");
+        if (!next || next > header_end) break;
+        const char *colon = (const char *)memchr(line, ':', (size_t)(next - line));
+        if (colon && (colon - line) == 10 && http_ascii_case_prefix(line, "connection")) {
+            const char *val = colon + 1;
+            while (val < next && (*val == ' ' || *val == '\t')) val++;
+            for (const char *p = val; p + 5 <= next; p++) {
+                if (http_ascii_case_prefix(p, "close")) explicit_close = 1;
+            }
+            for (const char *p = val; p + 10 <= next; p++) {
+                if (http_ascii_case_prefix(p, "keep-alive")) explicit_keep = 1;
+            }
+        }
+        line = next + 2;
+    }
+    if (explicit_close) return 0;
+    if (explicit_keep) return 1;
+    return http11;
+}
+
 /* Query components are no longer decoded here. The C layer splits the raw query
    into queryKeys/queryValues and stdlib/httpd.tll applies the escape rules, so
-   there is exactly one decoder in the system (string_pctDecode). */static void http_process_task(HttpTask *data) {    SOCKET client_fd = (SOCKET)data->client_fd;
-    TLLVM *vm = data->vm;
-    TLLValue handlerFn = data->handler_fn;
+   there is exactly one decoder in the system (string_pctDecode). */
+/* WEB-001/WEB-002: serve exactly one request and report whether the connection
+   may be reused (1) or must be closed (0). Connection lifetime is decided by
+   the caller, never by this function. */
+static int http_serve_one(TLLVM *vm, TLLValue handlerFn, SOCKET client_fd) {
+    int keep_alive = 0;
 
-    /* Read one bounded HTTP/1.x request. The server closes each connection,
-       so pipelined requests are deliberately rejected rather than ambiguously
-       interpreted. Chunked transfer coding is not implemented yet. */
+    /* Read one bounded HTTP/1.x request. Pipelined requests are still refused
+       rather than ambiguously interpreted; chunked transfer coding is not
+       implemented yet. */
     size_t request_capacity = (size_t)HTTP_MAX_HEADER_BYTES + (size_t)HTTP_MAX_BODY_BYTES + 1u;
     char *req_buf = (char *)malloc(request_capacity);
     if (!req_buf) {
         http_send_simple_error(client_fd, 500);
-        closesocket(client_fd);
-        return;
+        return 0;
     }
     size_t total_read = 0;
     size_t header_bytes = 0;
@@ -562,8 +611,7 @@ static int http_decode_url_path(const char *src, char *dst, size_t dst_size) {
     if (request_error) {
         http_send_simple_error(client_fd, request_error);
         free(req_buf);
-        closesocket(client_fd);
-        return;
+        return 0;
     }
     /* Parse and validate the request line strictly: exactly METHOD SP
        request-target SP HTTP/1.0-or-1.1, with bounded token lengths. */
@@ -610,8 +658,7 @@ static int http_decode_url_path(const char *src, char *dst, size_t dst_size) {
     if (!request_line_valid) {
         http_send_simple_error(client_fd, target_too_long ? 414 : 400);
         free(req_buf);
-        closesocket(client_fd);
-        return;
+        return 0;
     }
     /* Parse path and query. Neither is truncated: the target already fits
        HTTP_MAX_TARGET_BYTES, and both parts are subslices of it. */
@@ -637,12 +684,16 @@ static int http_decode_url_path(const char *src, char *dst, size_t dst_size) {
         if (!http_decode_url_path(path, decoded, sizeof(decoded))) {
             http_send_simple_error(client_fd, 400);
             free(req_buf);
-            closesocket(client_fd);
-            return;
+            return 0;
         }
         strncpy(path, decoded, sizeof(path) - 1);
         path[sizeof(path) - 1] = '\0';
     }
+    /* WEB-001: decide reuse before the header splitter below writes NULs into
+       the header bytes. WEB-002: HEAD is served by the GET path, and its body is
+       suppressed at send time, so Content-Length stays that of a GET. */
+    keep_alive = http_request_wants_keep_alive(req_buf, line_end, request_header_end);
+    int is_head = (strcmp(method, "HEAD") == 0);
     /* Parse headers into map */
     TLLValue headersMap = tll_map();
     char *header_start = line_end ? line_end + 2 : req_buf;
@@ -681,8 +732,7 @@ static int http_decode_url_path(const char *src, char *dst, size_t dst_size) {
             tll_value_free(headersMap);
             http_send_simple_error(client_fd, 500);
             free(req_buf);
-            closesocket(client_fd);
-            return;
+            return 0;
         }
         memcpy(query_parse, query, query_len + 1);
         char *q = query_parse;
@@ -782,23 +832,20 @@ static int http_decode_url_path(const char *src, char *dst, size_t dst_size) {
         if (strstr(file_path, "..") != NULL) {
             http_send_simple_error(client_fd, 500);
             free(req_buf);
-            closesocket(client_fd);
-            return;
+            return 0;
         }
         FILE *probe = fopen(file_path, "rb");
         if (!probe) {
             http_send_simple_error(client_fd, 404);
             free(req_buf);
-            closesocket(client_fd);
-            return;
+            return 0;
         }
         if (fseek(probe, 0, SEEK_END) == 0) file_size = (long long)ftell(probe);
         fclose(probe);
         if (file_size < 0) {
             http_send_simple_error(client_fd, 500);
             free(req_buf);
-            closesocket(client_fd);
-            return;
+            return 0;
         }
         body_len = (size_t)file_size;
     }
@@ -827,8 +874,9 @@ static int http_decode_url_path(const char *src, char *dst, size_t dst_size) {
         char *resp_buf = (char *)malloc(capacity);
         if (resp_buf) {
             int hdr_len = snprintf(resp_buf, capacity,
-                "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n",
-                status, reason, content_type, body_len);
+                "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: %s\r\n",
+                status, reason, content_type, body_len,
+                keep_alive ? "keep-alive" : "close");
             int valid = hdr_len > 0 && (size_t)hdr_len < capacity;
             size_t used = (size_t)hdr_len;
             if (valid && !http_append_app_headers(resp_buf, capacity, &used, respHeaders)) valid = 0;
@@ -844,7 +892,11 @@ static int http_decode_url_path(const char *src, char *dst, size_t dst_size) {
                        streaming can only close the connection short; the client
                        sees an incomplete response instead of a wrong body. */
                     http_send_all(client_fd, resp_buf, (size_t)hdr_len);
-                    http_send_file_body(client_fd, file_path, body_len);
+                    /* WEB-002: a HEAD response carries the headers a GET would
+                       carry, and no body. */
+                    if (!is_head) http_send_file_body(client_fd, file_path, body_len);
+                } else if (is_head) {
+                    http_send_all(client_fd, resp_buf, (size_t)hdr_len);
                 } else if (body_len <= capacity - (size_t)hdr_len) {
                     memcpy(resp_buf + hdr_len, body, body_len);
                     http_send_all(client_fd, resp_buf, (size_t)hdr_len + body_len);
@@ -860,6 +912,17 @@ static int http_decode_url_path(const char *src, char *dst, size_t dst_size) {
         }
     }
     free(req_buf);
+    return keep_alive;
+}
+
+/* WEB-001: one worker thread owns one connection; while the client keeps it
+   alive, serve requests on it instead of tearing the socket down. */
+static void http_process_task(HttpTask *data) {
+    SOCKET client_fd = (SOCKET)data->client_fd;
+    int alive = 1;
+    while (alive) {
+        alive = http_serve_one(data->vm, data->handler_fn, client_fd);
+    }
     closesocket(client_fd);
 }
 

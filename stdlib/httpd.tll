@@ -293,12 +293,20 @@ fn httpd_route(req: map) -> any {
     let routes = router["routes"]
     let methodMismatch = false
 
+    // WEB-002: HEAD addresses the same resource as GET. The router matches it
+    // against GET routes; the host suppresses the body on the way out while
+    // keeping Content-Length identical to a GET.
+    let matchMethod = method
+    if method == "HEAD" {
+        matchMethod = "GET"
+    }
+
     let i = 0
     while i < arrays.length(routes) {
         let route = arrays.get(routes, i)
         let matchResult = httpd_matchPattern(convert.toString(route["pattern"]), path)
         if matchResult["matched"] == true {
-            if route["method"] == method {
+            if route["method"] == matchMethod {
                 req["params"] = matchResult["params"]
                 let handler = route["handler"]
                 // Error boundary: a throwing handler must produce a 500 for that

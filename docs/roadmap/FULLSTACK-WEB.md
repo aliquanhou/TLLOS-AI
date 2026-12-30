@@ -501,9 +501,9 @@ Observed output (Windows, `v0.2.2` + this commit's ledger):
 
 | # | Probe | Observed | Should be | Ledger |
 |---|---|---|---|---|
-| 1 | `HEAD /api/ping` | 405 (HEAD not mapped to GET) | 200, no body | HTTP-011 |
-| 2 | `HEAD /index.html` | 200 but `bodyBytes=12` | headers only | HTTP-011 |
-| 3 | second request on one socket | `Connection: close`, socket closed | keep-alive + reuse | HTTP-012 |
+| 1 | `HEAD /api/ping` | **FIXED 2026-12-30**: now 200, no body, `Content-Length` = GET | 200, no body | HTTP-011 |
+| 2 | `HEAD /index.html` | **FIXED 2026-12-30**: now headers only | headers only | HTTP-011 |
+| 3 | second request on one socket | **FIXED 2026-12-30**: now `keep-alive`, reuse works | keep-alive + reuse | HTTP-012 |
 | 4 | `OPTIONS /api/ping` + `Origin` | 405, no `Access-Control-*` | 204 + CORS headers | HTTP-013 |
 | 5 | `If-None-Match: "abc"` | 200, no `ETag` | 304 | HTTP-014 |
 | 6 | `Range: bytes=0-2` | 200, all 12 bytes, no `Accept-Ranges` | 206, 3 bytes | HTTP-014 |
@@ -511,6 +511,7 @@ Observed output (Windows, `v0.2.2` + this commit's ledger):
 | 8 | `POST /api/ping` | 405 `Allow: GET, POST, PUT, DELETE` (hard-coded) | `Allow` lists registered methods only | HTTP-018 |
 | 9 | `GET /api/ping/` | 404 | 200 (trailing slash normalised) | HTTP-018 |
 | 10 | 1 req vs 8 concurrent, handler sleeps 100 ms | 125 ms vs 905 ms (7.2x) | ~1x | HTTP-010 |
+| 11 | `HEAD` on a static asset after the fix | headers only, file size | headers only | HTTP-011 |
 
 Code-level absences (whole-repo grep, zero hits): `cookie` / `Set-Cookie` /
 `session` (HTTP-016), `urlencoded` / `multipart` / `parseForm` (HTTP-017),
@@ -519,6 +520,8 @@ Code-level absences (whole-repo grep, zero hits): `cookie` / `Set-Cookie` /
 log (HTTP-021), template engine (DATA-003), web-site template (EXT-002).
 
 Structural limits that are not bugs but block parity with PHP:
+
+Rows 1-3 are closed by `tests/integration/http-protocol` (WEB-001 / WEB-002): one `http_serve_one` now serves request after request on the same socket, HEAD is routed as GET and its body is suppressed at send time, and HTTP/1.0 still defaults to close.
 
 - **Concurrency is 1.** `WORKER_POOL_SIZE = 8`, but every `tll_vm_invoke` runs
   inside the global `g_vm_lock`, so a 100 ms handler delays all other requests

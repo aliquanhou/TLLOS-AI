@@ -44,15 +44,35 @@ try {
     }
     if (-not $up) { Write-Output 'diagnose: server never accepted a connection'; exit 2 }
 
+    # Reads one response and stops at Content-Length instead of EOF: the host now
+    # keeps connections alive (WEB-001), so waiting for EOF would wait forever.
     function Send-Raw([string]$Text) {
         $c = [Net.Sockets.TcpClient]::new()
         $c.Connect('127.0.0.1', $Port)
+        $c.ReceiveTimeout = 3000
         $s = $c.GetStream()
         $b = [Text.Encoding]::ASCII.GetBytes($Text)
         $s.Write($b, 0, $b.Length)
         $buf = New-Object byte[] 65536
         $ms = [IO.MemoryStream]::new()
-        while (($n = $s.Read($buf, 0, $buf.Length)) -gt 0) { $ms.Write($buf, 0, $n) }
+        $headEnd = -1
+        $need = 0
+        while ($true) {
+            $n = $s.Read($buf, 0, $buf.Length)
+            if ($n -le 0) { break }
+            $ms.Write($buf, 0, $n)
+            if ($headEnd -lt 0) {
+                $txt = [Text.Encoding]::ASCII.GetString($ms.ToArray())
+                $i = $txt.IndexOf($CRLF + $CRLF)
+                if ($i -ge 0) {
+                    $headEnd = $i + 4
+                    $m = [regex]::Match($txt.Substring(0, $i), '(?im)^Content-Length:\s*(\d+)')
+                    $cl = if ($m.Success) { [int]$m.Groups[1].Value } else { 0 }
+                    $need = if ($Text.StartsWith('HEAD ')) { 0 } else { $cl }
+                }
+            }
+            if ($headEnd -ge 0 -and $ms.Length -ge $headEnd + $need) { break }
+        }
         $c.Close()
         return [Text.Encoding]::UTF8.GetString($ms.ToArray())
     }
@@ -73,12 +93,13 @@ try {
     # 1/2. HEAD
     $headPing = Send-Raw ("HEAD /api/ping HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + $CRLF)
     $h = Split-Head $headPing
-    Write-Output ("HEAD /api/ping        -> " + (Get-Status $h.head) + "  [gap HTTP-011: HEAD must reuse GET, expected 200]")
+    $headOk = ((Get-Status $h.head) -match " 200 ") -and $h.body.Length -eq 0
+    Write-Output ("HEAD /api/ping        -> " + (Get-Status $h.head) + " bodyBytes=" + $h.body.Length + "  [WEB-002 " + $(if ($headOk) { "OK" } else { "GAP" }) + "]")
 
     $headFile = Send-Raw ("HEAD /index.html HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + $CRLF)
     $h = Split-Head $headFile
     $cl = Get-Header $h.head 'Content-Length'
-    Write-Output ("HEAD /index.html      -> " + (Get-Status $h.head) + "  Content-Length=$cl bodyBytes=" + $h.body.Length + "  [gap HTTP-011: body sent for HEAD, expected 0]")
+    Write-Output ("HEAD /index.html      -> " + (Get-Status $h.head) + "  Content-Length=$cl bodyBytes=" + $h.body.Length + "  [WEB-002 " + $(if ($h.body.Length -eq 0) { "OK" } else { "GAP" }) + "]")
 
     # 3. keep-alive
     $c = [Net.Sockets.TcpClient]::new(); $c.Connect('127.0.0.1', $Port); $s = $c.GetStream()
@@ -92,7 +113,8 @@ try {
     try { $s.Write($b, 0, $b.Length); Start-Sleep -Milliseconds 400; $second = if ($s.Read($buf, 0, $buf.Length) -gt 0) { 'answered' } else { 'zero-bytes' } }
     catch { $second = 'closed-by-server' }
     $c.Close()
-    Write-Output ("keep-alive            -> Connection: $connHdr  second request: $second  [gap HTTP-012: expected keep-alive + reuse]")
+    $kaOk = ($connHdr -eq "keep-alive" -and $second -eq "answered")
+    Write-Output ("keep-alive            -> Connection: $connHdr  second request: $second  [WEB-001 " + $(if ($kaOk) { "OK" } else { "GAP" }) + "]")
 
     # 4. OPTIONS
     $opt = Send-Raw ("OPTIONS /api/ping HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + "Origin: http://example.com" + $CRLF + $CRLF)

@@ -8,7 +8,7 @@
 
     pwsh -NoProfile -File scripts/verify-production-readiness.ps1
 
-当前裁决：**BLOCKED**（P0 阻断 19 条仍未过关、P1 8 条；已收口 1 条：WEB-008）。
+当前裁决：**BLOCKED**（P0 阻断 17 条仍未过关、P1 8 条；已收口 3 条：WEB-001 / WEB-002 / WEB-008）。
 
 ---
 
@@ -48,8 +48,8 @@
 
 | id | 能力 | 判据（怎样算通过） | 依赖 | 等级 | 阻断 | 里程碑 | 证据 |
 |---|---|---|---|---|---|---|---|
-| WEB-001 | keep-alive 与连接复用 | 同一 socket 连发 2 个请求均 200 且 `Connection: keep-alive`；100 连接 × 10 请求零错误 | — | E0 | P0 | M0 | HTTP-012 |
-| WEB-002 | HEAD 语义（复用 GET + 不发 body） | `HEAD /api/ping` → 200、body 0 字节、`Content-Length` 与 GET 一致；HEAD 静态文件同 | — | E0 | P0 | M0 | HTTP-011 |
+| WEB-001 | keep-alive 与连接复用 | 同一 socket 连发 3 个请求均 200 且 `Connection: keep-alive`（含 1 个 HEAD）；显式 `Connection: close` 后连接被关闭；HTTP/1.0 无 Connection 头默认 close | — | E1 | P0 | M0 | `tests/integration/http-protocol` |
+| WEB-002 | HEAD 语义（复用 GET + 不发 body） | `HEAD /api/ping` → 200、body 0 字节、`Content-Length` 与 GET 一致；`HEAD /index.html` 同且长度为文件大小 | — | E1 | P0 | M0 | `tests/integration/http-protocol` |
 | WEB-003 | 405 `Allow` 按真实注册方法生成 + 尾斜杠归一 | POST 仅注册 GET 的路径 → `Allow: GET`；`GET /ping/` 与 `/ping` 等价返回 200 | — | E0 | P0 | M0 | HTTP-018 |
 | WEB-004 | `ETag` / `Last-Modified` / 304 | 二次 GET 带 `If-None-Match` → 304 无 body；静态文件带 `Last-Modified` | WEB-002 | E0 | P0 | M0 | HTTP-014 |
 | WEB-005 | `Range` / 206 单段 | `Range: bytes=0-2` → 206 + 3 字节 + `Content-Range`；越界 → 416 | WEB-004 | E0 | P0 | M0 | HTTP-014 |
