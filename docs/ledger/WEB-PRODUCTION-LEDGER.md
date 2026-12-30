@@ -106,6 +106,7 @@
 | WEB-031 | 8 并发下服务器不得静默退出 | 并发请求期间进程消失即失败；stderr 必须留下崩溃或退出痕迹 | WEB-016 | E1 | P0 | M3 | `docs/study/probes/h1_http_concurrency.ps1`：修复前两核 4 次里死 2 次（上游 2e5cbf8 原版 3 次里死 1 次，bad=7、stderr 无异常行）；按 WEB-032 关掉「一个 VM 多线程」后两核 6 次×5 轮全存活、bad=0 |
 | WEB-032 | 一个 VM 只被一个线程触碰（串行模式单工作线程；无共用 VM 回退） | 串行模式启动行报 workers=1；`TLL_HTTP_VM_PER_WORKER=1` 下建不出自用 VM 的 worker 拒绝服务而非借用创建者 VM | WEB-016 | E1 | P0 | M3 | `host/c/http_server.c`（worker_count 只在 vm-per-worker 用 TLL_HTTP_WORKERS、hs_worker_run 失败即早退）+ 规范 §6.7；两核压力 6 次×5 轮 bad=0、http-core 33/33 |
 
+| WEB-033 | vm-per-worker 冷启动 8 并发下整进程仍会消失 | 8 路并发首次请求全部成功；任一连接被掐断即失败，须能定位到崩溃点或退出码 | WEB-031 | E0 | P0 | M3 | CI run 38e0457 首次尝试：vm-per-worker 8 并发 `bad=8/8` 全部 `<<connection dropped>>`（同一提交重试后 33/33）；本机两核 6 次×5 轮未复现 |
 ## 4. 依赖图
 
     WEB-002 ──► WEB-004 ──► WEB-005
