@@ -1,0 +1,10 @@
+fn main() -> int {
+    let p = ".tmp/fs_probe.txt"
+    io.println(fs.exists(p))
+    io.println(fs.writeFile(p, "hello"))
+    io.println(fs.appendFile(p, "-tail"))
+    io.println(fs.readFile(p))
+    io.println(fs.exists(".tmp/definitely_missing_9182.txt"))
+    io.println(fs.readFile(".tmp/definitely_missing_9182.txt") == "")
+    return 0
+}

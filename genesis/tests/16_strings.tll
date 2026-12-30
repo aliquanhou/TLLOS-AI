@@ -1,0 +1,11 @@
+fn main() -> int {
+    let s = "TLLOS"
+    io.println(strings.length(s))
+    io.println(strings.charAt(s, 0))
+    io.println(strings.charAt(s, 4))
+    io.println(strings.charAt(s, 9))
+    io.println(strings.substring(s, 1, 4))
+    io.println(strings.substring(s, 2, 99))
+    io.println(strings.toUpper(s))
+    return 0
+}

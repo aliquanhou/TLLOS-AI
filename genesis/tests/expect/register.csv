@@ -14,3 +14,5 @@ case,spec,exit
 13_arrays,R-45 R-46 R-47,0
 14_maps,R-48 R-49,0
 15_for,R-50 R-51 R-52,0
+16_strings,R-53 R-54 R-55 R-56,0
+17_fs,R-57 R-58 R-59 R-60,0

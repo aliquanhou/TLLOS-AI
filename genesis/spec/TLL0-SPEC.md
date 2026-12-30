@@ -59,6 +59,14 @@ TLL-0 是刻意做小的子集。**子集之外的语法必须被拒绝**，不�
 | R-50 | `for v in arr { ... }`：按索引 0,1,2... 依次执行循环体，`v` 绑定当前元素；每轮都是新的绑定，循环体内改 `v` 不影响数组 | 15_for 输出逐字节等于期望 | 15_for |
 | R-51 | `for` 的数组表达式在进入循环**之前**求值一次，循环体改动该表达式依赖的变量不会重新求值 | 同 15_for（求值一次与反复求值在此例同结果，条款为将来定序） | 15_for |
 | R-52 | `arrays.range(start, end)` 生成半开区间 `[start, end)`，步长默认 1；`range(1, 4)` 得 `[1, 2, 3]` | 依次打印 1 2 3 | 15_for |
+| R-53 | `strings.length(s)` 返回字节长度；纯 ASCII 时等于字符数，含 UTF-8 多字节字符时返回字节数（子集按字节计，见 §4） | 16_strings 首行 5 | 16_strings |
+| R-54 | `strings.charAt(s, i)` 返回第 `i` 个字节的 1 字节字符串；`i < 0` 或 `i >= length(s)` 返回空串（不是报错、不是 null） | 第 0 位 T、第 4 位 S、第 9 位空行 | 16_strings |
+| R-55 | `strings.substring(s, start, end)` 取 `[start, end)`；`start < 0` 当作 0，`end > length(s)` 当作 length(s)，`start >= end` 返回空串 | `substring("TLLOS", 1, 4)` 得 LLO；`(2, 99)` 得 LOS | 16_strings |
+| R-56 | 内置函数按源码顺序传参，第一个实参即被调函数的第 0 个参数（VM 侧逆序弹出，编译器按序 PUSH 后自然对齐） | `charAt(s, 0)` 得首字节，若顺序反了会得越界空串 | 16_strings |
+| R-57 | `fs.writeFile(p, s)` 以二进制覆写文件，成功返回 `true`；路径不可写返回 `false`（不抛异常） | 17_fs 第二行 true | 17_fs |
+| R-58 | `fs.appendFile(p, s)` 追加写入，成功返回 `true`；文件不存在则创建 | `hello` + `-tail` 得 `hello-tail` | 17_fs |
+| R-59 | `fs.exists(p)` 存在返回 `true`，不存在返回 `false` | 首行 false（写前）、第五行 false（缺失路径） | 17_fs |
+| R-60 | `fs.readFile(p)` 读不到文件时返回**空串**而不是报错；读到则返回文件原始字节 | 末两行 true、true（空串比较） | 17_fs |
 
 ## 3. 编译期错误契约
 
