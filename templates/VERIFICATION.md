@@ -35,13 +35,15 @@ TEMPLATE         RESULT CHECKS   BUILD  TESTS  REPORT
 core-hello       PASS   31/31    pass   pass   reports/core-hello.json
 core-cli         PASS   37/37    pass   pass   reports/core-cli.json
 core-library     PASS   31/31    pass   pass   reports/core-library.json
-app-http         PASS   31/31    pass   pass   reports/app-http.json
-data-database    PASS   31/31    pass   pass   reports/data-database.json
+app-http         PASS   32/32    pass   pass   reports/app-http.json
+data-database    PASS   32/32    pass   pass   reports/data-database.json
 
 TEMPLATES: 5/5 PASS
 ```
 
-161 checks over 5 templates (the evidence_hash differs every run: it hashes the logs of that run), ~60 s wall clock on the machine above.
+163 checks over 5 templates (the evidence_hash differs every run: it hashes the logs of that run), ~60 s wall clock on the machine above.
+Counts above are the ones both runner platforms printed on 2026-12-31 for this tree
+(`templates` runs 52820035404: windows-x64 job 163503147638 and linux-x64 job 163503147108, both 31/37/31/32/32).
 
 | Template | Evidence beyond "it compiled" |
 | --- | --- |
