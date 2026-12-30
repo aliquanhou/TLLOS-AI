@@ -4,10 +4,12 @@
 // Start: tllvm main.tllbc <web-root> <addr>
 //   GET  /api/ping  -> 200 {"ok":true}
 //   GET  /slow      -> 200 {"ok":true} after sleeping 100 ms (concurrency probe)
-//   POST /api/ping  -> 405 with a hard-coded Allow header
+//   POST /api/ping  -> 405, Allow generated from the route table
+//   GET  /api/ping/ -> same resource as /api/ping
+//   OPTIONS /api/ping with Origin: http://example.com -> 204 + CORS answer
 //   anything else   -> static file under <web-root>, else 404
 
-from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_static, httpd_listen, httpd_json
+from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_static, httpd_cors, httpd_listen, httpd_json
 
 fn ping(req: map) -> map {
     return httpd_json({ ok: true }, 200)
@@ -25,6 +27,7 @@ fn main() {
     let router = httpd_newRouter()
     httpd_get(router, "/api/ping", ping)
     httpd_get(router, "/slow", slow)
+    httpd_cors(router, ["http://example.com"], "600")
     httpd_static(router, "", root)
     httpd_listen(router, addr)
 }

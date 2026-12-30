@@ -73,12 +73,12 @@
 | HTTP-010 | handler 并发执行 | **E0** | `scripts/diagnose-http-semantics.ps1`：8 并发 × 每 handler `time.sleep(100)` → 总计 **1120 ms**（单请求 108 ms），完全串行 | `WORKER_POOL_SIZE = 8`，但每次 `tll_vm_invoke` 都包在全局 `g_vm_lock`，**有效并发度 = 1**；一个慢 handler 阻塞全部请求 | 分区锁（读写分离/按会话）或每 worker 独立 VM |
 | HTTP-011 | `HEAD` 语义 | E1 | `tests/integration/http-protocol`（HEAD 复用 GET 路由、body 0 字节、`Content-Length` 与 GET 一致，路由资源与静态文件各一条） | HEAD 与 GET 共用同一 handler，无独立 HEAD handler | — |
 | HTTP-012 | keep-alive / 连接复用 | E1 | `tests/integration/http-protocol`（同 socket 3 请求均 200、显式 `Connection: close` 后关闭、HTTP/1.0 默认 close） | 无读超时（HTTP-008）、不支持 pipelining | 读超时归 WEB-017 |
-| HTTP-013 | `OPTIONS` / CORS 预检 | **E0** | 同脚本：`OPTIONS /api/ping` → **405**；全仓 grep 无 `Access-Control` | 浏览器跨域调用不可用，前端与后端必须同源部署 | 宿主回 204 + 可配置 CORS 头（白名单制） |
+| HTTP-013 | `OPTIONS` / CORS 预检 | **E1** | `tests/integration/http-methods`：`OPTIONS /ping` + 白名单 Origin → 204 + `ACAO`/`ACAM`/`ACAH`；外来 Origin → 204 无 `ACAO`；真实请求同规则；未知路径 404 | 浏览器跨域调用可用（白名单制） | — |
 | HTTP-014 | 条件请求与 Range（`ETag`/`304`/`206`） | **E0** | 同脚本：`If-None-Match: "abc"` → **200**；`Range: bytes=0-2` → **200 全文 12 B**，`Accept-Ranges` 为空 | 无 304 即每次全量重传；无 206 即断点续传/视频拖动不可用 | 静态服务按 mtime 生成 `Last-Modified`/`ETag`，再实现单段 `Range` |
 | HTTP-015 | 二进制安全 body（NUL 字节） | **E0** | `http-request` 断言含 NUL 的请求体 → 400；TLL 字符串以 NUL 结尾，`strings.chr(0)` 不可表达 | **multipart 上传、图片/PDF/zip 动态生成、二进制下载全部做不了**（静态文件例外，走 `file_path`） | 引入 bytes 类型（长度+指针）或 base64 通道由宿主解码 |
 | HTTP-016 | Cookie / Session | **E0** | 全仓 grep 无 `cookie`/`Set-Cookie`/`session` 实现 | 无登录态，无 `$_SESSION` 等价；用户态只能靠 query 或自定义头 | `stdlib/cookie.tll` + `stdlib/session.tll`（内存/文件后端，HMAC 签名） |
 | HTTP-017 | 请求体表单解析（urlencoded / multipart） | **E0** | 全仓 grep 无 `urlencoded`/`multipart`/`parseForm`；`httpd_queryParam` 只读 URL query | **`$_POST` 等价能力缺失**，标准 HTML 表单提交后要手写解析 | `httpd_formParam` 解析 `application/x-www-form-urlencoded`；multipart 依赖 HTTP-015 |
-| HTTP-018 | `405 Allow` 头与路径归一化 | **E0** | 同脚本：`POST /api/ping` → 405 且 `Allow: GET, POST, PUT, DELETE`（**硬编码**，与实际注册方法不符）；`GET /api/ping/` → **404**（尾斜杠不归一） | RFC 9110 要求 `Allow` 只列该资源真实支持的方法；硬编码等于谎报 | 由 router 汇总该 pattern 已注册方法生成 `Allow`；尾斜杠当归一可选开关 |
+| HTTP-018 | `405 Allow` 头与路径归一化 | **E1** | `tests/integration/http-methods`：POST 到仅 GET 的 `/ping` → `Allow: GET, HEAD` 且不含未注册方法；`GET /subscribe` 反向 → `POST`；`/ping/` 与 `/ping` 等价 | 谎报方法已消除，尾斜杠归一 | — |
 | HTTP-019 | TLS / HTTPS 终止 | **E0** | `http.serve` 为明文 socket；全仓无 `SSL_`/OpenSSL/mbedTLS 引用（客户端走 WinHTTP，与服务端无关） | 只能跑在反向代理后；直连即明文 | 明确"仅支持反代终止 TLS"并写入部署文档，或接 TLS 库 |
 | HTTP-020 | 响应压缩（gzip/deflate） | **E0** | 全仓 grep 无 `gzip`/`deflate`/`Content-Encoding` | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） |
 | HTTP-021 | 访问日志 / 请求 ID | **E0** | 宿主只打印启动与 worker 初始化日志，无 per-request 日志 | 生产排障无据、无法审计，也拿不到耗时分布 | 每请求一行（方法/路径/状态/字节/耗时）+ 透传 `X-Request-Id` |

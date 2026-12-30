@@ -116,11 +116,12 @@ try {
     $kaOk = ($connHdr -eq "keep-alive" -and $second -eq "answered")
     Write-Output ("keep-alive            -> Connection: $connHdr  second request: $second  [WEB-001 " + $(if ($kaOk) { "OK" } else { "GAP" }) + "]")
 
-    # 4. OPTIONS
+    # 4. OPTIONS preflight
     $opt = Send-Raw ("OPTIONS /api/ping HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + "Origin: http://example.com" + $CRLF + $CRLF)
     $h = Split-Head $opt
     $acao = Get-Header $h.head 'Access-Control-Allow-Origin'
-    Write-Output ("OPTIONS /api/ping     -> " + (Get-Status $h.head) + "  ACAO='$acao'  [gap HTTP-013: expected 204 + CORS headers]")
+    $optOk = ((Get-Status $h.head) -match " 204 ") -and ($acao -eq "http://example.com")
+    Write-Output ("OPTIONS /api/ping     -> " + (Get-Status $h.head) + "  ACAO='$acao'  [WEB-006 " + $(if ($optOk) { "OK" } else { "GAP" }) + "]")
 
     # 5. conditional request
     $inm = Send-Raw ("GET /index.html HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + "If-None-Match: `"abc`"" + $CRLF + $CRLF)
@@ -139,11 +140,14 @@ try {
     # 8. 405 Allow
     $post = Send-Raw ("POST /api/ping HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + "Content-Length: 0" + $CRLF + $CRLF)
     $h = Split-Head $post
-    Write-Output ("POST /api/ping        -> " + (Get-Status $h.head) + "  Allow='" + (Get-Header $h.head 'Allow') + "'  [gap HTTP-018: Allow must list only registered methods]")
+    $allow = Get-Header $h.head 'Allow'
+    $allowOk = ((Get-Status $h.head) -match " 405 ") -and ($allow -match 'GET') -and ($allow -notmatch 'POST|PUT|DELETE')
+    Write-Output ("POST /api/ping        -> " + (Get-Status $h.head) + "  Allow='$allow'  [WEB-003 " + $(if ($allowOk) { "OK" } else { "GAP" }) + "]")
 
     # 9. trailing slash
     $trail = Send-Raw ("GET /api/ping/ HTTP/1.1" + $CRLF + "Host: localhost" + $CRLF + $CRLF)
-    Write-Output ("GET /api/ping/        -> " + (Get-Status ((Split-Head $trail).head)) + "  [gap HTTP-018: no trailing-slash normalisation]")
+    $trailOk = (Get-Status ((Split-Head $trail).head)) -match " 200 "
+    Write-Output ("GET /api/ping/        -> " + (Get-Status ((Split-Head $trail).head)) + "  [WEB-003 " + $(if ($trailOk) { "OK" } else { "GAP" }) + "]")
 
     # 10. concurrency
     $slowUri = "http://127.0.0.1:$Port/slow"
@@ -156,7 +160,7 @@ try {
         $c = [Net.Sockets.TcpClient]::new()
         $c.Connect('127.0.0.1', $using:Port)
         $s = $c.GetStream()
-        $b = [Text.Encoding]::ASCII.GetBytes("GET /slow HTTP/1.1`r`nHost: localhost`r`n`r`n")
+        $b = [Text.Encoding]::ASCII.GetBytes("GET /slow HTTP/1.1`r`nHost: localhost`r`nConnection: close`r`n`r`n")
         $s.Write($b, 0, $b.Length)
         $buf = New-Object byte[] 8192
         while ($s.Read($buf, 0, $buf.Length) -gt 0) { }

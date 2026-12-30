@@ -283,28 +283,169 @@ fn httpd_static(router: map, prefix: string, root: string) -> void {
 // request, so the active router is held here between listen() and dispatch.
 let httpd_activeRouter = null
 
-// Dispatch one request against the active router.
-// Kept as a top-level function on purpose: a handler has to be a plain
-// function value that http.serve can call with a single argument.
-fn httpd_route(req: map) -> any {
-    let router = httpd_activeRouter
-    let method = httpd_method(req)
-    let path = httpd_path(req)
-    let routes = router["routes"]
-    let methodMismatch = false
+// === Routing internals (WEB-003 / WEB-006) ===
 
-    // WEB-002: HEAD addresses the same resource as GET. The router matches it
-    // against GET routes; the host suppresses the body on the way out while
-    // keeping Content-Length identical to a GET.
-    let matchMethod = method
-    if method == "HEAD" {
-        matchMethod = "GET"
+// "/ping/" and "/ping" name the same resource. "/" stays "/".
+fn httpd_trimTrailing(path: string) -> string {
+    let n = strings.length(path)
+    if n <= 1 {
+        return path
     }
+    if strings.endsWith(path, "/") {
+        return strings.substring(path, 0, n - 1)
+    }
+    return path
+}
 
+fn httpd_appendToken(list: string, token: string) -> string {
+    if list == "" {
+        return token
+    }
+    return list + ", " + token
+}
+
+// WEB-003: 405 must advertise the methods this resource actually registered.
+// HEAD is listed whenever GET is, because a GET route answers HEAD as well.
+fn httpd_allowFor(router: map, path: string) -> string {
+    let routes = router["routes"]
+    let seen: map = {}
     let i = 0
     while i < arrays.length(routes) {
         let route = arrays.get(routes, i)
-        let matchResult = httpd_matchPattern(convert.toString(route["pattern"]), path)
+        if httpd_matchPattern(convert.toString(route["pattern"]), path)["matched"] == true {
+            seen[convert.toString(route["method"])] = true
+        }
+        i = i + 1
+    }
+    let order = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+    let out = ""
+    let k = 0
+    while k < arrays.length(order) {
+        let m = convert.toString(arrays.get(order, k))
+        if seen[m] == true {
+            out = httpd_appendToken(out, m)
+        }
+        if m == "GET" && seen["GET"] == true {
+            out = httpd_appendToken(out, "HEAD")
+        }
+        k = k + 1
+    }
+    return out
+}
+
+// === CORS (WEB-006) ===
+
+// Register a browser origin allow-list. "*" allows every origin; any other
+// entry must match the Origin header exactly.
+fn httpd_cors(router: map, origins: list, maxAge: string) -> void {
+    router["cors"] = {
+        origins: origins,
+        maxAge: maxAge
+    }
+}
+
+// Origin lookup. Header keys keep the client's spelling in the request map, so
+// the common spellings are tried before giving up.
+fn httpd_originOf(req: map) -> string {
+    let v = httpd_header(req, "Origin")
+    if v != "" {
+        return v
+    }
+    v = httpd_header(req, "origin")
+    if v != "" {
+        return v
+    }
+    return httpd_header(req, "ORIGIN")
+}
+
+fn httpd_originAllowed(cors: map, origin: string) -> bool {
+    if origin == "" {
+        return false
+    }
+    let origins = cors["origins"]
+    if origins == null {
+        return false
+    }
+    let i = 0
+    while i < arrays.length(origins) {
+        let o = convert.toString(arrays.get(origins, i))
+        if o == "*" || o == origin {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// Attach the CORS answer to a real response. An origin that is not on the list
+// gets no Access-Control-Allow-Origin at all; the response itself is unchanged,
+// so the server never turns into an open proxy for foreign pages.
+fn httpd_withCors(resp: any, router: map, origin: string) -> any {
+    let cors = router["cors"]
+    if cors == null || origin == "" || resp == null {
+        return resp
+    }
+    if httpd_originAllowed(cors, origin) == false {
+        return resp
+    }
+    let headers = resp["headers"]
+    if headers == null {
+        headers = {}
+    }
+    headers["Access-Control-Allow-Origin"] = origin
+    headers["Vary"] = "Origin"
+    resp["headers"] = headers
+    return resp
+}
+
+// A preflight names the resource it is about; the answer is built from that
+// resource's registered methods, never from a static list.
+fn httpd_preflight(router: map, req: map, path: string, origin: string) -> any {
+    let cors = router["cors"]
+    if cors == null {
+        return httpd_notFound()
+    }
+    let allow = httpd_allowFor(router, path)
+    if allow == "" {
+        allow = httpd_allowFor(router, httpd_trimTrailing(path))
+    }
+    if allow == "" {
+        return httpd_notFound()
+    }
+    let headers: map = {
+        "Access-Control-Allow-Methods": allow,
+        "Access-Control-Max-Age": convert.toString(cors["maxAge"])
+    }
+    let wanted = httpd_header(req, "Access-Control-Request-Headers")
+    if wanted == "" {
+        wanted = httpd_header(req, "access-control-request-headers")
+    }
+    if wanted != "" {
+        headers["Access-Control-Allow-Headers"] = wanted
+    }
+    if httpd_originAllowed(cors, origin) == true {
+        headers["Access-Control-Allow-Origin"] = origin
+        headers["Vary"] = "Origin"
+    }
+    return {
+        status: 204,
+        body: "",
+        contentType: "text/plain; charset=utf-8",
+        headers: headers
+    }
+}
+
+// === Dispatch ===
+
+// Match one candidate path against the route table. Returns
+// { found, mismatch, result } so the caller can try the other spelling before
+// deciding between 405 and 404.
+fn httpd_matchRoutes(routes: list, req: map, matchMethod: string, candidate: string) -> map {
+    let mismatch = false
+    let i = 0
+    while i < arrays.length(routes) {
+        let route = arrays.get(routes, i)
+        let matchResult = httpd_matchPattern(convert.toString(route["pattern"]), candidate)
         if matchResult["matched"] == true {
             if route["method"] == matchMethod {
                 req["params"] = matchResult["params"]
@@ -317,18 +458,65 @@ fn httpd_route(req: map) -> any {
                 } catch e {
                     // WEB-008: the wire gets a generic message only; the exception
                     // text goes to the server log, where operators can read it.
-                    io.eprintln("[httpd] 500 " + path + " :: " + convert.toString(e))
+                    io.eprintln("[httpd] 500 " + candidate + " :: " + convert.toString(e))
                     return {
-                        status: 500,
-                        body: "500 Internal Server Error",
-                        contentType: "text/plain; charset=utf-8"
+                        found: true,
+                        mismatch: true,
+                        result: {
+                            status: 500,
+                            body: "500 Internal Server Error",
+                            contentType: "text/plain; charset=utf-8"
+                        }
                     }
                 }
-                return result
+                return { found: true, mismatch: mismatch, result: result }
             }
-            methodMismatch = true
+            mismatch = true
         }
         i = i + 1
+    }
+    return { found: false, mismatch: mismatch, result: null }
+}
+
+// Dispatch one request against the active router.
+// Kept as a top-level function on purpose: a handler has to be a plain
+// function value that http.serve can call with a single argument.
+fn httpd_route(req: map) -> any {
+    let router = httpd_activeRouter
+    let method = httpd_method(req)
+    let path = httpd_path(req)
+    let origin = httpd_originOf(req)
+
+    // WEB-002: HEAD addresses the same resource as GET. The router matches it
+    // against GET routes; the host suppresses the body on the way out while
+    // keeping Content-Length identical to a GET.
+    let matchMethod = method
+    if method == "HEAD" {
+        matchMethod = "GET"
+    }
+
+    // WEB-006: a preflight is answered from the resource's own method table,
+    // before any handler runs.
+    if method == "OPTIONS" {
+        return httpd_preflight(router, req, path, origin)
+    }
+
+    let routes = router["routes"]
+    // WEB-003: try the path as sent, then with the trailing slash removed.
+    let altPath = httpd_trimTrailing(path)
+    let first = httpd_matchRoutes(routes, req, matchMethod, path)
+    let methodMismatch = first["mismatch"] == true
+    if first["found"] == true {
+        return httpd_withCors(first["result"], router, origin)
+    }
+    if altPath != path {
+        let second = httpd_matchRoutes(routes, req, matchMethod, altPath)
+        if second["mismatch"] == true {
+            methodMismatch = true
+        }
+        if second["found"] == true {
+            return httpd_withCors(second["result"], router, origin)
+        }
     }
 
     // Static assets answer GET/HEAD only; a POST to /app.css is not a file read.
@@ -338,26 +526,30 @@ fn httpd_route(req: map) -> any {
             let asset = httpd_serveFile(convert.toString(staticConfig["root"]), path,
                                         convert.toString(staticConfig["cacheControl"]))
             if asset != null {
-                return asset
+                return httpd_withCors(asset, router, origin)
             }
         }
     }
 
-    if methodMismatch {
-        return {
+    if methodMismatch == true {
+        let allow = httpd_allowFor(router, path)
+        if allow == "" {
+            allow = httpd_allowFor(router, altPath)
+        }
+        return httpd_withCors({
             status: 405,
             body: "405 Method Not Allowed",
             contentType: "text/plain; charset=utf-8",
-            headers: { "Allow": "GET, POST, PUT, DELETE" }
-        }
+            headers: { "Allow": allow }
+        }, router, origin)
     }
 
     // Not found
     let notFoundHandler = router["notFoundHandler"]
     if notFoundHandler != null {
-        return notFoundHandler(req)
+        return httpd_withCors(notFoundHandler(req), router, origin)
     }
-    return httpd_notFound()
+    return httpd_withCors(httpd_notFound(), router, origin)
 }
 
 // Start the HTTP server with a router

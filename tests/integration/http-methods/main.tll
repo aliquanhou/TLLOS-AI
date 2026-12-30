@@ -1,0 +1,32 @@
+// WEB-003 / WEB-006 fixture: method tables, trailing slash, CORS preflight.
+//
+// Start: tllvm main.tllbc <addr>
+//   GET  /ping    -> 200 "pong"
+//   POST /submit  -> 200 "submitted"
+//   GET  /users/:id -> 200 "user:<id>"
+//   anything else -> 404
+
+from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_post, httpd_cors, httpd_listen, httpd_text
+
+fn ping(req: map) -> map {
+    return httpd_text("pong", 200)
+}
+
+fn submit(req: map) -> map {
+    return httpd_text("submitted", 200)
+}
+
+fn user(req: map) -> map {
+    return httpd_text("user:" + convert.toString(req["params"]["id"]), 200)
+}
+
+fn main() {
+    let args = process.argv
+    let addr = convert.toString(arrays.get(args, 2))
+    let router = httpd_newRouter()
+    httpd_get(router, "/ping", ping)
+    httpd_post(router, "/submit", submit)
+    httpd_get(router, "/users/:id", user)
+    httpd_cors(router, ["https://ok.example", "https://second.example"], "600")
+    httpd_listen(router, addr)
+}
