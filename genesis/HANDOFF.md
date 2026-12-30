@@ -31,8 +31,10 @@ pwsh -NoProfile -File genesis\verify.ps1
 |---|---|---|
 | ledger | 台账字段合规、视图没被手改 | 有人绕开 `register.csv` 改文档 |
 | anchors | 台账里声明的 `seedc.c` 哈希能在磁盘上复算出来 | 改了种子却没更新证据 |
-| dual gate | 差分（种子 vs 参考编译器）+ 负例（越界必须被拒） | 语义变了或门上有洞 |
+| spec | 规范每个条款都有用例；实现 stdout 逐字节等于手写期望、退出码相等；越界程序必须被拒 | 实现违背规范，或规范有条文没人守 |
 | determinism | 同源码两次编译字节相同 | 生成顺序不稳定 |
+
+参考编译器 `tools/TLLC/tllc.tllbc` 的输出也会被跑一遍并打印 `agree` / `differs`，**但它不参与判决**：它红了不拦，它绿了也不算通过。原因写在 `spec/TLL0-SPEC.md` 开头——一个来源不可验证的编译器只能被观察，不能被当作真理。
 
 只跑台账：`pwsh -NoProfile -File genesis\scripts\ledger.ps1 -Check`
 重建台账视图：`pwsh -NoProfile -File genesis\scripts\ledger.ps1 -Build`
@@ -44,6 +46,9 @@ pwsh -NoProfile -File genesis\verify.ps1
 | 路径 | 是什么 | 能不能改 |
 |---|---|---|
 | `genesis/seedc.c` | 种子编译器源码，唯一不可自举步骤 | 可改，改完必须过 `verify.ps1` |
+| `genesis/spec/TLL0-SPEC.md` | **判据**：R-xx 条款，人写、可被机器核对 | 可加条款；改条款须同提交改用例 |
+| `genesis/tests/expect/register.csv` | 用例 → 条款 → 期望退出码 | 可改，前提是期望本身按条款手写 |
+| `genesis/tests/expect/*.stdout` | 期望 stdout 的原始字节 | 同上，**不许拿实测输出回填** |
 | `genesis/seedc.exe` | 由上面构建的产物 | 不手改，不入库 |
 | `genesis/verify.ps1` | 全门禁入口（台账 + 双门 + 确定性） | 只加门，不删门 |
 | `genesis/run-genesis.ps1` | 差分门与负例门 | 同上 |
@@ -62,14 +67,14 @@ pwsh -NoProfile -File genesis\verify.ps1
 ## 3. 接一条台账条目的标准动作
 
 1. 从 `register.csv` 里挑第一条 `OPEN`，且它 `depends_on` 的条目全部已 `DONE`。
-2. 取证：`spec/OPCODES.md`（操作码编号）+ `spec/BYTECODE.md`（格式）+ `host/c/vm.c`（运行期语义）。**取不到直接证据（E1）就不动手**；只有间接证据（E2）可以动手但要标注推断；没有证据（E0）按调用链摸清再立项。
-3. 改 `genesis/seedc.c`，保持单文件、零警告。
-4. 加一条正例 `tests/NN_xxx.tll`，覆盖该能力的边界。
-5. 加一条负例 `tests/negative/xxx.tll`，证明越界仍被拒。
+2. **先写规范**：在 `spec/TLL0-SPEC.md` 加条款（编号顺延），写清"机器怎么判"。
+3. **再写期望**：在 `tests/expect/<用例名>.stdout` 里按条款手写期望字节，在 `tests/expect/register.csv` 里登记用例、引用条款号、写期望退出码。**期望先落地，再去跑实现**——顺序反了，期望就成了"记录现状"而不是"定义正确"。
+4. 改 `genesis/seedc.c`，保持单文件、零警告。
+5. 加一条负例 `tests/negative/xxx.tll`，证明越界仍被拒且报错带行号。
 6. 跑 `verify.ps1` 到 GREEN。
 7. 台账把 `evidence` 写成 `命令 -> 结果`，状态改 `DONE`，再 `-Build` 重生成视图。
 
-**不许**先改台账宣称完成再补门禁；**不许**为了全绿而放宽判据。
+**不许**先改台账宣称完成再补门禁；**不许**拿参考编译器的输出反推期望；**不许**为了让门变绿去改期望——那等于把判决权交回给被测者。
 
 ---
 

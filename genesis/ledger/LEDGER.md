@@ -7,8 +7,8 @@
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 35 |
-| 已完成（DONE） | 19 |
+| 登记总数 | 41 |
+| 已完成（DONE） | 25 |
 | 待做（OPEN） | 12 |
 | 阻塞（BLOCKED） | 1 |
 | 未开工（PLANNED） | 3 |
@@ -31,7 +31,13 @@
 | L-006 | lang | 多参数与嵌套调用 | add3(twice(1) twice(2) twice(3)) 得到 12 | 差分 test 08_multi_args -> 3 行相同 |
 | L-007 | lang | convert.toString | 字符串拼 int 输出 n=42 | 差分 test 07_str -> 相同且 exit=3 |
 | L-008 | lang | 字符串拼接 | 两个字符串常量相加得到拼接结果 | 差分 test 07_str -> 相同 |
-| V-001 | gate | 差分门 | 每例 stdout 与退出码双等于参考编译器 | run-genesis.ps1 -> differential 10 pass 0 fail |
+| L-009 | lang | 注释：行注释与跨行块注释 | 含尾随注释与跨行块注释的程序输出与期望一致 | run-genesis.ps1 -> 11_comments PASS |
+| V-001 | gate | 参考编译器差分（已降级为观测 不再准入） | 差异只打印不阻断 永不让门变红或变绿 | run-genesis.ps1 -> observed 11 cases 0 differ (non-blocking) |
+| A-001 | doc | 权威模型：规范与手写期望是唯一判据 | 实现与期望冲突时改实现 不改期望 | verify.ps1 -> spec gate 20 clauses 11 cases all exact |
+| V-005 | gate | 规范门：逐字节比对手写期望 | 11 例 stdout 归一化后逐字节相等且退出码相等 | run-genesis.ps1 -> expectations 11 pass 0 fail |
+| V-006 | gate | 条款覆盖门 | 规范 20 条全被引用且无悬空条款号 | run-genesis.ps1 -> spec clauses 20 referenced 20 |
+| V-007 | gate | 判据独立性探针 | 实现与参考一起偏离规范时门必须红 | 把 05_loop 改成 1..9 -> seed=45 参考 agree 但规范门 RED |
+| V-008 | gate | 行终止符归一化条款 R-34 | 仅归一化 CRLF 到 LF 其它字节差异仍算红 | run-genesis.ps1 -> 01_hello 15 bytes exact |
 | V-002 | gate | 负例门 | 每条越界程序非零退出且报错含 error: | run-genesis.ps1 -> negative 4 rejected 0 holes |
 | H-001 | doc | 火种契约与阶梯 | LADDER.md 在库且偏离表只减不增 | LADDER.md -> 文件在库 偏离表 3 条 |
 | H-002 | doc | G0 点火记录 | 记录含 10 例差分表与 4 例负例表 | EVIDENCE-G0.md -> 10 例差分表与 4 例负例表在库 |

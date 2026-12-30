@@ -1,0 +1,8 @@
+// line comment at top
+fn main() -> int {
+    /* block comment
+       spanning two lines */
+    io.println("a") // trailing comment
+    /* inline */ io.println("b")
+    return 0
+}

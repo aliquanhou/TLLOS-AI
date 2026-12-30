@@ -1,20 +1,28 @@
-# run-genesis.ps1 - the genesis gate.
+# run-genesis.ps1 - the genesis gates.
 #
-# Builds the C seed, then runs two gates that cannot be satisfied by a written
-# claim:
+# Authority order (see genesis/spec/TLL0-SPEC.md):
+#   the spec and the hand-written expectations decide what is correct.
+#   The old reference compiler is an OBSERVATION, never a judge.
 #
-#   1. DIFFERENTIAL: for every tests/*.tll, compile once with genesis/seedc.exe
-#      and once with the reference compiler tools/TLLC/tllc.tllbc, execute both
-#      artifacts on the real launcher, and require identical stdout AND identical
-#      exit code. The seed is never trusted on its own word.
+#   1. SPEC GATE (blocking)
+#      a. coverage: every R-xx clause in the spec is referenced by at least one
+#         expectation, and every referenced id exists in the spec.
+#      b. execution: for every tests/*.tll, the seed's artifact must produce
+#         stdout byte-for-byte equal to tests/expect/<case>.stdout and the exact
+#         exit code from tests/expect/register.csv.
 #
-#   2. NEGATIVE: every tests/negative/*.tll must be REJECTED by the seed with a
-#      non-zero exit and an "error:" line. An out-of-subset program that compiles
-#      is a hole in the ladder, not a feature.
+#   2. NEGATIVE GATE (blocking)
+#      Every tests/negative/*.tll must be rejected with a non-zero exit and an
+#      "error:" line. A program outside the subset that compiles is a hole.
 #
-# Exit: 0 both gates green, 1 a gate failed, 2 toolchain missing.
+#   3. REFERENCE OBSERVATION (non-blocking, prints only)
+#      Compile the same source with tools/TLLC/tllc.tllbc and diff the results.
+#      A difference is information ("we and they disagree, here is where"), not a
+#      failure. This gate can never turn the build red or green.
 #
-# Usage: pwsh -NoProfile -File genesis/run-genesis.ps1 [-KeepWork]
+# Exit: 0 spec + negative green, 1 a blocking gate failed, 2 toolchain missing.
+#
+# Usage: pwsh -NoProfile -File genesis/run-genesis.ps1 [-Gcc path]
 
 param(
     [switch]$KeepWork,
@@ -27,12 +35,14 @@ $Repo = Split-Path -Parent $Genesis
 $Work = Join-Path $Repo '.build/genesis'
 $Vm = Join-Path $Repo 'host/c/tllvm.exe'
 $RefCompiler = Join-Path $Repo 'tools/TLLC/tllc.tllbc'
+$SpecDoc = Join-Path $Genesis 'spec/TLL0-SPEC.md'
+$ExpectCsv = Join-Path $Genesis 'tests/expect/register.csv'
+$Seedc = Join-Path $Genesis 'seedc.exe'
 
-function Fail($msg) { Write-Host "FAIL: $msg"; exit 1 }
-
-if (-not $PSVersionTable.PSVersion.Major -ge 7) { Write-Host 'needs PowerShell 7+'; exit 2 }
+if ($PSVersionTable.PSVersion.Major -lt 7) { Write-Host 'needs PowerShell 7+'; exit 2 }
 if (-not (Test-Path $Vm)) { Write-Host "ERROR: launcher missing at $Vm (run scripts/build.bat first)"; exit 2 }
-if (-not (Test-Path $RefCompiler)) { Write-Host "ERROR: reference compiler missing at $RefCompiler"; exit 2 }
+if (-not (Test-Path $SpecDoc)) { Write-Host "ERROR: spec missing at $SpecDoc"; exit 2 }
+if (-not (Test-Path $ExpectCsv)) { Write-Host "ERROR: expectations missing at $ExpectCsv"; exit 2 }
 
 if (-not $Gcc) {
     $cmd = Get-Command gcc -ErrorAction SilentlyContinue
@@ -43,6 +53,7 @@ if (-not $Gcc) {
 $env:PATH = (Split-Path -Parent $Gcc) + ';' + $env:PATH
 
 if (-not (Test-Path $Work)) { New-Item -ItemType Directory -Path $Work -Force | Out-Null }
+$stderrFile = Join-Path $Work '_stderr.tmp'
 
 # ------------------------------------------------------------------- build
 Write-Host '=== genesis: build the C seed ==='
@@ -50,52 +61,115 @@ Push-Location $Genesis
 & $Gcc -std=c99 -O2 -Wall -Wextra -o seedc.exe seedc.c
 $buildExit = $LASTEXITCODE
 Pop-Location
-if ($buildExit -ne 0) { Fail 'seedc.c did not compile' }
-$seedSize = (Get-Item (Join-Path $Genesis 'seedc.exe')).Length
+if ($buildExit -ne 0) { Write-Host 'FAIL: seedc.c did not compile'; exit 1 }
+$seedSize = (Get-Item $Seedc).Length
 $srcHash = (Get-FileHash (Join-Path $Genesis 'seedc.c') -Algorithm SHA256).Hash
-Write-Host ("seedc.exe {0} bytes   seedc.c sha256 {1}" -f $seedSize, $srcHash.Substring(0,16))
+Write-Host ("seedc.exe {0} bytes   seedc.c sha256 {1}" -f $seedSize, $srcHash.Substring(0, 16))
 Write-Host ''
 
-# ------------------------------------------------------------- differential
-function Invoke-Program($path) {
-    $out = & $Vm $path 2>&1
-    $code = $LASTEXITCODE
-    $text = if ($null -eq $out) { '' } else { ($out | Out-String).TrimEnd() }
-    return [pscustomobject]@{ Text = $text; Code = $code }
+# Runs an artifact on the real launcher, capturing stdout as raw bytes.
+# Start-Process -RedirectStandardOutput writes in text mode on Windows and would
+# turn the artifact's LF into CRLF, which silently rewrites the very bytes the
+# spec gate compares. Read the child's stdout stream directly instead.
+function Invoke-Artifact([string]$bytecode, [string]$tag) {
+    $outFile = Join-Path $Work "_out_$tag.txt"
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Vm
+    $psi.ArgumentList.Add($bytecode)
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.WorkingDirectory = $Repo
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $ms = New-Object System.IO.MemoryStream
+    $p.StandardOutput.BaseStream.CopyTo($ms)
+    $p.WaitForExit()
+    $stderr = $errTask.Result
+    [IO.File]::WriteAllBytes($outFile, $ms.ToArray())
+    return [pscustomobject]@{ Exit = $p.ExitCode; OutFile = $outFile; StdErr = $stderr }
 }
 
-Write-Host '=== gate 1: differential vs the reference compiler ==='
-$pass = 0; $failures = @()
-foreach ($f in Get-ChildItem (Join-Path $Genesis 'tests') -Filter *.tll | Sort-Object Name) {
-    $name = [IO.Path]::GetFileNameWithoutExtension($f.Name)
-    $seedBc = Join-Path $Work ("seed_$name.tllbc")
-    $refBc  = Join-Path $Work ("ref_$name.tllbc")
+# ------------------------------------------------------------ gate 1a: coverage
+Write-Host '=== gate 1a: spec clauses vs expectations ==='
+$specIds = @(Select-String -Path $SpecDoc -Pattern '^\|\s*(R-\d\d)\s*\|' |
+    ForEach-Object { $_.Matches[0].Groups[1].Value }) | Sort-Object -Unique
+$rows = @(Import-Csv $ExpectCsv)
+$usedIds = @()
+foreach ($r in $rows) { foreach ($id in ($r.spec -split '\s+')) { if ($id) { $usedIds += $id } } }
+$usedIds = $usedIds | Sort-Object -Unique
+$unusedSpec = @($specIds | Where-Object { $usedIds -notcontains $_ })
+$unknownIds = @($usedIds | Where-Object { $specIds -notcontains $_ })
+$coverageOk = ($unusedSpec.Count -eq 0 -and $unknownIds.Count -eq 0)
+Write-Host ("  spec clauses: {0}   referenced: {1}" -f $specIds.Count, $usedIds.Count)
+foreach ($id in $unusedSpec) { Write-Host "  UNUSED      $id - a clause no test enforces is decoration" }
+foreach ($id in $unknownIds) { Write-Host "  UNKNOWN     $id - cited but not defined in the spec" }
+if ($coverageOk) { Write-Host '  coverage: every clause has a test, every test cites a clause' }
+Write-Host ''
 
-    & (Join-Path $Genesis 'seedc.exe') $f.FullName -o $seedBc 2>$null
-    $seedCompile = $LASTEXITCODE
-    $null = & $Vm $RefCompiler compile $f.FullName -o $refBc 2>$null
-    $refCompile = $LASTEXITCODE
+# ------------------------------------------------------- gate 1b: expectations
+Write-Host '=== gate 1b: seed output vs hand-written expectations ==='
+$specPass = 0; $specFail = @()
+foreach ($row in $rows) {
+    $name = $row.case
+    $src = Join-Path $Genesis "tests/$name.tll"
+    $expFile = Join-Path $Genesis "tests/expect/$name.stdout"
+    $expectedExit = [int]$row.exit
+    if (-not (Test-Path $src)) { $specFail += "$name : source missing"; continue }
+    if (-not (Test-Path $expFile)) { $specFail += "$name : expectation missing"; continue }
 
-    if ($seedCompile -ne 0) { $failures += "$name : seed rejected a TLL-0 program"; continue }
-    if ($refCompile -ne 0)  { $failures += "$name : reference compiler rejected it"; continue }
+    $bc = Join-Path $Work "spec_$name.tllbc"
+    $compileOut = & $Seedc $src -o $bc 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ("  REJECTED  {0,-16} seed refused a program the spec allows" -f $name)
+        Write-Host ("            {0}" -f (($compileOut -join ' ') -replace '\s+', ' '))
+        $specFail += "$name : seed rejected a spec-conforming program"
+        continue
+    }
 
-    $a = Invoke-Program $seedBc
-    $b = Invoke-Program $refBc
-    $sameOut  = ($a.Text -ceq $b.Text)
-    $sameCode = ($a.Code -eq $b.Code)
-    if ($sameOut -and $sameCode) {
-        Write-Host ("  PASS  {0,-14} exit={1}  output {2} line(s)" -f $name, $a.Code, @($a.Text -split "`n").Count)
-        $pass++
+    $run = Invoke-Artifact $bc "spec_$name"
+    # R-34: the host C runtime writes CRLF on Windows in text mode. That is a
+    # host convention, not language semantics, so the comparison normalises it.
+    # Nothing else is normalised: a missing or extra trailing newline stays red.
+    $normFile = Join-Path $Work "_norm_$name.bin"
+    $raw = [IO.File]::ReadAllBytes($run.OutFile)
+    $ms = New-Object System.IO.MemoryStream
+    for ($i = 0; $i -lt $raw.Length; $i++) {
+        if ($raw[$i] -eq 13 -and ($i + 1) -lt $raw.Length -and $raw[$i + 1] -eq 10) { continue }
+        $ms.WriteByte($raw[$i])
+    }
+    [IO.File]::WriteAllBytes($normFile, $ms.ToArray())
+    $expNorm = Join-Path $Work "_expnorm_$name.bin"
+    $rawE = [IO.File]::ReadAllBytes($expFile)
+    $msE = New-Object System.IO.MemoryStream
+    for ($i = 0; $i -lt $rawE.Length; $i++) {
+        if ($rawE[$i] -eq 13 -and ($i + 1) -lt $rawE.Length -and $rawE[$i + 1] -eq 10) { continue }
+        $msE.WriteByte($rawE[$i])
+    }
+    [IO.File]::WriteAllBytes($expNorm, $msE.ToArray())
+    $sameOut = (Get-FileHash $normFile -Algorithm SHA256).Hash -eq (Get-FileHash $expNorm -Algorithm SHA256).Hash
+    $sameExit = ($run.Exit -eq $expectedExit)
+    if ($sameOut -and $sameExit) {
+        Write-Host ("  PASS      {0,-16} exit={1}  stdout {2} bytes exact" -f $name, $run.Exit, (Get-Item $expFile).Length)
+        $specPass++
     } else {
-        Write-Host ("  FAIL  {0,-14} seed(exit={1}) ref(exit={2}) stdoutEqual={3}" -f $name, $a.Code, $b.Code, $sameOut)
+        Write-Host ("  FAIL      {0,-16} exit seed={1} spec={2}  stdoutEqual={3}" -f $name, $run.Exit, $expectedExit, $sameOut)
         if (-not $sameOut) {
-            Write-Host ("        seed: {0}" -f ($a.Text -replace "`r?`n", ' | '))
-            Write-Host ("        ref : {0}" -f ($b.Text -replace "`r?`n", ' | '))
+            $got = Get-Content $run.OutFile -Raw
+            $want = Get-Content $expFile -Raw
+            $gotLines = if ($null -eq $got) { @() } else { $got -split "`n" }
+            $wantLines = if ($null -eq $want) { @() } else { $want -split "`n" }
+            $n = [Math]::Max($gotLines.Count, $wantLines.Count)
+            for ($i = 0; $i -lt $n; $i++) {
+                $g = if ($i -lt $gotLines.Count) { $gotLines[$i] } else { '<none>' }
+                $w = if ($i -lt $wantLines.Count) { $wantLines[$i] } else { '<none>' }
+                if ($g -cne $w) { Write-Host ("            line {0}: seed[{1}] spec[{2}]" -f ($i + 1), $g, $w); break }
+            }
         }
-        $failures += "$name : differential mismatch"
+        $specFail += "$name : output or exit code contradicts the spec"
     }
 }
-Write-Host ("  differential: {0} pass, {1} fail" -f $pass, $failures.Count)
+Write-Host ("  expectations: {0} pass, {1} fail" -f $specPass, $specFail.Count)
 Write-Host ''
 
 # ----------------------------------------------------------------- negative
@@ -105,14 +179,18 @@ $negDir = Join-Path $Genesis 'tests/negative'
 if (Test-Path $negDir) {
     foreach ($f in Get-ChildItem $negDir -Filter *.tll | Sort-Object Name) {
         $name = [IO.Path]::GetFileNameWithoutExtension($f.Name)
-        $out = & (Join-Path $Genesis 'seedc.exe') $f.FullName -o (Join-Path $Work "neg_$name.tllbc") 2>&1
+        $out = & $Seedc $f.FullName -o (Join-Path $Work "neg_$name.tllbc") 2>&1
         $code = $LASTEXITCODE
         $hasError = ($out -join "`n") -match 'error:'
-        if ($code -ne 0 -and $hasError) {
+        $hasLine = ($out -join "`n") -match ':\d+:'
+        if ($code -ne 0 -and $hasError -and $hasLine) {
             Write-Host ("  REJECTED  {0,-16} {1}" -f $name, ((($out -join ' ') -split 'error: ')[-1]))
             $negOk++
+        } elseif ($code -ne 0 -and $hasError) {
+            Write-Host ("  NO LINE   {0,-16} rejected but the message carries no line number" -f $name)
+            $negFail += $name
         } else {
-            Write-Host ("  HOLE      {0,-16} accepted (exit={1}) - the ladder has a gap" -f $name, $code)
+            Write-Host ("  HOLE      {0,-16} accepted (exit={1}) - the subset has a gap" -f $name, $code)
             $negFail += $name
         }
     }
@@ -120,15 +198,46 @@ if (Test-Path $negDir) {
 Write-Host ("  negative: {0} rejected, {1} holes" -f $negOk, $negFail.Count)
 Write-Host ''
 
+# ------------------------------------------------------- reference observation
+Write-Host '=== gate 3: reference compiler observation (non-blocking) ==='
+$observed = 0; $differ = 0
+if (-not (Test-Path $RefCompiler)) {
+    Write-Host '  reference compiler absent - observation skipped'
+} else {
+    foreach ($row in $rows) {
+        $name = $row.case
+        $src = Join-Path $Genesis "tests/$name.tll"
+        if (-not (Test-Path $src)) { continue }
+        $refBc = Join-Path $Work "ref_$name.tllbc"
+        $null = & $Vm $RefCompiler compile $src -o $refBc 2>$null
+        if ($LASTEXITCODE -ne 0) { Write-Host ("  (skip)    {0,-16} reference refused it" -f $name); continue }
+        $refRun = Invoke-Artifact $refBc "ref_$name"
+        $seedBc = Join-Path $Work "spec_$name.tllbc"
+        $seedRun = Invoke-Artifact $seedBc "obs_$name"
+        $sameOut = (Get-FileHash $seedRun.OutFile -Algorithm SHA256).Hash -eq (Get-FileHash $refRun.OutFile -Algorithm SHA256).Hash
+        $sameExit = ($seedRun.Exit -eq $refRun.Exit)
+        $observed++
+        if ($sameOut -and $sameExit) {
+            Write-Host ("  agree     {0,-16} same stdout, same exit" -f $name)
+        } else {
+            $differ++
+            Write-Host ("  differs   {0,-16} seed exit={1} ref exit={2}" -f $name, $seedRun.Exit, $refRun.Exit)
+        }
+    }
+}
+Write-Host ("  observed: {0} cases, {1} differ (informational only - never blocks)" -f $observed, $differ)
+Write-Host ''
+
 # ------------------------------------------------------------------ verdict
-if ($failures.Count -gt 0 -or $negFail.Count -gt 0) {
+$blocking = @()
+if (-not $coverageOk) { $blocking += 'spec coverage: a clause has no test, or a test cites a missing clause' }
+foreach ($m in $specFail) { $blocking += "spec gate - $m" }
+foreach ($m in $negFail) { $blocking += "negative gate - $m accepted" }
+
+if ($blocking.Count -gt 0) {
     Write-Host '=== GENESIS: RED ==='
-    foreach ($m in $failures) { Write-Host "  differential - $m" }
-    foreach ($m in $negFail)  { Write-Host "  negative     - $m accepted" }
+    foreach ($m in $blocking) { Write-Host "  - $m" }
     exit 1
 }
-Write-Host ("=== GENESIS: GREEN === {0} differential + {1} negative programs, seed {2} bytes" -f $pass, $negOk, $seedSize)
-if (-not $KeepWork) {
-    # work dir keeps the bytecode evidence; nothing here is disposable
-}
+Write-Host ("=== GENESIS: GREEN === spec: {0} clauses / {1} cases exact; negative: {2} rejected; reference observation: {3} differ" -f $specIds.Count, $specPass, $negOk, $differ)
 exit 0

@@ -5,7 +5,8 @@
 # Gates, in this order:
 #   1. ledger    - register.csv is well formed and LEDGER.md was not hand-edited
 #   2. anchors    - hashes the ledger claims can be re-derived from the source on disk
-#   3. dual gate - differential (seed vs reference compiler) + negative (must be rejected)
+#   3. gates     - spec (clauses + hand-written expectations) + negative (must be rejected)
+#                  + reference observation, which is informational and never blocks
 #   4. determinism - the seed compiles the same source to the same bytes twice
 #
 # Exit: 0 all green, 1 a gate failed, 2 the C toolchain is missing.
@@ -83,17 +84,17 @@ if ((Test-Path $csv) -and (Test-Path $seedSrc)) {
 $summary.Add("anchors         $anchor")
 
 # --------------------------------------------------------------- 3. dual gate
-Section 3 'differential + negative'
+Section 3 'spec + negative (reference observation is informational)'
 & pwsh -NoProfile -File (Join-Path $Genesis 'run-genesis.ps1')
 $genCode = $LASTEXITCODE
 if ($genCode -eq 0) {
-    $summary.Add('dual gate       GREEN')
+    $summary.Add('spec gates      GREEN')
 } elseif ($genCode -eq 2) {
-    $fail.Add('dual gate - C toolchain missing (gcc): set PATH or install D:\Tools\mingw64')
-    $summary.Add('dual gate       SKIP (no gcc)')
+    $fail.Add('spec gates - C toolchain missing (gcc): set PATH or install D:\Tools\mingw64')
+    $summary.Add('spec gates      SKIP (no gcc)')
 } else {
-    $fail.Add("dual gate - seed and reference disagree, or a negative program was accepted (exit=$genCode)")
-    $summary.Add('dual gate       RED')
+    $fail.Add("spec gates - the seed contradicts the spec or a negative program was accepted (exit=$genCode)")
+    $summary.Add('spec gates      RED')
 }
 
 # ------------------------------------------------------------ 4. determinism
@@ -138,5 +139,5 @@ if ($fail.Count -gt 0) {
     foreach ($f in $fail) { Write-Host "  - $f" }
     exit 1
 }
-Write-Host '=== VERIFY: GREEN === ledger + anchors + differential + negative + determinism'
+Write-Host '=== VERIFY: GREEN === ledger + anchors + spec + negative + determinism'
 exit 0
