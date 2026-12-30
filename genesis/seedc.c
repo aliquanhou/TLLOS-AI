@@ -216,6 +216,7 @@ enum {
     OP_PRINT = 23, OP_PRINTLN = 24, OP_CONCAT = 35, OP_PUSH = 34,
     OP_MAKE_ARRAY = 25, OP_MAKE_MAP = 26, OP_INDEX_GET = 28, OP_INDEX_SET = 29,
     OP_LOAD_BUILTIN = 36,
+    OP_LOAD_GLOBAL = 40, OP_STORE_GLOBAL = 41,
     OP_HALT = 32
 };
 
@@ -279,6 +280,31 @@ static void add_var(const char *name, int slot) {
 static int find_var(const char *name) {
     for (int i = g_nvar - 1; i >= 0; i--)
         if (strcmp(g_var[i].name, name) == 0) return g_var[i].slot;
+    return -1;
+}
+
+/* ------------------------------------------------------------ global table */
+
+/* A top-level `let g = e` owns a global slot, not a local one. Globals are
+   numbered in declaration order, which is also the order the entry thunk
+   initialises them in, so a global is readable from any function but carries
+   null until its initialiser has run. */
+typedef struct { char *name; } Global;
+static Global *g_glob = NULL;
+static int  g_nglob = 0, g_globcap = 0;
+
+static int add_global(const char *name) {
+    if (g_nglob == g_globcap) {
+        g_globcap = g_globcap ? g_globcap * 2 : 8;
+        g_glob = (Global *)xrealloc(g_glob, (size_t)g_globcap * sizeof(Global));
+    }
+    g_glob[g_nglob].name = xstrdup(name);
+    return g_nglob++;
+}
+
+static int lookup_global(const char *name) {
+    for (int i = 0; i < g_nglob; i++)
+        if (strcmp(g_glob[i].name, name) == 0) return i;
     return -1;
 }
 
@@ -559,10 +585,19 @@ static int parse_primary(void) {
         }
 
         int slot = find_var(name);
-        if (slot < 0) die("undefined variable '%s' (TLL-0 has no globals yet)", name);
-        int r = newreg();
-        fn_push_instr(OP_LOAD_VAR, r, slot, 0, 2);
-        return r;
+        if (slot >= 0) {
+            int r = newreg();
+            fn_push_instr(OP_LOAD_VAR, r, slot, 0, 2);
+            return r;
+        }
+        /* R-61: no local of that name -> try the global table before giving up. */
+        int gi = lookup_global(name);
+        if (gi >= 0) {
+            int r = newreg();
+            fn_push_instr(OP_LOAD_GLOBAL, r, gi, 0, 2);   /* LOAD_GLOBAL a=dst b=index */
+            return r;
+        }
+        die("undefined variable '%s' (no local and no top-level let of that name)", name);
     }
     die("unexpected %s in expression", tok_desc(t));
     return 0;
@@ -621,7 +656,57 @@ static int binary_op_for(const char *p) {
     return -1;
 }
 
-/* 0 (loosest): ||   1: &&   2: == !=   3: < > <= >=   4: + -   5: * / % */
+/* 0 (loosest): ||   1: &&   2: == !=   3: < > <= >=   4: + -   5: * / %
+
+   R-70/R-71: && and || short-circuit. OP_AND/OP_OR in the VM evaluate both
+   operands, so the seed lowers a chain to jumps instead: the right side is
+   simply not emitted on the path that already decided the result. Both paths
+   converge on ONE register holding a bool, so the value is still a bool. */
+static int parse_logic_chain(int is_and, int operandLevel) {
+    const char *op = is_and ? "&&" : "||";
+    int left = parse_binary_level(operandLevel);
+    if (!is_punct(op)) return left;      /* not a chain: pass the operand through */
+
+    int dst = newreg();
+    int ends[64], nends = 0;
+    int r = left;
+
+    while (is_punct(is_and ? "&&" : "||")) {
+        int jf = cur()->len;
+        fn_push_instr(OP_JMP_IF_FALSE, r, 0, 0, 2);       /* patched below */
+        if (!is_and) {
+            int ti = const_add(C_BOOL, 1, NULL);
+            fn_push_instr(OP_LOAD_CONST, dst, ti, 0, 2);  /* truthy -> true  */
+            ends[nends++] = cur()->len;
+            fn_push_instr(OP_JMP, 0, 0, 0, 1);
+            cur()->code[jf].ops[1] = cur()->len;          /* falsey -> next  */
+        } else {
+            ends[nends++] = jf;                           /* falsey -> false */
+        }
+        advance();
+        r = parse_binary_level(operandLevel);
+    }
+
+    int jfLast = cur()->len;
+    fn_push_instr(OP_JMP_IF_FALSE, r, 0, 0, 2);
+    int ti = const_add(C_BOOL, 1, NULL);
+    fn_push_instr(OP_LOAD_CONST, dst, ti, 0, 2);
+    int jend = cur()->len;
+    fn_push_instr(OP_JMP, 0, 0, 0, 1);
+
+    int lfalse = cur()->len;
+    int fi = const_add(C_BOOL, 0, NULL);
+    fn_push_instr(OP_LOAD_CONST, dst, fi, 0, 2);
+
+    cur()->code[jfLast].ops[1] = lfalse;
+    for (int i = 0; i < nends; i++) {
+        if (is_and) cur()->code[ends[i]].ops[1] = lfalse;   /* JMP_IF_FALSE -> false */
+        else        cur()->code[ends[i]].ops[0] = cur()->len; /* JMP -> after false    */
+    }
+    cur()->code[jend].ops[0] = cur()->len;
+    return dst;
+}
+
 static int parse_binary_level(int level) {
     static const char *sets[6][5] = {
         { "||", NULL, NULL, NULL, NULL },
@@ -631,6 +716,8 @@ static int parse_binary_level(int level) {
         { "+", "-", NULL, NULL, NULL },
         { "*", "/", "%", NULL, NULL }
     };
+    if (level == 0) return parse_logic_chain(0, 1);
+    if (level == 1) return parse_logic_chain(1, 2);
     if (level == 6) return parse_unary();
     int left = parse_binary_level(level + 1);
     for (;;) {
@@ -751,6 +838,7 @@ static void parse_stmt(void) {
         advance();
         int arrReg = parse_expr();
 
+        int savedVars = g_nvar;          /* R-72: the loop variable is block-local */
         int elemSlot = g_nvar;
         add_var(var, elemSlot);
         char ctr[64];
@@ -790,6 +878,7 @@ static void parse_stmt(void) {
         fn_push_instr(OP_STORE_VAR, ctrSlot, sum, 0, 2);
         fn_push_instr(OP_JMP, start, 0, 0, 1);
         cur()->code[jf].ops[1] = cur()->len;
+        g_nvar = savedVars;
         return;
     }
     if (is_id("fn")) die("nested functions are outside TLL-0");
@@ -816,13 +905,16 @@ static void parse_stmt(void) {
     }
 
     /* assignment to an existing local:  name = expr */
-    if (peek()->kind == T_ID && peek_at(1)->kind == T_PUNCT && !strcmp(peek_at(1)->text, "=")) {        char name[128];
+    if (peek()->kind == T_ID && peek_at(1)->kind == T_PUNCT && !strcmp(peek_at(1)->text, "=")) {
+        char name[128];
         snprintf(name, sizeof(name), "%s", peek()->text);
         int slot = find_var(name);
-        if (slot < 0) die("assignment to undefined variable '%s'", name);
+        int gi = (slot < 0) ? lookup_global(name) : -1;
+        if (slot < 0 && gi < 0) die("assignment to undefined variable '%s'", name);
         advance(); advance();
         int r = parse_expr();
-        fn_push_instr(OP_STORE_VAR, slot, r, 0, 2);
+        if (slot >= 0) fn_push_instr(OP_STORE_VAR, slot, r, 0, 2);
+        else fn_push_instr(OP_STORE_GLOBAL, gi, r, 0, 2);  /* STORE_GLOBAL a=index b=src */
         if (is_punct(";")) advance();
         return;
     }
@@ -831,7 +923,12 @@ static void parse_stmt(void) {
     if (is_punct(";")) advance();
 }
 
+/* R-72: a block owns the locals declared inside it. Slots are not recycled
+   (registers are monotonic), but the NAME table is cut back when the block
+   closes, so an inner `let x` shadows the outer x only until `}` and then the
+   outer binding is visible again. */
 static void parse_block(void) {
+    int savedVars = g_nvar;
     expect_punct("{");
     while (!is_punct("}")) {
         if (peek()->kind == T_EOF) die("unterminated block");
@@ -839,6 +936,7 @@ static void parse_block(void) {
         parse_stmt();
     }
     expect_punct("}");
+    g_nvar = savedVars;
 }
 
 static void parse_function_body(int fnIdx) {
@@ -937,9 +1035,59 @@ static void prescan_functions(void) {
     }
 }
 
+static void prescan_globals(void) {
+    int depth = 0;
+    for (int i = 0; i < g_ntok; i++) {
+        Tok *t = &g_tok[i];
+        if (t->kind == T_PUNCT) {
+            if (!strcmp(t->text, "{")) depth++;
+            else if (!strcmp(t->text, "}")) depth--;
+            continue;
+        }
+        if (depth != 0 || t->kind != T_ID || strcmp(t->text, "let") != 0) continue;
+        if (g_tok[i + 1].kind != T_ID) continue;                 /* not a declaration */
+        if (!(g_tok[i + 2].kind == T_PUNCT && !strcmp(g_tok[i + 2].text, "=")))
+            die("top-level let '%s' must be initialised (TLL-0 has no uninitialised globals)",
+                g_tok[i + 1].text);
+        if (lookup_global(g_tok[i + 1].text) >= 0)
+            die("global '%s' declared twice", g_tok[i + 1].text);
+        add_global(g_tok[i + 1].text);
+    }
+}
+
+/* The entry thunk is created before the bodies so that top-level `let`
+   initialisers can be emitted straight into it while the program is walked
+   once, front to back. CALL main + HALT are appended at the end. */
+static int g_wrapIdx = -1, g_wrapReg = 0, g_mainIdx = -1, g_entryIdx = -1;
+
+static void begin_entry_wrapper(void) {
+    g_mainIdx = lookup_fn("main");
+    if (g_mainIdx < 0) die("this program has no fn main() - TLL-0 requires one");
+    if (g_nfn == g_fncap) {
+        g_fncap = g_fncap ? g_fncap * 2 : 16;
+        g_fn = (Fn *)xrealloc(g_fn, (size_t)g_fncap * sizeof(Fn));
+    }
+    memset(&g_fn[g_nfn], 0, sizeof(Fn));
+    g_fn[g_nfn].name = xstrdup("__mod_0__main");
+    g_fn[g_nfn].paramCount = 0;
+    g_fn[g_nfn].localCount = 1;
+    g_wrapIdx = g_nfn++;
+    g_wrapReg = 0;
+}
+
+static void finish_entry_wrapper(void) {
+    g_cur = g_wrapIdx;
+    g_nextreg = g_wrapReg;
+    fn_push_instr(OP_CALL, 0, g_mainIdx, 0, 3);   /* r0 = main()  */
+    fn_push_instr(OP_HALT, 0, 0, 0, 0);
+    g_fn[g_wrapIdx].localCount = g_nextreg > 0 ? g_nextreg : 1;
+    g_entryIdx = g_wrapIdx;
+}
+
 static void generate(void) {
     g_pos = 0;
     int emitted = 0;
+    begin_entry_wrapper();
     while (peek()->kind != T_EOF) {
         if (is_id("fn")) {
             advance();
@@ -950,40 +1098,38 @@ static void generate(void) {
             emitted++;
             continue;
         }
+
+        /* top-level `let g = e`: the initialiser runs in the entry thunk before
+           main is called, and lands in a global slot (not a local). */
+        if (is_id("let")) {
+            g_line = peek()->line;
+            g_cur = g_wrapIdx;
+            g_nextreg = g_wrapReg;
+            advance();
+            char name[128];
+            expect_id(name, sizeof(name));
+            int gi = lookup_global(name);
+            if (gi < 0) die("internal: global '%s' was not prescanned", name);
+            skip_type_annotation();
+            expect_punct("=");
+            int r = parse_expr();
+            fn_push_instr(OP_STORE_GLOBAL, gi, r, 0, 2);   /* STORE_GLOBAL a=index b=src */
+            if (is_punct(";")) advance();
+            g_wrapReg = g_nextreg;
+            continue;
+        }
+
         if (is_punct(";")) { advance(); continue; }
-        die("top-level statement '%s' is outside TLL-0 (only fn definitions)", tok_desc(peek()));
+        die("top-level statement '%s' is outside TLL-0 (only fn definitions and let g = e)",
+            tok_desc(peek()));
     }
-    if (emitted != g_nfn) die("internal: function count mismatch");
-    if (g_nfn == 0) die("no functions in this program");
+    if (emitted != g_nfn - 1) die("internal: function count mismatch");
+    if (g_nfn - 1 == 0) die("no functions in this program");
+    finish_entry_wrapper();
 }
 
 /* -------------------------------------------------------------- JSON output */
 
-/* The launcher takes the process exit code from reg0 of the entry frame at
-   HALT, but only when the program carries a module main (vm.c:
-   program_has_module_main). So the seed emits the same shape the self-hosted
-   compiler does: an entry thunk named __mod_0__main that calls user main and
-   halts. Anyone reading this file can see the whole contract.                */
-static int g_entryIdx = -1;
-
-static int emit_entry_wrapper(void) {
-    int mainIdx = lookup_fn("main");
-    if (mainIdx < 0) die("this program has no fn main() - TLL-0 requires one");
-    if (g_nfn == g_fncap) {
-        g_fncap = g_fncap ? g_fncap * 2 : 16;
-        g_fn = (Fn *)xrealloc(g_fn, (size_t)g_fncap * sizeof(Fn));
-    }
-    memset(&g_fn[g_nfn], 0, sizeof(Fn));
-    g_fn[g_nfn].name = xstrdup("__mod_0__main");
-    g_fn[g_nfn].paramCount = 0;
-    g_fn[g_nfn].localCount = 1;
-    g_cur = g_nfn;
-    g_nextreg = 0;
-    fn_push_instr(OP_CALL, 0, mainIdx, 0, 3);   /* r0 = main()  */
-    fn_push_instr(OP_HALT, 0, 0, 0, 0);
-    g_entryIdx = g_nfn;
-    return g_nfn++;
-}
 
 static void json_string(FILE *out, const char *s) {
     fputc('"', out);
@@ -1006,7 +1152,8 @@ static void write_bytecode(FILE *out) {
     int mainIdx = g_entryIdx;
     if (mainIdx < 0) die("internal: entry wrapper missing");
 
-    fputs("{\"bytecodeVersion\":\"1.2\",\"globalCount\":0,", out);
+    fputs("{\"bytecodeVersion\":\"1.2\",", out);
+    fprintf(out, "\"globalCount\":%d,", g_nglob);
     fprintf(out, "\"mainFunctionIndex\":%d,", mainIdx);
 
     fputs("\"constants\":[", out);
@@ -1088,8 +1235,8 @@ int main(int argc, char **argv) {
     char *src = read_file(in);
     tokenize(src);
     prescan_functions();
+    prescan_globals();
     generate();
-    emit_entry_wrapper();
 
     /* localCount is finalised here: every function's slots were added while its
        body was generated, so record the per-function count now. */

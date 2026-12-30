@@ -1,4 +1,4 @@
-let global_counter = 0
+let global_counter
 
 fn main() -> int {
     return 0

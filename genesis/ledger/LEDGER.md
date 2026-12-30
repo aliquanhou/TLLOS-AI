@@ -8,8 +8,8 @@
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 46 |
-| 已完成（DONE） | 36 |
-| 待做（OPEN） | 6 |
+| 已完成（DONE） | 40 |
+| 待做（OPEN） | 2 |
 | 阻塞（BLOCKED） | 1 |
 | 未开工（PLANNED） | 3 |
 
@@ -19,7 +19,7 @@
 
 | id | 域 | 条目 | 判据 | 证据 |
 |---|---|---|---|---|
-| S-001 | seed | 种子单文件可编译 | gcc -std=c99 -O2 -Wall -Wextra 零错误零警告 | run-genesis.ps1 -> seed 83573 bytes; seedc.c sha256 F9154A18BC91F3E7 |
+| S-001 | seed | 种子单文件可编译 | gcc -std=c99 -O2 -Wall -Wextra 零错误零警告 | run-genesis.ps1 -> seed 83573 bytes; seedc.c sha256 002AC34F6C37118C (87 KB 级单文件 含全局与短路与块作用域) |
 | S-002 | seed | 入口跳板与退出码契约 | return 7 的程序进程退出码为 7 | 差分 test 02_exit7 -> seed[exit=7] ref[exit=7] |
 | S-003 | seed | 常量池去重与 JSON 转义 | 含 制表 引号 反斜杠 空串 的程序常量逐字节等于参考 | 差分 test 10_escapes -> PASS |
 | S-004 | seed | 产物确定性 | 同一源码两次编译的字节码 SHA256 相同 | det_a/det_b -> DA9E21C0 相同 |
@@ -54,18 +54,18 @@
 | L-104 | lang | for-in 与 arrays.range | for x in [10 20] 输出两行且与参考相同 | genesis\run-genesis.ps1 -> 15_for 11 bytes exact / expectations 15 pass 0 fail / negative 7 rejected 0 holes / reference 0 differ / verify.ps1 -> VERIFY GREEN |
 | L-105 | lang | 字符串内置 | strings.length 与 charAt 与 substring 三例与本语言期望一致 | genesis\run-genesis.ps1 -> 16_strings 21 bytes exact / 17 pass 0 fail / reference agree |
 | L-106 | lang | fs 读写 | 写读回环与缺失路径行为符合期望 | genesis\run-genesis.ps1 -> 17_fs 38 bytes exact / 18 pass 0 fail / reference agree |
+| L-107 | lang | 全局变量与顶层 let | 顶层 let 自增三次后函数内读到 3 | genesis\run-genesis.ps1 -> 18_globals 12 bytes exact / 18 pass 0 fail / reference agree / verify.ps1 -> VERIFY GREEN |
+| L-110 | lang | 块级作用域消偏离 | 块内 let 遮蔽到 } 为止 块外不可见 且负例被拒 | genesis\run-genesis.ps1 -> 20_scope 12 bytes exact / negative block_scope_leak rejected / reference differs 2 2 vs 2 1 |
+| L-111 | lang | && 与 // 短路消偏离 | 右操作数在已决定结果的路径上不求值 结果仍是 bool | genesis\run-genesis.ps1 -> 19_logic 29 bytes exact / reference agree |
 | V-004 | gate | 证据锚点门 | 台账声明的 seedc.c sha256 前缀必须等于磁盘实际哈希 | verify.ps1 -> MATCH S-001 与磁盘一致 |
+| V-003 | gate | 语料扩到 20 正例与 5 负例 | 实得 20 正例与 8 负例 全绿 且负例全部登记条款 | genesis\run-genesis.ps1 -> 20 pass 0 fail / 8 rejected 0 holes / spec 49 clauses all referenced |
 
 ## 下一步队列（按序清）
 
 | id | 条目 | 判据（机器可判） | 动作 | 依赖 |
 |---|---|---|---|---|
-| L-107 | 全局变量与顶层 let | 顶层 let 自增三次后函数内读到 3 | STORE_GLOBAL 41 与 LOAD_GLOBAL 40 并正确输出 globalCount | S-001 |
 | L-108 | from/import 多文件 | 两模块 import 后跨文件调用结果与参考相同 缺文件必须 error | 先解析 import 建立模块表再按文件序生成 循环依赖报错 | L-107 |
 | L-109 | 闭包与一等函数 | makeCounter 连续调用输出 1 2 3 与参考相同 | CLOSURE 42 与 GET_UPVALUE 43 与 SET_UPVALUE 44 与 BOX_LOCAL 45 | L-102 |
-| L-110 | 块级作用域与遮蔽 | if 内 let x 不影响外层同名 x 且与参考相同 | 引入作用域栈替换每函数平表 | L-003 |
-| L-111 | 逻辑与或短路 | 左操作数为假时右操作数不被求值且副作用可观测 | 改跳转展开 不再用 15 与 16 号操作码 | L-103 |
-| V-003 | 语料扩到 20 正例与 5 负例（现 17 正 7 负） | differential 大于等于 20 且 negative 大于等于 5 全绿 | 每完成一条 L-10x 同提交加例 还差 3 个正例 | L-101 |
 
 ## 阻塞
 

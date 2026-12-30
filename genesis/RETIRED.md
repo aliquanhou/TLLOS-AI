@@ -50,3 +50,18 @@ fn main() -> int {
     return 0
 }
 ```
+
+## negative/top_level_let.tll (retired 2026-12-30, L-107)
+
+Reason: top-level `let g = e` is now part of the subset (L-107), so this file is
+a legal program. Replacement: `negative/uninit_global.tll` (`let g` with no
+initialiser must be refused -- TLL-0 has no uninitialised globals).
+
+Original file:
+
+```nlet global_counter = 0
+
+fn main() -> int {
+    return 0
+}
+```

@@ -111,3 +111,11 @@ pwsh -NoProfile -File genesis\verify.ps1
 本工程只在 `D:\TLLOS-AI` 内读写。构建时把 `TMP`/`TEMP` 指向 `D:\TLLOS-AI\.tmp`，避免临时文件落到目录外。
 
 另有一条换行纪律：`.gitattributes` 把 `genesis/**` 钉成 `eol=lf`。因为台账记录的是 `seedc.c` 的 sha256，若别的机器以 CRLF 检出，哈希会变、anchors 门会假红。改文件时保持 LF，别用会偷偷转 CRLF 的编辑器。
+
+## 2026-12-30 增补（L-104 .. L-111）
+
+- 新语法进子集时，**负例也要登记条款**：`tests/negative/register.csv` 两列 `case,spec`。漏登记报 `UNLISTED`，登记了却没有文件报 `STALE`，两种都让 gate 1a 红。
+- 顶层 `let g = e` 是**全局**（`LOAD_GLOBAL 40` / `STORE_GLOBAL 41`），它的初始化被发进入口 `__mod_0__main`，在 `CALL main` 之前执行；函数里的 `let` 永远是局部。要改这条，改 `prescan_globals` + `begin_entry_wrapper`。
+- `&&` / `||` 是**短路**的（R-70/R-71），实现是跳转降低，不是 `OP_AND/OP_OR`：同一条链只发一条 `JMP_IF_FALSE` 到统一的 false 标签，两条路径汇到**同一个**目标寄存器，所以类型仍是 bool。
+- 块作用域靠 `parse_block` 进出切 `g_nvar`（R-72）。槽位不复用，只有名字表回退，所以块内 `let x` 遮蔽外层 `x`，`}` 之后外层重新可见。
+- 已知**规范与参考实现的分歧**（故意保留）：`20_scope` 规范判 `2 1`，参考编译器打印 `2 2`（块内 `let` 泄漏）。gate 3 记 `differs`，不阻断——判据在规范。

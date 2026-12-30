@@ -1,0 +1,22 @@
+let calls = 0
+
+fn tick() -> int {
+    calls = calls + 1
+    return 1
+}
+
+fn main() -> int {
+    if 1 == 2 && tick() == 1 {
+        io.println("bad")
+    }
+    io.println(calls)
+    if 1 == 1 || tick() == 1 {
+        io.println("ok")
+    }
+    io.println(calls)
+    io.println(1 == 1 && 1 == 2)
+    io.println(1 == 2 || 1 == 1)
+    io.println(1 == 2 && 1 == 1)
+    io.println(1 == 1 || 1 == 2)
+    return 0
+}

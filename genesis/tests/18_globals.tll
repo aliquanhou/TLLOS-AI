@@ -1,0 +1,17 @@
+let counter = 0
+
+fn bump() -> int {
+    counter = counter + 1
+    return counter
+}
+
+fn main() -> int {
+    bump()
+    bump()
+    bump()
+    io.println(counter)
+    let g = "TLL"
+    io.println(g)
+    io.println(fs.exists(".tmp/definitely_missing_9182.txt"))
+    return 0
+}

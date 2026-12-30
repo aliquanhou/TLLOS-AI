@@ -16,3 +16,6 @@ case,spec,exit
 15_for,R-50 R-51 R-52,0
 16_strings,R-53 R-54 R-55 R-56,0
 17_fs,R-57 R-58 R-59 R-60,0
+18_globals,R-61 R-62 R-63,0
+19_logic,R-70 R-71 R-13
+20_scope,R-72 R-22 R-50

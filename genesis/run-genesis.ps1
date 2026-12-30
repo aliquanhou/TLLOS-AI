@@ -97,10 +97,31 @@ $specIds = @(Select-String -Path $SpecDoc -Pattern '^\|\s*(R-\d\d)\s*\|' |
 $rows = @(Import-Csv $ExpectCsv)
 $usedIds = @()
 foreach ($r in $rows) { foreach ($id in ($r.spec -split '\s+')) { if ($id) { $usedIds += $id } } }
+# Negatives carry clauses too: a rule can be enforced only by what must be refused
+# (R-06 closed-subset, R-01 mandatory return type, R-64 initialised globals).
+$NegCsv = Join-Path $Genesis 'tests/negative/register.csv'
+$negRows = @()
+$negOk = $true
+if (Test-Path $NegCsv) {
+    $negRows = @(Import-Csv $NegCsv)
+    foreach ($r in $negRows) { foreach ($id in ($r.spec -split '\s+')) { if ($id) { $usedIds += $id } } }
+    foreach ($r in $negRows) {
+        if (-not (Test-Path (Join-Path $Genesis ("tests/negative/" + $r.case + ".tll")))) {
+            Write-Host ("  STALE       negative register lists {0} but tests/negative/{0}.tll is gone" -f $r.case)
+            $negOk = $false
+        }
+    }
+    foreach ($f in (Get-ChildItem (Join-Path $Genesis 'tests/negative') -Filter '*.tll')) {
+        if (-not ($negRows | Where-Object { $_.case + '.tll' -eq $f.Name })) {
+            Write-Host ("  UNLISTED    {0} is rejected but cites no clause in tests/negative/register.csv" -f $f.Name)
+            $negOk = $false
+        }
+    }
+}
 $usedIds = $usedIds | Sort-Object -Unique
 $unusedSpec = @($specIds | Where-Object { $usedIds -notcontains $_ })
 $unknownIds = @($usedIds | Where-Object { $specIds -notcontains $_ })
-$coverageOk = ($unusedSpec.Count -eq 0 -and $unknownIds.Count -eq 0)
+$coverageOk = ($unusedSpec.Count -eq 0 -and $unknownIds.Count -eq 0 -and $negOk)
 Write-Host ("  spec clauses: {0}   referenced: {1}" -f $specIds.Count, $usedIds.Count)
 foreach ($id in $unusedSpec) { Write-Host "  UNUSED      $id - a clause no test enforces is decoration" }
 foreach ($id in $unknownIds) { Write-Host "  UNKNOWN     $id - cited but not defined in the spec" }
