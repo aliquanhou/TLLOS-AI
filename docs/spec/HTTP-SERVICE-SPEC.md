@@ -1,0 +1,121 @@
+# HTTP-SERVICE-SPEC-1（TLL 宿主 HTTP 服务层，自 0 重写版）
+
+状态：S0 规范，先于实现。这份东西一个人坐下能读完，并且可以反对它。
+适用范围：`host/c/http_server.c`（唯一实现）与 `http.serve(addr, handler)` 这一个内置函数。
+不适用范围：`stdlib/httpd.tll`（业务路由层）、`tcp.*` 内置、HTTP 客户端。
+
+## 0. 为什么重写
+
+旧实现有三份近乎相同的 accept 循环（Windows 一份、POSIX 两份），全局可变配置散在
+`builtin.c` 顶部，连接句柄用 `unsigned int` 存 64 位 `SOCKET`，超时路径还会给一条
+"从未发过请求"的连接回 400。症状是间歇性整进程消失（exit `0xFFFFFFFF`），只在 `-O2`
+布局下出现，gdb 与探针构建都不复现。不再排查它，直接删掉整个旧实现，用下面的规范重建。
+
+## 1. 状态与生命周期
+
+1. 服务进程内的全部服务状态必须在一个 `HsServer` 实例里，该实例在 `http.serve` 调用期间
+   存在于栈上，不进入任何全局变量。除进程级的 `WSAStartup` 外，服务层不写任何静态可变状态。
+2. 一个 `http.serve` 调用 = 一个实例 = 一个监听套接字。调用返回时，监听套接字已关闭，
+   所有工作线程已 join，inflight 与队列都已清空（上限 30 秒，见 §7）。
+3. 句柄类型一律用平台原生类型（`SOCKET` / `int`），不得存进比它窄的整型。
+
+## 2. 请求读取
+
+1. 请求缓冲 = `64 KiB`（头部上限）+ `max_body`（§4）+ 1，一次性分配，读完即释放。
+2. 读循环只在拿到完整请求（头部 + `Content-Length` 字节）后返回成功。
+3. 返回码只有四种：`OK`、`IDLE`（一个字节都没读到就结束了）、`ERR(status)`、`OVERSIZE`。
+4. `IDLE` 必须**静默关闭**：不发任何字节、不写访问日志。空闲 keep-alive 超时是正常结束，
+   不是客户端错误，回 400 是错的。
+5. 读超时统一由一个 `SO_RCVTIMEO` 值控制，默认 15000 ms，下限 100 ms。
+6. 已经读到部分头部后超时 → `408`，并记日志。头部超过 64 KiB → `431`。
+   target 超过 8 KiB → `414`。方法或版本不合法 → `400`。
+7. 请求行解析后：`path` 做百分号解码，`query` 保留原文不做解码（解码策略属于 TLL 层）。
+   `path` 里的 `%2F`、`%5C`、`%00` 一律拒绝（`400`）：编码分隔符一旦解码，`/a%2Fb` 与
+   `/a/b` 就成了同一个路由键，任何基于前缀的授权判断都会被打穿。
+8. 交给 handler 的请求 map 固定六个键：`method`、`path`、`rawPath`、`query`、`headers`、
+   `queryKeys`/`queryValues`（`&` 分段，`=` 切键值；没有 `=` 的段取整段为键、值为空串）、`body`。
+9. 读包阶段**只碰 C 内存**：头部先落成明文数组，进入 TLL 区才建 map/字符串。TLL 堆不是
+   线程安全的，解析路径上一旦分配 TLL 对象就会在并发下被写坏。
+
+## 3. 请求头
+
+1. 头名必须是 RFC 7230 token；头值不得含 CTL。违反 → `400`。
+2. `Content-Length` 重复或非法 → `400`；超过 `max_body` → `413`（此时不读 body）。
+3. `Transfer-Encoding` 与 `Content-Length` 同时出现 → `400`；只有 `Transfer-Encoding` → `501`。
+4. 请求体上限默认 1 MiB，由 `TLL_HTTP_MAX_BODY_BYTES` 覆盖。
+5. 请求体含 `NUL` 字节 → `400`。TLL 字符串以 NUL 结尾，放进语言里任何 stdlib 调用都会
+   提前截断，静默截断比拒绝更糟。
+6. 读到一半对端关闭（收到 `FIN`，字节数不足）→ `400`；读超时（等不到字节）→ `408`。
+   两者不能混：客户端主动放弃和它一直不发是两回事。
+
+## 4. 响应
+
+1. handler 返回字符串 → `200`，`text/html; charset=utf-8`。
+2. handler 返回 map，识别键：`status`、`body`、`contentType`、`file`、`headers`、`stream`。
+   其它键忽略。`status` 不在 100–599 → `500`。`contentType` 不合法 → `text/plain; charset=utf-8`。
+3. 应用 `headers` 只能追加非保留头；保留头（`Content-Length`、`Connection`、
+   `Transfer-Encoding`、`Content-Type`、`Date`、`Server`）由服务层独占，应用写了也不生效。
+4. 响应头一次性组装到固定 8 KiB 缓冲区，超了就 `500`，不回半截头。
+5. 所有响应都带 `X-Request-Id`：客户端给了合法值就沿用，否则服务层生成，日志同值。
+6. `HEAD` 走 GET 路径，只发头不发体，`Content-Length` 与 GET 一致。
+7. `file` 响应：存在性检查 → 404；路径含 `..` → 500；提供 `ETag`、`Last-Modified`、
+   `Accept-Ranges`；`If-None-Match` 命中 → `304`；单段 `Range` → `206` + `Content-Range`；
+   Range 起点越界 → `416` + `Content-Range: bytes */size`。文件体按 64 KiB 分块写出，不进内存。
+8. `stream` 为函数时使用 `Transfer-Encoding: chunked`：每轮调用返回字符串即为一块，
+   空串或非字符串结束，收尾写 `0\r\n\r\n`，总量上限 8 GiB。服务层不释放该字符串
+   （宿主没有 invoke 结果的所有权约定，释放会让下一块悬垂）。
+9. 任何写失败立即停止发送并关闭连接；已发出的字节不回滚。
+
+## 5. 连接复用
+
+1. 判定顺序：HTTP/1.1 默认复用，HTTP/1.0 默认关闭；`Connection: close` 关闭，
+   `Connection: keep-alive` 打开。
+2. 复用连接上一个请求处理完后回到 §2 再读一次；`IDLE` 或任一错误即关闭。
+3. 不支持流水线：一个请求缓冲里出现第二个请求 → `400`。
+4. 关闭连接一律先半关（`shutdown(SD_SEND)`）再把对端还在发来的数据读空（上限 200 ms）再关。
+   直接 `close` 带未读数据会让协议栈回 RST，对端可能连已经写好的响应都收不到。
+
+## 6. 并发
+
+1. 固定工作线程池，默认为 `min(8, max(2, CPU))`，由 `TLL_HTTP_WORKERS` 覆盖（1–64）。
+2. 队列无界但有计数；`inflight`、`queued` 都是原子计数。
+3. 解释器非线程安全，所以默认**串行**：一把互斥锁覆盖**整个 TLL 区**——建请求 map、
+   跑 handler、写响应（含 chunked 流式）——都在创建服务的那个 VM 上、同一时刻只有一个
+   请求在跑。这是默认语义，保持 TLL 全局变量跨请求可见。锁只包 TLL 区，`recv` 收包与
+   连接收尾在锁外。
+4. `TLL_HTTP_VM_PER_WORKER=1` 时每个工作线程建独立 VM，handler 真并行。代价是 TLL 全局
+   变量不跨线程共享（每个 worker 拿到深拷贝），闭包 upvalue 仍共享且非同步。这条是显式
+   契约，写进 README 与日志。
+5. 服务层自身不得有跨线程共享的可变状态，除了 §6.2 的计数、队列、以及串行模式下的锁。
+6. 启动顺序：先起全部工作线程、各自把 VM 备好（`vm-per-worker` 是独立 VM + 全局深拷贝），
+   再打印 listen 行、再进入 accept。客户端连上来时不允许还在付初始化账。
+
+## 7. 优雅关闭
+
+1. 仅当设置了 `TLL_HTTP_SHUTDOWN_TOKEN` 时启用 `POST /__tll/shutdown`。
+   `X-Tll-Shutdown` 匹配 → `202 {"status":"draining"}` 并开始关闭；不匹配 → `403`。
+2. 关闭动作：置 `stopping`、关闭监听套接字、accept 循环退出、工作线程处理完手上这一个
+   请求后退出、join。
+3. 关闭期间已在飞的请求必须写完；最长等待 30 秒，超时则放弃等待并打印实际计数。
+4. 关闭完成后 `http.serve` 返回 `null`，进程正常退出（exit 0）。
+
+## 8. 日志
+
+1. 每请求一行，写 stderr 并立即 flush：
+   `[http] METHOD PATH STATUS BYTES Nms id=ID`。
+2. 被拒绝的请求（4xx/5xx，含 413/414/431）同样记一行，method/path 未知时写 `-`。
+3. `IDLE` 关闭不记行（§2.4）。
+
+## 9. 不做的事（明确出界）
+
+1. 不做 TLS、HTTP/2、请求侧 chunked、流水线、`Expect: 100-continue`。
+2. 不做请求对象的释放/竞技场：一个请求的 map 在 handler 返回后不回收（宿主无所有权约定）。
+   这是已知上限，登记为独立缺口，不在本规范内偷偷实现。
+3. 不猜：规范没写的输入一律按 §2/§3 的错误码拒绝，不静默容忍。
+
+## 10. 验收
+
+`tests/integration/http-core/` 必须覆盖：并发延时、读超时、body 上限、优雅关闭、
+流式大响应、keep-alive 复用、HEAD、Range/ETag、错误码矩阵、日志行格式。
+`tests/integration/http-core/selftest.ps1` 必须能对一条被故意写错的断言报 FAIL，
+否则 "全过" 只是说法不是测量。
