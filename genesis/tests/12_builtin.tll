@@ -1,0 +1,9 @@
+fn main() -> int {
+    io.println(math.abs(-7))
+    io.println(math.min(3, 9))
+    io.println(math.max(3, 9))
+    io.println(convert.toInt("42") + 1)
+    io.println(strings.length("hello"))
+    io.println(strings.toUpper("abc"))
+    return 0
+}

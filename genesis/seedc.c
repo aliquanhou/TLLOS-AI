@@ -214,6 +214,7 @@ enum {
     OP_AND = 15, OP_OR = 16, OP_NOT = 17, OP_NEG = 18,
     OP_JMP = 19, OP_JMP_IF_FALSE = 20, OP_CALL = 21, OP_RET = 22,
     OP_PRINT = 23, OP_PRINTLN = 24, OP_CONCAT = 35, OP_PUSH = 34,
+    OP_LOAD_BUILTIN = 36,
     OP_HALT = 32
 };
 
@@ -349,6 +350,81 @@ static int gen_call_args_and_emit(int fnIdx) {
     return dst;
 }
 
+/* ------------------------------------------------------------- builtins
+   The numbers below are the VM's dispatch indices, not ours to invent. Each one
+   must match cg_getBuiltinIndex in compiler/codegen.tll; run-genesis.ps1 gate 2b
+   re-derives them from that file every run, so a silent drift here fails the
+   build instead of producing a program that calls the wrong C function.
+
+   Only modules whose arguments this compiler can already express are listed.
+   A name outside this table is a compile error, not a runtime surprise. */
+typedef struct { const char *mod; const char *name; int idx; } Builtin;
+
+static const Builtin g_builtins[] = {
+    { "math",     "sqrt",        5 },
+    { "math",     "abs",         6 },
+    { "math",     "floor",       7 },
+    { "math",     "ceil",        8 },
+    { "math",     "round",       9 },
+    { "math",     "min",        10 },
+    { "math",     "max",        11 },
+    { "math",     "pow",        12 },
+    { "strings",  "length",     24 },
+    { "strings",  "toUpper",    25 },
+    { "strings",  "toLower",    26 },
+    { "strings",  "trim",       27 },
+    { "strings",  "contains",   32 },
+    { "strings",  "startsWith", 33 },
+    { "strings",  "endsWith",   34 },
+    { "strings",  "substring",  35 },
+    { "strings",  "replace",    36 },
+    { "strings",  "repeat",     38 },
+    { "strings",  "charAt",     41 },
+    { "arrays",   "length",     49 },
+    { "arrays",   "get",        50 },
+    { "arrays",   "push",       51 },
+    { "arrays",   "pop",        52 },
+    { "arrays",   "range",      71 },
+    { "convert",  "toInt",      72 },
+    { "convert",  "toFloat",    73 },
+    { "convert",  "toBool",     75 },
+    { "convert",  "typeOf",     78 },
+    { "fs",       "readFile",   79 },
+    { "fs",       "writeFile",  80 },
+    { "fs",       "appendFile", 81 },
+    { "fs",       "exists",     82 },
+};
+
+static int builtin_index(const char *mod, const char *fn) {
+    for (size_t i = 0; i < sizeof(g_builtins) / sizeof(g_builtins[0]); i++)
+        if (strcmp(g_builtins[i].mod, mod) == 0 && strcmp(g_builtins[i].name, fn) == 0)
+            return g_builtins[i].idx;
+    return -1;
+}
+
+/* mod.fn(a, b) lowers to: evaluate each argument in source order and PUSH it,
+   then LOAD_BUILTIN into a scratch register, then an indirect CALL whose callee
+   operand is that register plus 100000 (the VM's indirect marker). */
+static int gen_builtin_call(int idx) {
+    int argc = 0;
+    expect_punct("(");
+    if (!is_punct(")")) {
+        for (;;) {
+            int r = parse_expr();
+            fn_push_instr(OP_PUSH, r, 0, 0, 1);
+            argc++;
+            if (is_punct(",")) { advance(); continue; }
+            break;
+        }
+    }
+    expect_punct(")");
+    int fnReg = newreg();
+    fn_push_instr(OP_LOAD_BUILTIN, fnReg, idx, 0, 2);
+    int dst = newreg();
+    fn_push_instr(OP_CALL, dst, fnReg + 100000, argc, 3);
+    return dst;
+}
+
 /* primary: literal, variable, call, builtin call, parenthesised expression */
 static int parse_primary(void) {
     Tok *t = peek();
@@ -408,6 +484,8 @@ static int parse_primary(void) {
                 fn_push_instr(OP_CONCAT, dst, e, r, 3);
                 return dst;
             }
+            int bidx = builtin_index(name, prop);
+            if (bidx >= 0) return gen_builtin_call(bidx);
             die("builtin %s.%s is outside TLL-0", name, prop);
         }
 

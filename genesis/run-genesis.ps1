@@ -198,6 +198,60 @@ if (Test-Path $negDir) {
 Write-Host ("  negative: {0} rejected, {1} holes" -f $negOk, $negFail.Count)
 Write-Host ''
 
+# -------------------------------------------------- gate 2b: builtin indices
+# seedc.c carries a table of mod.fn -> VM dispatch index. Those numbers belong to
+# compiler/codegen.tll's cg_getBuiltinIndex, not to us. Re-derive them every run:
+# a drifted index compiles fine and silently calls the wrong C function, which is
+# the worst class of bug this gate can catch.
+Write-Host '=== gate 2b: seedc builtin table vs compiler/codegen.tll ==='
+$codegenPath = Join-Path $Repo 'compiler/codegen.tll'
+$tableOk = $true
+$tableChecked = 0
+if (-not (Test-Path $codegenPath)) {
+    Write-Host '  codegen.tll missing - cannot re-derive indices'
+    $tableOk = $false
+} else {
+    $src = [IO.File]::ReadAllText($codegenPath)
+    $src = [regex]::Replace($src, '(?s)/\*.*?\*/', '')   # the deleted http block lives in a comment
+    $src = [regex]::Replace($src, '//[^\n]*', '')
+    $start = $src.IndexOf('fn cg_getBuiltinIndex')
+    $body = ''
+    if ($start -ge 0) {
+        $end = $src.IndexOf("`n}", $start)
+        $body = if ($end -gt $start) { $src.Substring($start, $end - $start) } else { $src.Substring($start) }
+    }
+    if (-not $body) {
+        Write-Host '  cg_getBuiltinIndex not found - the table has no authority to check against'
+        $tableOk = $false
+    } else {
+        $map = @{}
+        $curMod = ''
+        foreach ($line in ($body -split "`n")) {
+            $mm = [regex]::Match($line, 'if\s+modName\s*==\s*"([a-zA-Z0-9_]+)"')
+            if ($mm.Success) { $curMod = $mm.Groups[1].Value; continue }
+            $fm = [regex]::Match($line, 'if\s+fnName\s*==\s*"([a-zA-Z0-9_]+)"\s*\{\s*return\s+(\d+)')
+            if ($fm.Success -and $curMod) { $map["$curMod.$($fm.Groups[1].Value)"] = [int]$fm.Groups[2].Value }
+        }
+        $seedSrc = [IO.File]::ReadAllText((Join-Path $Genesis 'seedc.c'))
+        $entries = [regex]::Matches($seedSrc, '\{\s*"([a-zA-Z0-9_]+)"\s*,\s*"([a-zA-Z0-9_]+)"\s*,\s*(\d+)\s*\}')
+        foreach ($e in $entries) {
+            $key = "$($e.Groups[1].Value).$($e.Groups[2].Value)"
+            $ours = [int]$e.Groups[3].Value
+            $tableChecked++
+            if (-not $map.ContainsKey($key)) {
+                Write-Host ("  NO AUTHORITY  {0,-22} seedc says {1}, codegen.tll has no such builtin" -f $key, $ours)
+                $tableOk = $false
+            } elseif ($map[$key] -ne $ours) {
+                Write-Host ("  DRIFT         {0,-22} seedc {1} vs codegen {2}" -f $key, $ours, $map[$key])
+                $tableOk = $false
+            }
+        }
+        Write-Host ("  checked {0} entries against {1} authoritative indices" -f $tableChecked, $map.Count)
+        if ($tableOk) { Write-Host '  table: every entry matches the compiler' }
+    }
+}
+Write-Host ''
+
 # ------------------------------------------------------- reference observation
 Write-Host '=== gate 3: reference compiler observation (non-blocking) ==='
 $observed = 0; $differ = 0
@@ -231,6 +285,7 @@ Write-Host ''
 # ------------------------------------------------------------------ verdict
 $blocking = @()
 if (-not $coverageOk) { $blocking += 'spec coverage: a clause has no test, or a test cites a missing clause' }
+if (-not $tableOk) { $blocking += 'builtin table: an index in seedc.c does not match compiler/codegen.tll' }
 foreach ($m in $specFail) { $blocking += "spec gate - $m" }
 foreach ($m in $negFail) { $blocking += "negative gate - $m accepted" }
 

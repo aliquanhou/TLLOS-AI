@@ -10,3 +10,4 @@ case,spec,exit
 09_nested_control,R-22 R-23 R-33,0
 10_escapes,R-03,0
 11_comments,R-04,0
+12_builtin,R-40 R-41 R-42 R-43 R-44,0

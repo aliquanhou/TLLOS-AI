@@ -7,9 +7,9 @@
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 41 |
-| 已完成（DONE） | 25 |
-| 待做（OPEN） | 12 |
+| 登记总数 | 43 |
+| 已完成（DONE） | 28 |
+| 待做（OPEN） | 11 |
 | 阻塞（BLOCKED） | 1 |
 | 未开工（PLANNED） | 3 |
 
@@ -19,7 +19,7 @@
 
 | id | 域 | 条目 | 判据 | 证据 |
 |---|---|---|---|---|
-| S-001 | seed | 种子单文件可编译 | gcc -std=c99 -O2 -Wall -Wextra 零错误零警告 | run-genesis.ps1 -> seed 80410 bytes; seedc.c sha256 B7A1B70C90FCD2AD |
+| S-001 | seed | 种子单文件可编译 | gcc -std=c99 -O2 -Wall -Wextra 零错误零警告 | run-genesis.ps1 -> seed 81975 bytes; seedc.c sha256 94DC3755B8333784 |
 | S-002 | seed | 入口跳板与退出码契约 | return 7 的程序进程退出码为 7 | 差分 test 02_exit7 -> seed[exit=7] ref[exit=7] |
 | S-003 | seed | 常量池去重与 JSON 转义 | 含 制表 引号 反斜杠 空串 的程序常量逐字节等于参考 | 差分 test 10_escapes -> PASS |
 | S-004 | seed | 产物确定性 | 同一源码两次编译的字节码 SHA256 相同 | det_a/det_b -> DA9E21C0 相同 |
@@ -28,6 +28,7 @@
 | L-003 | lang | if 与 else-if 链 | 三分支输出与参考相同 | 差分 test 06_if -> 3 行相同 |
 | L-004 | lang | while 循环 | 1..10 累加输出 55 | 差分 test 05_loop -> 相同 |
 | L-005 | lang | 递归函数调用 | fib(10)=55 | 差分 test 04_fib -> 3 行相同 |
+| L-112 | lang | math 浮点语义入规范 | math.abs/min/max 返回 float 且打印带 .0 | run-genesis.ps1 -> 12_builtin 7.0 3.0 9.0 与 R-41 R-44 一致 |
 | L-006 | lang | 多参数与嵌套调用 | add3(twice(1) twice(2) twice(3)) 得到 12 | 差分 test 08_multi_args -> 3 行相同 |
 | L-007 | lang | convert.toString | 字符串拼 int 输出 n=42 | 差分 test 07_str -> 相同且 exit=3 |
 | L-008 | lang | 字符串拼接 | 两个字符串常量相加得到拼接结果 | 差分 test 07_str -> 相同 |
@@ -38,19 +39,20 @@
 | V-006 | gate | 条款覆盖门 | 规范 20 条全被引用且无悬空条款号 | run-genesis.ps1 -> spec clauses 20 referenced 20 |
 | V-007 | gate | 判据独立性探针 | 实现与参考一起偏离规范时门必须红 | 把 05_loop 改成 1..9 -> seed=45 参考 agree 但规范门 RED |
 | V-008 | gate | 行终止符归一化条款 R-34 | 仅归一化 CRLF 到 LF 其它字节差异仍算红 | run-genesis.ps1 -> 01_hello 15 bytes exact |
+| V-009 | gate | 内置索引一致性门 | seedc.c 每个内置索引必须等于 codegen.tll 的 cg_getBuiltinIndex | run-genesis.ps1 -> checked 32 entries against 189 indices |
 | V-002 | gate | 负例门 | 每条越界程序非零退出且报错含 error: | run-genesis.ps1 -> negative 4 rejected 0 holes |
 | H-001 | doc | 火种契约与阶梯 | LADDER.md 在库且偏离表只减不增 | LADDER.md -> 文件在库 偏离表 3 条 |
 | H-002 | doc | G0 点火记录 | 记录含 10 例差分表与 4 例负例表 | EVIDENCE-G0.md -> 10 例差分表与 4 例负例表在库 |
 | H-003 | doc | 接手须知 | 新人照文档一条命令能复跑全部门禁 | HANDOFF.md -> 文件在库 含 3 条上手命令 |
 | H-004 | doc | 台账门禁 | 台账脚本 -Check 与 verify.ps1 全绿 | verify.ps1 -> ledger GREEN rules=6/6 |
+| L-101 | lang | 内置函数调用（LOAD_BUILTIN 与间接 CALL） | mod.fn(args) 编译为 逐参 PUSH + LOAD_BUILTIN 36 + CALL reg+100000 且输出与期望一致 | run-genesis.ps1 -> 12_builtin 21 bytes exact |
 | V-004 | gate | 证据锚点门 | 台账声明的 seedc.c sha256 前缀必须等于磁盘实际哈希 | verify.ps1 -> MATCH S-001 与磁盘一致 |
 
 ## 下一步队列（按序清）
 
 | id | 条目 | 判据（机器可判） | 动作 | 依赖 |
 |---|---|---|---|---|
-| L-101 | 内置函数调用（LOAD_BUILTIN 与间接 CALL） | arrays.length([1 2 3]) 输出 3 且与参考相同 | 按 compiler/builtin_symbols.tll 取编号 实现 LOAD_BUILTIN 36 与 reg+100000 间接 CALL | S-002 |
-| L-102 | 数组字面量与索引读写 | a=[10 20 30] 读 a[1]=20 且 a[1]=99 后读回 99 与参考相同 | MAKE_ARRAY 25 按 VM 反序弹栈 + INDEX_GET 28 与 INDEX_SET 29 | L-101 |
+| L-102 | 数组字面量与索引读写 | a=[10 20 30] 读 a[1]=20 且 a[1]=99 后读回 99 与参考相同 | MAKE_ARRAY 25 按 VM 反序弹栈 + INDEX_GET 28 与 INDEX_SET 29（builtin 前置 L-101 已清） | L-101 |
 | L-103 | map 字面量与键读写 | {name:"TLL" version:1} 读键正确且 m["year"]=2026 写键后读回 2026 | MAKE_MAP 26 键值对压栈顺序按 VM 先弹值再弹键 | L-101 |
 | L-104 | for-in 与 arrays.range | for x in [10 20] 输出两行且与参考相同 | 用索引与 length 展开成循环 不新增 opcode | L-101 L-102 |
 | L-105 | 字符串内置 | strings.length 与 charAt 与 substring 三例与参考相同 | 同 L-101 走内置调用 | L-101 |
