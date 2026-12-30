@@ -8,7 +8,9 @@
 
     pwsh -NoProfile -File scripts/verify-production-readiness.ps1
 
-当前裁决：**BLOCKED**（P0 阻断 17 条仍未过关、P1 8 条；已收口 3 条：WEB-001 / WEB-002 / WEB-008）。
+当前裁决：**BLOCKED**（P0 阻断 12 条仍未过关、P1 8 条；已收口 8 条：WEB-001 / 002 / 003 / 004 / 005 / 006 / 007 / 008）。
+
+> 2026-12-30：WEB-004 / WEB-005 / WEB-007 由 `tests/integration/http-cache` 挂上真实断言（ETag+Last-Modified+304、范围 206/416、逐请求访问日志与 `X-Request-Id`），`scripts/run-integration.ps1` 8 个套件全绿，据此升 E1。
 
 ---
 
