@@ -1,0 +1,14 @@
+// 赋值作条件（常见脚枪）
+fn main() -> int {
+    let x = 1
+    if x = 2 {
+        io.println("cond branch taken, x=" + convert.toString(x))
+    } else {
+        io.println("else branch, x=" + convert.toString(x))
+    }
+    while x = 5 {
+        io.println("while body once, x=" + convert.toString(x))
+        break
+    }
+    return 0
+}

@@ -1,0 +1,38 @@
+// 独立探针 5：相等性与身份
+
+fn makeC() {
+    let n = 0
+    fn inc() {
+        n = n + 1
+        return n
+    }
+    return inc
+}
+
+fn main() -> int {
+    let s1 = "abc"
+    let s2 = "ab" + "c"
+    io.println("str_eq = " + convert.toString(s1 == s2))
+    let a1 = [1, 2]
+    io.println("arr_self = " + convert.toString(a1 == a1))
+    let b1 = [9]
+    let b2 = b1
+    io.println("arr_alias = " + convert.toString(b1 == b2))
+    let m1 = {"k": 1}
+    io.println("map_self = " + convert.toString(m1 == m1))
+    let m2 = m1
+    io.println("map_alias = " + convert.toString(m1 == m2))
+    let f1 = makeC()
+    io.println("fn_self = " + convert.toString(f1 == f1))
+    io.println("null_eq = " + convert.toString(null == null))
+    io.println("int_float_eq = " + convert.toString(1 == 1.0))
+    io.println("int_str_eq = " + convert.toString(1 == "1"))
+    io.println("null_0_eq = " + convert.toString(null == 0))
+    // 结构比较的官方建议是否可行
+    let x1 = {"a": 1, "b": 2}
+    let x2 = {"b": 2, "a": 1}
+    io.println("jsonA = " + json.stringify(x1))
+    io.println("jsonB = " + json.stringify(x2))
+    io.println("json_eq = " + convert.toString(json.stringify(x1) == json.stringify(x2)))
+    return 0
+}

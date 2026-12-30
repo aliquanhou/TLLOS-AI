@@ -1,0 +1,3 @@
+// 无 main 的顶层语句程序（MODULE.md 说"什么也不做"）
+let topLevel = "ran"
+io.println("top-level executed: " + topLevel)

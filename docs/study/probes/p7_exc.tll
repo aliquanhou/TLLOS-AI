@@ -1,0 +1,72 @@
+// 独立探针 7：异常语义（按实际语法 catch e）
+
+fn thrower(mode) {
+    if mode == 1 {
+        throw "plain string"
+    }
+    if mode == 2 {
+        throw {"code": 42, "msg": "structured"}
+    }
+    if mode == 3 {
+        throw 99
+    }
+    return "no throw"
+}
+
+fn withFinally() {
+    let order = []
+    try {
+        arrays.push(order, "try")
+        return order
+    } finally {
+        arrays.push(order, "finally")
+    }
+}
+
+fn catchTyped() {
+    try {
+        thrower(2)
+        return "unreachable"
+    } catch e {
+        return "code=" + convert.toString(e.code) + " msg=" + e.msg + " type=" + convert.typeOf(e)
+    }
+}
+
+fn rethrowPath() {
+    let log = []
+    try {
+        try {
+            throw "inner"
+        } catch e {
+            arrays.push(log, "caught:" + e)
+            throw "outer"
+        } finally {
+            arrays.push(log, "inner-finally")
+        }
+    } catch e2 {
+        arrays.push(log, "outer:" + e2)
+    }
+    return json.stringify(log)
+}
+
+fn main() -> int {
+    let c = ""
+    try {
+        thrower(1)
+        c = "NOT THROWN"
+    } catch e {
+        c = "caught string=" + e
+    }
+    io.println("T1 " + c)
+    io.println("T2 " + catchTyped())
+    try {
+        thrower(3)
+    } catch e {
+        io.println("T3 caught int=" + convert.toString(e) + " type=" + convert.typeOf(e))
+    }
+    io.println("T4 finally_order=" + json.stringify(withFinally()))
+    io.println("T5 nested=" + rethrowPath())
+    thrower(1)
+    io.println("T6 unreachable")
+    return 0
+}
