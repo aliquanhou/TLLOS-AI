@@ -161,7 +161,7 @@ static void tokenize(const char *src) {
         }
         {
             char one[2] = { *p, 0 };
-            if (strchr("+-*/%(){}<>=!.,:;", *p)) {
+            if (strchr("+-*/%(){}<>=!.,:;[]", *p)) {
                 tok_push(T_PUNCT, one, 0, line);
                 p++;
                 continue;
@@ -214,6 +214,7 @@ enum {
     OP_AND = 15, OP_OR = 16, OP_NOT = 17, OP_NEG = 18,
     OP_JMP = 19, OP_JMP_IF_FALSE = 20, OP_CALL = 21, OP_RET = 22,
     OP_PRINT = 23, OP_PRINTLN = 24, OP_CONCAT = 35, OP_PUSH = 34,
+    OP_MAKE_ARRAY = 25, OP_INDEX_GET = 28, OP_INDEX_SET = 29,
     OP_LOAD_BUILTIN = 36,
     OP_HALT = 32
 };
@@ -425,9 +426,29 @@ static int gen_builtin_call(int idx) {
     return dst;
 }
 
-/* primary: literal, variable, call, builtin call, parenthesised expression */
+/* primary: literal, variable, call, builtin call, array literal, parenthesised */
 static int parse_primary(void) {
     Tok *t = peek();
+
+    if (is_punct("[")) {
+        /* [e1, e2, ...] : evaluate in source order and PUSH each; MAKE_ARRAY pops
+           in reverse and unshifts, so source order comes out as index order. */
+        advance();
+        int count = 0;
+        if (!is_punct("]")) {
+            for (;;) {
+                int r = parse_expr();
+                fn_push_instr(OP_PUSH, r, 0, 0, 1);
+                count++;
+                if (is_punct(",")) { advance(); continue; }
+                break;
+            }
+        }
+        expect_punct("]");
+        int dst = newreg();
+        fn_push_instr(OP_MAKE_ARRAY, dst, count, 0, 2);
+        return dst;
+    }
 
     if (t->kind == T_INT) {
         int idx = const_add(C_INT, t->ival, NULL);
@@ -505,6 +526,21 @@ static int parse_primary(void) {
     return 0;
 }
 
+/* postfix: base[i] -> INDEX_GET(dst, base, index); chains so a[i][j] works once
+   the inner value is itself an array. */
+static int parse_postfix(void) {
+    int base = parse_primary();
+    while (is_punct("[")) {
+        advance();
+        int idx = parse_expr();
+        expect_punct("]");
+        int dst = newreg();
+        fn_push_instr(OP_INDEX_GET, dst, base, idx, 3);
+        base = dst;
+    }
+    return base;
+}
+
 static int parse_unary(void) {
     if (is_punct("-")) {
         advance();
@@ -520,7 +556,7 @@ static int parse_unary(void) {
         fn_push_instr(OP_NOT, r, a, 0, 2);
         return r;
     }
-    return parse_primary();
+    return parse_postfix();
 }
 
 /* one binary level: kind_of_operator -> emit op r1 = r2 OP r3 */
@@ -572,6 +608,27 @@ static int parse_binary_level(int level) {
 }
 
 static int parse_expr(void) { return parse_binary_level(0); }
+
+/* Called when the current token is an identifier and the next one is '['.
+   Returns 1 only if the matching ']' is immediately followed by '=', i.e. the
+   statement is `name[...] = value`. Scanning instead of committing keeps
+   `name[i]` usable as an ordinary expression elsewhere. */
+static int index_assign_ahead(void) {
+    int depth = 0;
+    for (int k = 1; ; k++) {
+        Tok *t = peek_at(k);
+        if (t->kind == T_EOF) return 0;
+        if (t->kind != T_PUNCT) continue;
+        if (!strcmp(t->text, "[") || !strcmp(t->text, "(")) depth++;
+        else if (!strcmp(t->text, "]") || !strcmp(t->text, ")")) {
+            depth--;
+            if (depth == 0) {
+                Tok *n = peek_at(k + 1);
+                return n->kind == T_PUNCT && !strcmp(n->text, "=");
+            }
+        }
+    }
+}
 
 static void parse_stmt(void) {
     if (is_id("let")) {
@@ -635,10 +692,31 @@ static void parse_stmt(void) {
         return;
     }
     if (is_id("fn")) die("nested functions are outside TLL-0");
+    if (is_id("for")) die("'for' loops are outside TLL-0 (not in the subset yet)");
+    if (is_id("from") || is_id("import")) die("imports are outside TLL-0 (single-module programs only)");
+
+    /* indexed assignment:  name[i] = value */
+    if (peek()->kind == T_ID && peek_at(1)->kind == T_PUNCT &&
+        !strcmp(peek_at(1)->text, "[") && index_assign_ahead()) {
+        char name[128];
+        snprintf(name, sizeof(name), "%s", peek()->text);
+        int slot = find_var(name);
+        if (slot < 0) die("assignment to undefined variable '%s'", name);
+        advance();                                  /* name */
+        advance();                                  /* [    */
+        int idxr = parse_expr();
+        expect_punct("]");
+        expect_punct("=");
+        int val = parse_expr();
+        int obj = newreg();
+        fn_push_instr(OP_LOAD_VAR, obj, slot, 0, 2);
+        fn_push_instr(OP_INDEX_SET, obj, idxr, val, 3);   /* INDEX_SET a=obj b=idx c=value */
+        if (is_punct(";")) advance();
+        return;
+    }
 
     /* assignment to an existing local:  name = expr */
-    if (peek()->kind == T_ID && peek_at(1)->kind == T_PUNCT && !strcmp(peek_at(1)->text, "=")) {
-        char name[128];
+    if (peek()->kind == T_ID && peek_at(1)->kind == T_PUNCT && !strcmp(peek_at(1)->text, "=")) {        char name[128];
         snprintf(name, sizeof(name), "%s", peek()->text);
         int slot = find_var(name);
         if (slot < 0) die("assignment to undefined variable '%s'", name);

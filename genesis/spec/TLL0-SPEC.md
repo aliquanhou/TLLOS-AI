@@ -51,6 +51,9 @@ TLL-0 是刻意做小的子集。**子集之外的语法必须被拒绝**，不�
 | R-42 | `convert.toInt(string)` 解析十进制整数字符串，结果可参与算术 | `convert.toInt("42") + 1` 得 43 | 12_builtin |
 | R-43 | `strings.length` 返回字符数；`strings.toUpper` 只保证 ASCII 大写映射 | `strings.length("hello")` 得 5，`strings.toUpper("abc")` 得 `ABC` | 12_builtin |
 | R-44 | 整数值的 float 打印为带 `.0` 的十进制（本节只保证这一种浮点形态，其它浮点格式不在本规范范围内） | `7.0` / `3.0` / `9.0` 逐字节相等 | 12_builtin |
+| R-45 | 数组字面量 `[e1, e2, ...]`：元素从左到右求值，索引自 0 起；`[]` 是空数组 | 13_arrays 输出逐字节等于期望 | 13_arrays |
+| R-46 | 索引读 `a[i]` 与索引写 `a[i] = v`，`i` 为整数；**越界行为不在本规范范围内**，不得据此写程序 | `a[1]` 写 99 后读回 99，`a[0] + a[2]` 得 40 | 13_arrays |
+| R-47 | `arrays.length(a)` 返回元素数；`arrays.get(a, i)` 等价于 `a[i]`；`arrays.push(a, v)` 追加到尾部并使其长度 +1 | 长度 3→4，`get(a,1)` 得 20 | 13_arrays |
 
 ## 3. 编译期错误契约
 
