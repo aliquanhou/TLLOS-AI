@@ -12,3 +12,8 @@
 # the LF copy happened to run, which is luck, not a contract.
 *.bat text eol=crlf
 *.cmd text eol=crlf
+
+# genesis/ evidence records sha256 of seedc.c and of bytecode artifacts. A CRLF
+# checkout would silently change those hashes on another machine, so this tree
+# is pinned to LF regardless of core.autocrlf.
+genesis/** text eol=lf

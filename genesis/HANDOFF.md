@@ -25,6 +25,15 @@ pwsh -NoProfile -File genesis\verify.ps1
 
 看到 `=== VERIFY: GREEN ===` 才算环境正常。红了就先修环境，别改代码。
 
+`verify.ps1` 四道门，任何一道红都停：
+
+| 门 | 查什么 | 红了说明 |
+|---|---|---|
+| ledger | 台账字段合规、视图没被手改 | 有人绕开 `register.csv` 改文档 |
+| anchors | 台账里声明的 `seedc.c` 哈希能在磁盘上复算出来 | 改了种子却没更新证据 |
+| dual gate | 差分（种子 vs 参考编译器）+ 负例（越界必须被拒） | 语义变了或门上有洞 |
+| determinism | 同源码两次编译字节相同 | 生成顺序不稳定 |
+
 只跑台账：`pwsh -NoProfile -File genesis\scripts\ledger.ps1 -Check`
 重建台账视图：`pwsh -NoProfile -File genesis\scripts\ledger.ps1 -Build`
 
@@ -95,3 +104,5 @@ pwsh -NoProfile -File genesis\verify.ps1
 ## 7. 目录外纪律
 
 本工程只在 `D:\TLLOS-AI` 内读写。构建时把 `TMP`/`TEMP` 指向 `D:\TLLOS-AI\.tmp`，避免临时文件落到目录外。
+
+另有一条换行纪律：`.gitattributes` 把 `genesis/**` 钉成 `eol=lf`。因为台账记录的是 `seedc.c` 的 sha256，若别的机器以 CRLF 检出，哈希会变、anchors 门会假红。改文件时保持 LF，别用会偷偷转 CRLF 的编辑器。

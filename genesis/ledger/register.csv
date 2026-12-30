@@ -1,5 +1,5 @@
 id,area,item,status,criterion,evidence,next_action,depends_on,doc
-S-001,seed,种子单文件可编译,DONE,gcc -std=c99 -O2 -Wall -Wextra 零错误零警告,run-genesis.ps1 -> seedc.exe 80410 bytes,任何新特性仍在同一文件内实现并保持零警告,-,genesis/seedc.c
+S-001,seed,种子单文件可编译,DONE,gcc -std=c99 -O2 -Wall -Wextra 零错误零警告,run-genesis.ps1 -> seed 80410 bytes; seedc.c sha256 B7A1B70C90FCD2AD,任何新特性仍在同一文件内实现并保持零警告,-,genesis/seedc.c
 S-002,seed,入口跳板与退出码契约,DONE,return 7 的程序进程退出码为 7,差分 test 02_exit7 -> seed[exit=7] ref[exit=7],契约变更须同步 host/c/vm.c 注释与 LADDER 入口段,-,seedc.c emit_entry_wrapper
 S-003,seed,常量池去重与 JSON 转义,DONE,含 制表 引号 反斜杠 空串 的程序常量逐字节等于参考,差分 test 10_escapes -> PASS,新增常量类型必须补转义用例,-,seedc.c json_string
 S-004,seed,产物确定性,DONE,同一源码两次编译的字节码 SHA256 相同,det_a/det_b -> DA9E21C0 相同,把该比对并入 verify.ps1 常驻,S-001,.build/genesis
@@ -16,7 +16,7 @@ V-002,gate,负例门,DONE,每条越界程序非零退出且报错含 error:,run-
 H-001,doc,火种契约与阶梯,DONE,LADDER.md 在库且偏离表只减不增,LADDER.md -> 文件在库 偏离表 3 条,G1 完成时更新阶梯状态列,V-001,genesis/LADDER.md
 H-002,doc,G0 点火记录,DONE,记录含 10 例差分表与 4 例负例表,EVIDENCE-G0.md -> 10 例差分表与 4 例负例表在库,每级完成补一份同级记录,-,genesis/EVIDENCE-G0.md
 H-003,doc,接手须知,DONE,新人照文档一条命令能复跑全部门禁,HANDOFF.md -> 文件在库 含 3 条上手命令,命令变更时同提交更新,-,genesis/HANDOFF.md
-H-004,doc,台账门禁,DONE,台账脚本 -Check 与 verify.ps1 全绿,ledger -Check -> rows=34 DONE=18 OPEN=12 BLOCKED=1 PLANNED=3 rules=6/6,任何台账改动必须同提交通过 -Check,-,genesis/scripts/ledger.ps1
+H-004,doc,台账门禁,DONE,台账脚本 -Check 与 verify.ps1 全绿,verify.ps1 -> ledger GREEN rules=6/6,任何台账改动必须同提交通过 -Check,-,genesis/scripts/ledger.ps1
 L-101,lang,内置函数调用（LOAD_BUILTIN 与间接 CALL）,OPEN,arrays.length([1 2 3]) 输出 3 且与参考相同,无,按 compiler/builtin_symbols.tll 取编号 实现 LOAD_BUILTIN 36 与 reg+100000 间接 CALL,S-002,spec/OPCODES.md 36
 L-102,lang,数组字面量与索引读写,OPEN,a=[10 20 30] 读 a[1]=20 且 a[1]=99 后读回 99 与参考相同,无,MAKE_ARRAY 25 按 VM 反序弹栈 + INDEX_GET 28 与 INDEX_SET 29,L-101,spec/OPCODES.md 25
 L-103,lang,map 字面量与键读写,OPEN,{name:"TLL" version:1} 读键正确且 m["year"]=2026 写键后读回 2026,无,MAKE_MAP 26 键值对压栈顺序按 VM 先弹值再弹键,L-101,spec/OPCODES.md 26
@@ -28,6 +28,7 @@ L-108,lang,from/import 多文件,OPEN,两模块 import 后跨文件调用结果�
 L-109,lang,闭包与一等函数,OPEN,makeCounter 连续调用输出 1 2 3 与参考相同,无,CLOSURE 42 与 GET_UPVALUE 43 与 SET_UPVALUE 44 与 BOX_LOCAL 45,L-102,tests/scope/scope_05_closure.tll
 L-110,lang,块级作用域与遮蔽,OPEN,if 内 let x 不影响外层同名 x 且与参考相同,无,引入作用域栈替换每函数平表,L-003,seedc.c add_var
 L-111,lang,逻辑与或短路,OPEN,左操作数为假时右操作数不被求值且副作用可观测,无,改跳转展开 不再用 15 与 16 号操作码,L-103,spec/OPCODES.md 15
+V-004,gate,证据锚点门,DONE,台账声明的 seedc.c sha256 前缀必须等于磁盘实际哈希,verify.ps1 -> MATCH S-001 与磁盘一致,新证据类型同时加入锚点解析,-,genesis/verify.ps1
 V-003,gate,语料扩到 20 正例与 5 负例,OPEN,differential 大于等于 20 且 negative 大于等于 5 全绿,无,每完成一条 L-10x 同提交加例,L-101,genesis/tests
 P-001,platform,Linux 与 macOS 复跑,BLOCKED,三平台 verify.ps1 全绿,无,在 Linux 与 macOS 各跑一次并贴输出,V-001,blocker 本机只有 Windows
 G-201,build,stage1 自举不动点,PLANNED,stage2 与 stage1 字节相同,无,待语言面能力齐备,L-108 L-109 L-107,genesis/LADDER.md 阶梯

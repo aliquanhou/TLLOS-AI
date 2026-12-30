@@ -7,8 +7,8 @@
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 34 |
-| 已完成（DONE） | 18 |
+| 登记总数 | 35 |
+| 已完成（DONE） | 19 |
 | 待做（OPEN） | 12 |
 | 阻塞（BLOCKED） | 1 |
 | 未开工（PLANNED） | 3 |
@@ -19,7 +19,7 @@
 
 | id | 域 | 条目 | 判据 | 证据 |
 |---|---|---|---|---|
-| S-001 | seed | 种子单文件可编译 | gcc -std=c99 -O2 -Wall -Wextra 零错误零警告 | run-genesis.ps1 -> seedc.exe 80410 bytes |
+| S-001 | seed | 种子单文件可编译 | gcc -std=c99 -O2 -Wall -Wextra 零错误零警告 | run-genesis.ps1 -> seed 80410 bytes; seedc.c sha256 B7A1B70C90FCD2AD |
 | S-002 | seed | 入口跳板与退出码契约 | return 7 的程序进程退出码为 7 | 差分 test 02_exit7 -> seed[exit=7] ref[exit=7] |
 | S-003 | seed | 常量池去重与 JSON 转义 | 含 制表 引号 反斜杠 空串 的程序常量逐字节等于参考 | 差分 test 10_escapes -> PASS |
 | S-004 | seed | 产物确定性 | 同一源码两次编译的字节码 SHA256 相同 | det_a/det_b -> DA9E21C0 相同 |
@@ -36,7 +36,8 @@
 | H-001 | doc | 火种契约与阶梯 | LADDER.md 在库且偏离表只减不增 | LADDER.md -> 文件在库 偏离表 3 条 |
 | H-002 | doc | G0 点火记录 | 记录含 10 例差分表与 4 例负例表 | EVIDENCE-G0.md -> 10 例差分表与 4 例负例表在库 |
 | H-003 | doc | 接手须知 | 新人照文档一条命令能复跑全部门禁 | HANDOFF.md -> 文件在库 含 3 条上手命令 |
-| H-004 | doc | 台账门禁 | 台账脚本 -Check 与 verify.ps1 全绿 | ledger -Check -> rows=34 DONE=18 OPEN=12 BLOCKED=1 PLANNED=3 rules=6/6 |
+| H-004 | doc | 台账门禁 | 台账脚本 -Check 与 verify.ps1 全绿 | verify.ps1 -> ledger GREEN rules=6/6 |
+| V-004 | gate | 证据锚点门 | 台账声明的 seedc.c sha256 前缀必须等于磁盘实际哈希 | verify.ps1 -> MATCH S-001 与磁盘一致 |
 
 ## 下一步队列（按序清）
 

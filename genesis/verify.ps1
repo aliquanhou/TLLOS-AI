@@ -4,8 +4,9 @@
 #
 # Gates, in this order:
 #   1. ledger    - register.csv is well formed and LEDGER.md was not hand-edited
-#   2. dual gate - differential (seed vs reference compiler) + negative (must be rejected)
-#   3. determinism - the seed compiles the same source to the same bytes twice
+#   2. anchors    - hashes the ledger claims can be re-derived from the source on disk
+#   3. dual gate - differential (seed vs reference compiler) + negative (must be rejected)
+#   4. determinism - the seed compiles the same source to the same bytes twice
 #
 # Exit: 0 all green, 1 a gate failed, 2 the C toolchain is missing.
 #
@@ -42,8 +43,47 @@ if ($ledgerCode -eq 0) {
     $summary.Add('ledger          RED')
 }
 
-# --------------------------------------------------------------- 2. dual gate
-Section 2 'differential + negative'
+# ------------------------------------------------------- 2. evidence anchors
+# A ledger is only worth something if its recorded facts can be re-derived right
+# now. Today the only machine-checkable anchor is the seed source hash: whatever
+# sha256 prefix a DONE row claims for seedc.c must be the hash on disk.
+Section 2 'evidence anchors'
+$anchor = 'SKIP'
+$csv = Join-Path $Genesis 'ledger/register.csv'
+$seedSrc = Join-Path $Genesis 'seedc.c'
+if ((Test-Path $csv) -and (Test-Path $seedSrc)) {
+    $claimed = @()
+    foreach ($r in Import-Csv $csv) {
+        if ($r.status -ne 'DONE') { continue }
+        foreach ($m in [regex]::Matches([string]$r.evidence, 'seedc\.c sha256 ([0-9A-Fa-f]{8,64})')) {
+            $claimed += [pscustomobject]@{ id = $r.id; hash = $m.Groups[1].Value.ToUpper() }
+        }
+    }
+    $actual = (Get-FileHash $seedSrc -Algorithm SHA256).Hash
+    if ($claimed.Count -eq 0) {
+        Write-Host '  no row claims a seedc.c hash - nothing to re-derive'
+    }
+    $bad = 0
+    foreach ($c in $claimed) {
+        if ($actual.StartsWith($c.hash)) {
+            Write-Host ("  MATCH  {0}  {1}... == on-disk seedc.c" -f $c.id, $c.hash.Substring(0, [Math]::Min(16, $c.hash.Length)))
+        } else {
+            $bad++
+            Write-Host ("  DRIFT  {0}  ledger {1} vs disk {2}" -f $c.id, $c.hash, $actual.Substring(0, 16))
+        }
+    }
+    if ($bad -gt 0) {
+        $fail.Add("anchors - $bad ledger hash(es) no longer match the source on disk (the seed changed without re-recording evidence)")
+        $anchor = 'RED'
+    } else { $anchor = 'GREEN' }
+} else {
+    Write-Host '  register.csv or seedc.c missing'
+    $anchor = 'SKIP'
+}
+$summary.Add("anchors         $anchor")
+
+# --------------------------------------------------------------- 3. dual gate
+Section 3 'differential + negative'
 & pwsh -NoProfile -File (Join-Path $Genesis 'run-genesis.ps1')
 $genCode = $LASTEXITCODE
 if ($genCode -eq 0) {
@@ -56,8 +96,8 @@ if ($genCode -eq 0) {
     $summary.Add('dual gate       RED')
 }
 
-# ------------------------------------------------------------ 3. determinism
-Section 3 'determinism'
+# ------------------------------------------------------------ 4. determinism
+Section 4 'determinism'
 $seedc = Join-Path $Genesis 'seedc.exe'
 $vm = Join-Path $Repo 'host/c/tllvm.exe'
 $det = 'SKIP'
@@ -98,5 +138,5 @@ if ($fail.Count -gt 0) {
     foreach ($f in $fail) { Write-Host "  - $f" }
     exit 1
 }
-Write-Host '=== VERIFY: GREEN === ledger + differential + negative + determinism'
+Write-Host '=== VERIFY: GREEN === ledger + anchors + differential + negative + determinism'
 exit 0
