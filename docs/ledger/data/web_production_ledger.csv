@@ -10,7 +10,7 @@
 "WEB-009","B 会话与表单","urlencoded 表单体解析","POST 三字段 → 三键值正确；同名键取首个；非 ASCII 与加号正确","—","E1","P0","M1","tests/integration/http-session","v0.2.3-dev","2026-12-30"
 "WEB-010","B 会话与表单","Cookie 读写","Set-Cookie 支持 Path/HttpOnly/SameSite；Cookie 请求头解析为 map，重复名取首个","—","E1","P0","M1","tests/integration/http-session","v0.2.3-dev","2026-12-30"
 "WEB-011","B 会话与表单","Session 存储与签名","会话 ID 不可预测；HMAC 签名防篡改；过期清理；进程重启后会话可恢复（文件后端）","WEB-010","E1","P0","M1","tests/integration/http-session-store","v0.2.3-dev","2026-12-30"
-"WEB-012","B 会话与表单","CSRF 令牌","令牌绑定会话；缺失或不匹配 → 403；合法令牌放行","WEB-011","E0","P0","M1","—","v0.2.3-dev","2026-12-30"
+"WEB-012","B 会话与表单","CSRF 令牌","令牌 = HMAC(store key, \"csrf:\"+会话 id)；缺失或不匹配 → 403（同一文案），合法令牌放行；跨会话令牌必须被拒","WEB-011","E1","P0","M1","`tests/integration/http-csrf`（9 断言：缺失/伪造/跨会话一律 403、头与 _csrf 字段均可、令牌同会话内可复用、无会话即使有令牌也 403）+ `stdlib/session.tll` session_csrfToken/session_checkCsrf（hmac.verify 常量时间）,"v0.2.3-dev","2026-12-30"
 "WEB-013","C 二进制","bytes 类型（NUL 安全）","读写含 0x00 的字节序列、length 正确、可切分与拼接；与 string 显式互转","—","E0","P0","M2","HTTP-015","v0.2.3-dev","2026-12-30"
 "WEB-014","C 二进制","multipart/form-data 解析","1 文件 + 2 字段的文件名/类型/内容正确；超上限 → 413","WEB-013","E0","P0","M2","HTTP-017","v0.2.3-dev","2026-12-30"
 "WEB-015","C 二进制","二进制响应（动态生成）","动态生成 PNG/PDF 浏览器可正确接收：Content-Type 正确、字节完整、长度一致","WEB-013","E0","P0","M2","HTTP-015","v0.2.3-dev","2026-12-30"

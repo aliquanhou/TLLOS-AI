@@ -1,26 +1,26 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `35d961d`。
+> 源提交 `a2a89f5`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 85 |
-| 未关闭 | 34 |
-| 未关闭·去重后 | 25 |
-| P0（挡住对外可用） | 14 |
-| P0·去重后 | 5 |
+| 未关闭 | 33 |
+| 未关闭·去重后 | 24 |
+| P0（挡住对外可用） | 13 |
+| P0·去重后 | 4 |
 | P1（能跑但不够生产） | 18 |
 | P2（体验与生态） | 2 |
-| 已关闭（E1） | 51 |
+| 已关闭（E1） | 52 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
 去重规则：同一件事在语言台账与 web 台账各记一次时，`docs/gaps/aliases.csv` 指定唯一主条目；带 `≈` 的行是被主条目覆盖的重复登记，只用于追溯，不计入"去重后"。
 
-## P0 · 挡住"能对外用" (14)
+## P0 · 挡住"能对外用" (13)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -34,7 +34,6 @@
 | HTTP-019 | language | TLS / HTTPS 终止 ≈ WEB-024 | 只能跑在反向代理后；直连即明文 | 明确"仅支持反代终止 TLS"并写入部署文档，或接 TLS 库 | ledger:language |
 | HTTP-020 | language | 响应压缩（gzip/deflate） ≈ WEB-025 | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） | ledger:language |
 | HTTP-022 | language | 动态响应体上限 256 MiB ≈ WEB-018 | 动态生成 >256 MiB 直接 500，且大响应全量在内存 | 动态响应改分块写（依赖 HTTP-007 chunked） | ledger:language |
-| WEB-012 | web | CSRF 令牌 | 令牌绑定会话；缺失或不匹配 → 403；合法令牌放行 | M1 | ledger:web |
 | WEB-013 | web | bytes 类型（NUL 安全） | 读写含 0x00 的字节序列、length 正确、可切分与拼接；与 string 显式互转 | M2 | ledger:web |
 | WEB-014 | web | multipart/form-data 解析 | 1 文件 + 2 字段的文件名/类型/内容正确；超上限 → 413 | M2 | ledger:web |
 | WEB-015 | web | 二进制响应（动态生成） | 动态生成 PNG/PDF 浏览器可正确接收：Content-Type 正确、字节完整、长度一致 | M2 | ledger:web |
@@ -69,7 +68,7 @@
 | AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
 | TOOL-004 | toolchain | 断点 / 单步 / 栈回溯 | 能在一个 .tll 上断点，异常时打印完整 TLL 栈帧 | 设计最小 CLI 调试器或 DAP | manual |
 
-## 已关闭 · E1（有可失败的门禁） (51)
+## 已关闭 · E1（有可失败的门禁） (52)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -113,6 +112,7 @@
 | WEB-009 | web | urlencoded 表单体解析 | POST 三字段 → 三键值正确；同名键取首个；非 ASCII 与加号正确 | M1 | ledger:web |
 | WEB-010 | web | Cookie 读写 | Set-Cookie 支持 Path/HttpOnly/SameSite；Cookie 请求头解析为 map，重复名取首个 | M1 | ledger:web |
 | WEB-011 | web | Session 存储与签名 | 会话 ID 不可预测；HMAC 签名防篡改；过期清理；进程重启后会话可恢复（文件后端） | M1 | ledger:web |
+| WEB-012 | web | CSRF 令牌 | 令牌 = HMAC(store key, \csrf:\"+会话 id)；缺失或不匹配 → 403（同一文案），合法令牌放行；跨会话令牌必须被拒" | M1 | ledger:web |
 | WEB-016 | web | handler 并发执行 | 同轮相对串行模式的加速比 ≥ 1.5×（8 并发 × 每 handler 100 ms）；100 并发零 5xx | M3 | ledger:web |
 | WEB-017 | web | 读超时（防 Slowloris） | 半开连接在 TLL_HTTP_READ_TIMEOUT_MS（默认 15000 ms，下限 100 ms）内被关闭且不发字节；部分头部后超时回 408；worker 占用被该超时封… | M3 | ledger:web |
 | WEB-018 | web | 请求体/上传上限可配 | 上限来自 TLL_HTTP_MAX_BODY_BYTES（默认 1 MiB）而非编译常量；超限 → 413 且不读 body | M3 | ledger:web |

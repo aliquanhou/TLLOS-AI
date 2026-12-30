@@ -68,7 +68,7 @@
 | WEB-009 | urlencoded 表单体解析 | POST 三字段 → 三键值正确；同名键取首个；非 ASCII 与加号正确 | — | E1 | P0 | M1 | `tests/integration/http-session`：三字段键值逐项断言 + 同名键取首个 + `+`/`%XX` 解码 |
 | WEB-010 | Cookie 读写 | `Set-Cookie` 支持 Path/HttpOnly/SameSite；`Cookie` 头解析为 map，重复名取首个 | — | E1 | P0 | M1 | `tests/integration/http-session`：两条 `Set-Cookie` 分行断言 + `Cookie` 头同名取首个 |
 | WEB-011 | Session 存储与签名 | 会话 ID 不可预测；HMAC 签名防篡改；过期清理；进程重启后会话可恢复（文件后端） | WEB-010 | E1 | P0 | M1 | `tests/integration/http-session-store`：5 次登录 256-bit id 无重复/无前缀；改 1 个 hex 字符的签名与 id 均 401；另一把 key 的合法形状 cookie 401；过期 401 且文件被删；sweep 删 2 条；重启后同一 cookie 仍 200 |
-| WEB-012 | CSRF 令牌 | 令牌绑定会话；缺失或不匹配 → 403；合法令牌放行 | WEB-011 | E0 | P0 | M1 | — |
+| WEB-012 | CSRF 令牌 | 令牌 = HMAC(store key, `"csrf:`"+会话 id)；缺失或不匹配 → 403（同一文案），合法令牌放行；跨会话令牌必须被拒 | WEB-011 | E1 | P0 | M1 | `tests/integration/http-csrf`（9 断言）+ `stdlib/session.tll` session_csrfToken/session_checkCsrf（hmac.verify 常量时间） |
 
 ### C 二进制（M2，全部 P0）
 

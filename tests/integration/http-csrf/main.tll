@@ -1,0 +1,64 @@
+// WEB-012 fixture: a CSRF token that is bound to the session.
+//
+// Start: tllvm main.tllbc <addr>   (working directory = this folder, so the
+// session files land in ./sessions like the session-store fixture)
+//
+//   POST /login     -> 200 JSON {ok:true, token:<csrf>} + Set-Cookie sid=<id>.<sig>
+//   GET  /token     -> 200 JSON {token:<csrf or "">}
+//   POST /admin     -> 200 "admin ok" when the token verifies, 403 otherwise
+//   POST /other     -> 200, same session, proves the token is not one-shot
+//
+// The handler never looks at the token itself: session_checkCsrf owns the rule,
+// httpd_csrfReject owns the refusal, so the fixture cannot invent a third policy.
+
+from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_post, httpd_listen, httpd_json, httpd_text, httpd_formValue, httpd_csrfReject
+from "../../../stdlib/session" import session_newStore, session_create, session_load, session_attach, session_csrfToken, session_checkCsrf
+
+let SESSION_KEY = "tllos-csrf-test-key-0123456789abcdef"
+
+fn store() -> map {
+    return session_newStore({ dir: "sessions", key: SESSION_KEY, ttl: 3600, cookie: "sid" })
+}
+
+fn login(req: map) -> map {
+    let user = httpd_formValue(req, "user")
+    if user == "" {
+        user = "anonymous"
+    }
+    let s = store()
+    let sess = session_create(s, { user: user })
+    let resp = httpd_json({ ok: true, token: session_csrfToken(s, sess) }, 200)
+    session_attach(s, resp, sess)
+    return resp
+}
+
+fn token(req: map) -> map {
+    let s = store()
+    let sess = session_load(s, req)
+    if sess == null {
+        return httpd_json({ token: "" }, 200)
+    }
+    return httpd_json({ token: session_csrfToken(s, sess) }, 200)
+}
+
+fn guard(req: map) -> map {
+    let s = store()
+    let sess = session_load(s, req)
+    if session_checkCsrf(s, req, sess) != true {
+        return httpd_csrfReject()
+    }
+    return httpd_text("admin ok", 200)
+}
+
+fn main() {
+    let args = process.argv
+    let addr = convert.toString(arrays.get(args, 2))
+    let router = httpd_newRouter()
+    httpd_post(router, "/login", login)
+    httpd_get(router, "/token", token)
+    httpd_post(router, "/admin", guard)
+    httpd_post(router, "/other", guard)
+    httpd_listen(router, addr)
+}
+
+main()
