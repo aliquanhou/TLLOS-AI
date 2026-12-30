@@ -1,0 +1,124 @@
+# 缺口登记表（GAPS）
+
+> 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
+> 源提交 `d3c4dfa`。
+
+## 总览
+
+| 项 | 数量 |
+|---|---|
+| 登记总数 | 76 |
+| 未关闭 | 48 |
+| P0（挡住对外可用） | 28 |
+| P1（能跑但不够生产） | 18 |
+| P2（体验与生态） | 2 |
+| 已关闭（E1） | 28 |
+
+严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
+
+## P0 · 挡住"能对外用" (28)
+
+| id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
+|---|---|---|---|---|---|
+| CORE-005 | language | 类型检查器 | 数量随编译单元变化（自举自编译 1075 处、单个 HTTP fixture 69 处），全部不推断即跳过，等于没有类型系统 | 未推断站点必须可枚举、可按文件白名单豁免 | ledger:language |
+| HTTP-007 | language | chunked 传输编码 | 无 chunked 即无法接大流量代理 | 实现或明确不支持 | ledger:language |
+| HTTP-008 | language | 连接超时 / 每连接生命周期控制 | 慢连接会占线程 | 先加读超时 | ledger:language |
+| HTTP-009 | language | `ETag` / `HEAD` 响应体抑制 / 缓存头 | 静态资源每次都全量传 | 静态服务补 `HEAD` 抑制 | ledger:language |
+| HTTP-010 | language | handler 并发执行 | `WORKER_POOL_SIZE = 8`，但每次 `tll_vm_invoke` 都包在全局 `g_vm_lock`，有效并发度 = 1；一个慢 handler 阻塞全部请求 | 分区锁（读写分离/按会话）或每 worker 独立 VM | ledger:language |
+| HTTP-014 | language | 条件请求与 Range（`ETag`/304/206） | 无 304 即每次全量重传；无 206 即断点续传/视频拖动不可用 | 静态服务按 mtime 生成 `Last-Modified`/`ETag`，再实现单段 `Range` | ledger:language |
+| HTTP-015 | language | 二进制安全 body（NUL 字节） | multipart 上传、图片/PDF/zip 动态生成、二进制下载全部做不了（静态文件例外，走 `file_path`） | 引入 bytes 类型（长度+指针）或 base64 通道由宿主解码 | ledger:language |
+| HTTP-016 | language | Cookie / Session | 无登录态，无 `$_SESSION` 等价；用户态只能靠 query 或自定义头 | `stdlib/cookie.tll` + `stdlib/session.tll`（内存/文件后端，HMAC 签名） | ledger:language |
+| HTTP-017 | language | 请求体表单解析（urlencoded / multipart） | `$_POST` 等价能力缺失，标准 HTML 表单提交后要手写解析 | `httpd_formParam` 解析 `application/x-www-form-urlencoded`；multipart 依赖 HTTP-015 | ledger:language |
+| HTTP-019 | language | TLS / HTTPS 终止 | 只能跑在反向代理后；直连即明文 | 明确"仅支持反代终止 TLS"并写入部署文档，或接 TLS 库 | ledger:language |
+| HTTP-020 | language | 响应压缩（gzip/deflate） | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） | ledger:language |
+| HTTP-021 | language | 访问日志 / 请求 ID | 生产排障无据、无法审计，也拿不到耗时分布 | 每请求一行（方法/路径/状态/字节/耗时）+ 透传 `X-Request-Id` | ledger:language |
+| HTTP-022 | language | 动态响应体上限 256 MiB | 动态生成 >256 MiB 直接 500，且大响应全量在内存 | 动态响应改分块写（依赖 HTTP-007 chunked） | ledger:language |
+| WEB-004 | web | ETag / Last-Modified / 304 | 二次 GET 带 If-None-Match → 304 无 body；静态文件带 Last-Modified | M0 | ledger:web |
+| WEB-005 | web | Range / 206 单段 | Range: bytes=0-2 → 206 + 3 字节 + Content-Range；越界 → 416 | M0 | ledger:web |
+| WEB-007 | web | 访问日志 + X-Request-Id | 每请求一行（方法/路径/状态/字节/耗时）；响应头含回显或新生成的 X-Request-Id | M0 | ledger:web |
+| WEB-009 | web | urlencoded 表单体解析 | POST 三字段 → 三键值正确；同名键取首个；非 ASCII 与加号正确 | M1 | ledger:web |
+| WEB-010 | web | Cookie 读写 | Set-Cookie 支持 Path/HttpOnly/SameSite；Cookie 请求头解析为 map，重复名取首个 | M1 | ledger:web |
+| WEB-011 | web | Session 存储与签名 | 会话 ID 不可预测；HMAC 签名防篡改；过期清理；进程重启后会话可恢复（文件后端） | M1 | ledger:web |
+| WEB-012 | web | CSRF 令牌 | 令牌绑定会话；缺失或不匹配 → 403；合法令牌放行 | M1 | ledger:web |
+| WEB-013 | web | bytes 类型（NUL 安全） | 读写含 0x00 的字节序列、length 正确、可切分与拼接；与 string 显式互转 | M2 | ledger:web |
+| WEB-014 | web | multipart/form-data 解析 | 1 文件 + 2 字段的文件名/类型/内容正确；超上限 → 413 | M2 | ledger:web |
+| WEB-015 | web | 二进制响应（动态生成） | 动态生成 PNG/PDF 浏览器可正确接收：Content-Type 正确、字节完整、长度一致 | M2 | ledger:web |
+| WEB-016 | web | handler 并发执行 | 8 并发 × 每 handler 100 ms ≤ 1.5× 单请求耗时；100 并发零 5xx | M3 | ledger:web |
+| WEB-017 | web | 读超时（防 Slowloris） | 半开连接 N 秒后被关闭，worker 不被长期占用 | M3 | ledger:web |
+| WEB-018 | web | 请求体/上传上限可配 | 超限 → 413；上限来自配置而非编译常量 | M3 | ledger:web |
+| WEB-019 | web | 优雅关闭 | SIGTERM 后在途请求完成、新连接被拒、退出码 0 | M3 | ledger:web |
+| WEB-020 | web | 大响应流式写出 | 200 MiB 动态响应不 OOM，进程峰值内存低于 100 MiB | M3 | ledger:web |
+
+## P1 · 能跑但不够生产 (18)
+
+| id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
+|---|---|---|---|---|---|
+| AI-001 | ai | MCP server（tll_compile / tll_run / tll_check / spec_lookup） | 外部 MCP 客户端装上后可编译并运行一段 TLL，全程无人工干预 | 实现 tools/mcp 并在一个客户端里跑通 | manual |
+| DATA-001 | language | `stdlib/db.tll` SQL 访问 | **不是参数绑定**，注入面靠转义 | 绑定参数 + sqlite 套件 | ledger:language |
+| DATA-002 | language | 事务 | — | 依赖 DATA-001 | ledger:language |
+| DATA-003 | language | 模板引擎（HTML 插值/布局/默认转义） | 对标 PHP 的核心优势（模板即页面）缺失；手拼 HTML 即 XSS 风险面 | `stdlib/view.tll`：`{{name}}` 插值默认转义 + 布局继承 + 局部视图 | ledger:language |
+| EXT-001 | language | `agent.*`（98–111）/ `workflow.*`（112–119）内置 | 只登记在 spec 的 deferred | 要么实现，要么从 spec 移除 | ledger:language |
+| EXT-002 | language | 官方 Web 站模板（session/auth/upload/CRUD-UI） | "开箱即用"叙事没有物证；首个 Web 应用仍要从 `app-http` 手改 | 依赖 HTTP-015/016/017 后再出 `app-web` | ledger:language |
+| STD-006 | language | `stdlib/tool.tll` | 无法编译，任何模板都不会用到 | 先定 capability 契约再实现 | ledger:language |
+| TOOL-001 | toolchain | 基准 harness（调用分发 / order-book） | bench/results.json 两次运行偏差 <5%，且被 check 门禁引用 | 写 bench/call_dispatch.tll 与 scripts/bench.ps1 | manual |
+| TOOL-002 | toolchain | examples/ 目录与可运行示例 | 干净 clone 下 5 个示例零改动跑通 | 建 examples/ 并纳入 CI | manual |
+| TOOL-003 | toolchain | 发布产物与版本语义 | 每个 tag 有可下载产物；发行版号与 bytecode 版本分开标注 | 定版本规则并出 release 脚本 | manual |
+| WEB-021 | web | 模板引擎（默认转义 + 布局） | 插值默认转义；XSS 载荷被转义；布局继承与局部视图可用 | M4 | ledger:web |
+| WEB-022 | web | SQL 参数绑定与事务 | 注入载荷 OR 1=1 不生效；commit/rollback 结果可验 | M4 | ledger:web |
+| WEB-023 | web | app-web 模板（登录 + CRUD + 上传） | 生成项目 → 一条命令起服务 → 注册/登录/发帖/上传全流程跑通，模板 G1-G8 全绿 | M4 | ledger:web |
+| WEB-024 | web | 部署口径（反代 + TLS + 服务单元） | nginx 反代 + TLS 终止示例可复跑；直连明文风险声明；systemd 与 Windows 服务单元示例 | M4 | ledger:web |
+| WEB-025 | web | gzip 压缩 | Accept-Encoding: gzip → Content-Encoding: gzip，解压后与原字节一致 | M4 | ledger:web |
+| WEB-026 | web | 限流（按 IP / token） | 每 IP 每分钟 100 次，超出 429 且带 Retry-After | M4 | ledger:web |
+| WEB-027 | web | 健康检查端点 | /healthz 返回 200 且不触达业务逻辑；listen 后立即可用 | M4 | ledger:web |
+| WEB-028 | web | 配置化（端口/上限/日志/静态根） | 以上参数由配置文件或环境变量提供，改配置无需重编译 | M4 | ledger:web |
+
+## P2 · 体验与生态 (2)
+
+| id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
+|---|---|---|---|---|---|
+| AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
+| TOOL-004 | toolchain | 断点 / 单步 / 栈回溯 | 能在一个 .tll 上断点，异常时打印完整 TLL 栈帧 | 设计最小 CLI 调试器或 DAP | manual |
+
+## 已关闭 · E1（有可失败的门禁） (28)
+
+| id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
+|---|---|---|---|---|---|
+| CORE-001 | language | `fn main` 执行 + 返回值即退出码 | 无 | — | ledger:language |
+| CORE-002 | language | 保留字体系（`match` 等不可作标识符） | 错误信息只给行列与 token | 错误信息补"这里是保留字" | ledger:language |
+| CORE-003 | language | 自举确定性（编译器编译自身同哈希） | 只 windows/linux 双跑过 | 把自举哈希写进 CI 日志断言 | ledger:language |
+| CORE-004 | language | 内置函数三向一致性（spec ↔ 编译器 ↔ 宿主） | deferred 项只登记不校验 | deferred 清单逐条落地或降级为 E0 | ledger:language |
+| CORE-006 | language | 字节/字符双口径已定名并落文档 | `strings.length` 仍是字节数（兼容保留）；`string_len` 同为字节口径，属历史名 | 新代码一律用 `string_byteLength` / `string_charLength`；`string_len` 待弃用 | ledger:language |
+| HTTP-001 | language | 请求行严格解析（限定方法 token、版本、单空格） | — | — | ledger:language |
+| HTTP-002 | language | 请求头上限 64 KiB → 431；请求体上限 1 MiB → 413 | 常量硬编码在 C | 常量进配置 | ledger:language |
+| HTTP-003 | language | 请求目标上限 8 KiB，超出 → **414 URI Too Long** | 上限 8 KiB 是本次自定值，未与用户确认 | 若需更大，改 `HTTP_MAX_TARGET_BYTES` 一处 | ledger:language |
+| HTTP-004 | language | query 解码归属唯一：宿主只切分，解码在 `stdlib/httpd.tll` 用 `string_pctDecode` | 切分为字节级：值里的裸 `&` 会被切断（符合表单编码规范）；上限仍受 8 KiB 请求目标限制 | 已收口；后续只在 `stdlib` 加解码能力 | ledger:language |
+| HTTP-005 | language | `req` 映射字段（`method`/`path`/`rawPath`/`query`/`queryKeys`/`queryValues`/`headers`/`body`） | `queryMap` 已移除（解码下沉），字段未进正式 ABI 页 | 写 `docs/language/host-abi.md` | ledger:language |
+| HTTP-006 | language | 集成套件**挂在 CI 上** | 套件依赖本地端口 18191/18193/18195/18197/18199 | 端口从环境变量取，便于并行 | ledger:language |
+| HTTP-011 | language | `HEAD` 语义 | HEAD 与 GET 共用 handler，无独立 HEAD handler | — | ledger:language |
+| HTTP-012 | language | keep-alive / 连接复用 | 无读超时（见 HTTP-008）；不支持 pipelining | 读超时归 HTTP-017（WEB-017） | ledger:language |
+| HTTP-013 | language | `OPTIONS` / CORS 预检 | 浏览器跨域调用可用（白名单制） | — | ledger:language |
+| HTTP-018 | language | `405 Allow` 头与路径归一化 | 谎报方法已消除 | — | ledger:language |
+| STD-001 | language | 字节/rune 层（`string_byteAt` / `utf8Decode` / `runeAt` / `runes` / `utf8Valid` …） | 仅经 `strings.charCodeAt/fromCharCode`，逐字节；长串性能未测 | 压测 10 万 rune 串 | ledger:language |
+| STD-002 | language | Web 编解码三件套（`string_urlEncode` / `string_pctDecode` / `string_htmlEscape`） | 非法转义透传、`%00` 保留字面文本、`+`→空格 | 与宿主 query 解码口径统一（见 HTTP-004） | ledger:language |
+| STD-003 | language | `strings.fromCharCode`（内置 225） | 只收 0–0x10FFFF 之外的拒绝策略已定 | — | ledger:language |
+| STD-004 | language | `stdlib/string.tll` 可编译 | 曾因 `let match = true` 编译不过 | — | ledger:language |
+| STD-005 | language | `stdlib/events.tll` 可编译 | 曾带 UTF-8 BOM，词法第 1 行即报错 | — | ledger:language |
+| STD-007 | language | `stdlib/httpd.tll` 路由/静态/JSON | 静态服务有可配 `Cache-Control`，但无 `ETag`/`Last-Modified`、无 `Range`；路由匹配要求段数严格相等 | 见 §5 | ledger:language |
+| STD-008 | language | 具名长度 API：`string_byteLength` / `string_charLength` | `charLength` 为 O(n)；非法字节按消耗字节计，不造替换字符 | 压测长文本 | ledger:language |
+| SITE-001 | site | 主站机器可读面（llms.txt / status.json / spec） | /llms.txt /status.json /spec/1.1.0/* 均 200 且正文 sha256 与仓库一致 | 台账变更后重跑 publish-ai-surface.ps1 | manual |
+| WEB-001 | web | keep-alive 与连接复用 | 同一 socket 连发 3 个请求均 200 且 Connection: keep-alive（含 1 个 HEAD）；显式 Connection: close 后连接被关闭；H… | M0 | ledger:web |
+| WEB-002 | web | HEAD 语义（复用 GET + 不发自 body） | HEAD /api/ping → 200、body 0 字节、Content-Length 与 GET 一致；HEAD /index.html 同且长度为文件大小 | M0 | ledger:web |
+| WEB-003 | web | 405 Allow 按真实注册方法生成 + 尾斜杠归一 | POST 仅注册 GET 的路径 → Allow: GET, HEAD（HEAD 由 GET 隐含）；GET /ping/ 与 /ping 等价返回 200 | M0 | ledger:web |
+| WEB-006 | web | OPTIONS 预检与 CORS 白名单 | 预检 → 204 + 白名单 ACAO；不在白名单的 Origin 不回 ACAO | M0 | ledger:web |
+| WEB-008 | web | 错误页不泄漏内部信息 | handler 抛异常对外只回通用 500 文案，异常文本只进日志 | M0 | ledger:web |
+
+## 怎么关掉一条
+
+改动只发生在**来源台账**，不在这里：
+
+1. 去 `docs/ledger/data/*.csv` 把该行的 `grade` 从 E0 改成 E1；
+2. `evidence` 必须写成"跑什么命令/看哪条测试"，别人能重跑；
+3. `pwsh -File scripts/verify-gaps.ps1` —— 没有证据的 E1 会被打回；
+4. `pwsh -File scripts/build-gaps.ps1` 重生成本文件。
+
+没有台账的领域（工具链、AI 接入、分发、调试）写在 `docs/gaps/manual.csv`，同样受门禁约束。
