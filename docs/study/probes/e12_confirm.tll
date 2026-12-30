@@ -1,0 +1,30 @@
+// 复核：容器相等/不等、浮点序列化精度、split、字符串迭代单位
+fn main() -> int {
+    let a = [1]
+    io.println("a==a  = " + convert.toString(a == a))
+    io.println("a!=a  = " + convert.toString(a != a))
+    let m = {"k": 1}
+    io.println("m==m  = " + convert.toString(m == m))
+    io.println("m!=m  = " + convert.toString(m != m))
+
+    let f = 0.123456789
+    let js = json.stringify({"v": f})
+    io.println("float_json   = " + js)
+    io.println("float_str    = " + convert.toString(f))
+    io.println("roundtrip    = " + convert.toString(json.parse(js).v))
+    io.println("pi_str       = " + convert.toString(math.pi()))
+
+    io.println("split_len    = " + convert.toString(arrays.length(strings.split("a,b,c", ","))))
+    io.println("split_empty  = " + convert.toString(arrays.length(strings.split("", ","))))
+
+    let ru = 0
+    for ch in "中文" {
+        ru = ru + 1
+    }
+    io.println("forin_units_中文 = " + convert.toString(ru))
+
+    let big = 123456789012345678
+    io.println("bigint_str   = " + convert.toString(big))
+    io.println("bigint_type  = " + convert.typeOf(big))
+    return 0
+}

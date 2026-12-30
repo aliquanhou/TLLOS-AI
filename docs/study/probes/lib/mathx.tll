@@ -1,0 +1,10 @@
+fn addx(a, b) {
+    return a + b
+}
+
+fn twicex(n) {
+    return n * 2
+}
+
+export addx
+export twicex

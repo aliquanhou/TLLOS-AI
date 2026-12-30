@@ -1,0 +1,56 @@
+# gate rerun 2026-12-30 14:38:43
+--- 构建前 tllvm.exe ---
+--- build.bat ---
+build exit=0
+Native launcher: F:\TLLOS-AI-study\scripts\..\host\c\tllvm.exe
+
+Next steps:
+  scripts\bootstrap-tllc.bat    - Build tllc CLI tool
+  scripts\compile-tests.bat     - Compile all test .tll files
+  scripts\run-tests.bat         - Run all tests
+tllvm.exe after build: 
+--- bootstrap-tllc.bat (before) ---
+bootstrap exit=0
+tllc.tllbc generated: 1130692 bytes
+[4/4] Verifying output...
+SUCCESS: tllc.tllbc built
+  Size: 1130692 bytes
+Restoring compiler.tll...
+
+=== Bootstrap Complete ===
+Usage: tllvm.exe tools\TLLC\tllc.tllbc <command> [options]
+  help      Show help
+  compile   Compile .tll to .tllbc
+  check     Compile check (no output)
+  info      Inspect .tllbc bytecode
+tllc.tllbc after: 
+--- run-tests.bat ---
+tests exit=0
+--- Scope Semantics Tests ---
+  PASS: scope_01_global_local.tll (8/8 assertions verified)
+  PASS: scope_02_shadowing.tll (11/11 assertions verified)
+  PASS: scope_03_params.tll (10/10 assertions verified)
+  PASS: scope_04_nested_fn.tll (10/10 assertions verified)
+  PASS: scope_05_closure.tll (9/9 assertions verified)
+  PASS: scope_06_block.tll (14/14 assertions verified)
+  PASS: scope_07_coroutine.tll (5/5 assertions verified)
+  PASS: scope_08_multi_fn_recursion.tll (6/6 assertions verified)
+  PASS: scope_09_return_lifetime.tll (12/12 assertions verified)
+  PASS: scope_10_complete_chain.tll (10/10 assertions verified)
+  Scope assertion total: 95/95 (HARD GATE PASS)
+
+=== Test Results ===
+Total:  50
+Passed: 50
+Failed: 0
+Scope assertions verified: 95/95 (HARD GATE)
+
+ALL TESTS PASSED
+--- compile-tests.bat ---
+compile-tests exit=0
+
+=== Test Compilation Complete ===
+  Compile failures across all suites: 0
+
+To run tests: scripts\run-tests.bat
+--- verification_report.csv 是否被脚本改写 ---

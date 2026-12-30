@@ -1,0 +1,5 @@
+fn cb() {
+    return "B-ok"
+}
+
+export cb

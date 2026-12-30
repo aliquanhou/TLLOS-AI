@@ -1,0 +1,4 @@
+fn main() -> int {
+    io.println("hi")
+    return 0
+}

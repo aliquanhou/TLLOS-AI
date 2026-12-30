@@ -1,0 +1,13 @@
+// 负样本 3：除零、越界、非法类型运算的运行时行为
+fn main() -> int {
+    io.println("int_div0 = " + convert.toString(7 / 0))
+    io.println("int_mod0 = " + convert.toString(7 % 0))
+    io.println("float_div0 = " + convert.toString(7.0 / 0.0))
+    let arr = [1, 2, 3]
+    io.println("oob_get = " + convert.toString(arr[99]))
+    io.println("neg_index = " + convert.toString(arr[-1]))
+    let s = "ab"
+    io.println("str_plus_int = " + (s + 1))
+    io.println("str_minus = " + convert.toString("a" - "b"))
+    return 0
+}

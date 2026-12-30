@@ -1,0 +1,15 @@
+// 栈深度与内存：深递归 + 分配压力
+fn depth(n) {
+    if n <= 0 {
+        return 0
+    }
+    return 1 + depth(n - 1)
+}
+
+fn main() -> int {
+    io.println("d1000=" + convert.toString(depth(1000)))
+    io.println("d10000=" + convert.toString(depth(10000)))
+    io.println("d100000=" + convert.toString(depth(100000)))
+    io.println("survived deep recursion")
+    return 0
+}

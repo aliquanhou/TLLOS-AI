@@ -1,0 +1,87 @@
+// 独立探针 1：闭包 A-H（按 spec/CLOSURE.md 第 10 节自写，不看仓库用例）
+
+fn add(a, b) -> int {
+    return a + b
+}
+
+fn apply(f, a, b) {
+    return f(a, b)
+}
+
+fn makeAdder(x) {
+    fn addY(y) {
+        return x + y
+    }
+    return addY
+}
+
+fn makeCounter() {
+    let n = 0
+    fn inc() {
+        n = n + 1
+        return n
+    }
+    return inc
+}
+
+fn makePair() {
+    let n = 0
+    fn inc() {
+        n = n + 1
+        return n
+    }
+    fn get() {
+        return n
+    }
+    let p = []
+    arrays.push(p, inc)
+    arrays.push(p, get)
+    return p
+}
+
+fn outer(x) {
+    fn middle() {
+        fn inner() {
+            return x * 2
+        }
+        return inner
+    }
+    return middle()
+}
+
+fn main() -> int {
+    // A 函数作值
+    let f = add
+    io.println("A=" + convert.toString(f(1, 2)))
+    // B 函数作参数
+    io.println("B=" + convert.toString(apply(add, 2, 3)))
+    // C 函数作返回值
+    let a10 = makeAdder(10)
+    io.println("C=" + convert.toString(a10(5)))
+    // D 可变捕获
+    let c = makeCounter()
+    c()
+    c()
+    let d3 = c()
+    io.println("D=" + convert.toString(d3))
+    // E 兄弟闭包共享 upvalue
+    let pair = makePair()
+    let inc = pair[0]
+    let get = pair[1]
+    inc()
+    inc()
+    io.println("E=" + convert.toString(get()))
+    // F 隔离
+    let i1 = makeCounter()
+    let i2 = makeCounter()
+    i1()
+    i1()
+    io.println("F=" + convert.toString(i2()))
+    // G 嵌套（扁平闭包）
+    let g = outer(21)
+    io.println("G=" + convert.toString(g()))
+    // H 逃逸闭包在帧销毁后仍可用
+    let h = makeAdder(100)
+    io.println("H=" + convert.toString(h(23)))
+    return 0
+}

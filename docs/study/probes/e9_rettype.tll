@@ -1,0 +1,16 @@
+// 返回类型标注与内置函数实参类型是否被拦截
+fn declaredInt() -> int {
+    return "not an int"
+}
+
+fn declaredStr() -> string {
+    return 12345
+}
+
+fn main() -> int {
+    io.println("ret_int=" + convert.toString(declaredInt()) + " type=" + convert.typeOf(declaredInt()))
+    io.println("ret_str=" + convert.toString(declaredStr()) + " type=" + convert.typeOf(declaredStr()))
+    io.println("builtin_arity=" + convert.toString(math.max(1)))
+    io.println("builtin_type=" + convert.toString(math.sqrt("abc")))
+    return 0
+}

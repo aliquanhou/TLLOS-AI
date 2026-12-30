@@ -1,0 +1,12 @@
+// 内存压力：循环创建容器与字符串
+fn main() -> int {
+    let keep = []
+    let i = 0
+    while i < 20000 {
+        let row = {"i": i, "s": "x" + convert.toString(i)}
+        arrays.push(keep, row)
+        i = i + 1
+    }
+    io.println("rows=" + convert.toString(arrays.length(keep)))
+    return 0
+}

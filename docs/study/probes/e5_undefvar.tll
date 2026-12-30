@@ -1,0 +1,7 @@
+// 边界 2：仅未定义变量（不牵涉函数调用）
+fn main() -> int {
+    io.println("before")
+    let v = nosuchvar
+    io.println("after v=" + convert.toString(v) + " type=" + convert.typeOf(v))
+    return 0
+}

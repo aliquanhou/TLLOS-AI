@@ -1,0 +1,24 @@
+// 性能与递归深度：朴素 fib，n=25
+fn fib(n) {
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+fn main() -> int {
+    let t0 = time.nowMs()
+    let v = fib(25)
+    let t1 = time.nowMs()
+    io.println("fib(25)=" + convert.toString(v) + " ms=" + convert.toString(t1 - t0))
+    let t2 = time.nowMs()
+    let s = 0
+    let i = 0
+    while i < 1000000 {
+        s = s + i
+        i = i + 1
+    }
+    let t3 = time.nowMs()
+    io.println("1M while ms=" + convert.toString(t3 - t2) + " sum=" + convert.toString(s))
+    return 0
+}
