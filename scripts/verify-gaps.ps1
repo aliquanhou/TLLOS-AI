@@ -66,6 +66,23 @@ Write-Host "[5] 领域覆盖"
 $domains = @($reg | Where-Object { $_.grade -ne 'E1' } | Group-Object domain | ForEach-Object { "$($_.Name)=$($_.Count)" })
 Ok ("未关闭按领域：" + ($domains -join ', '))
 
+Write-Host "[6] 去重表（aliases.csv）"
+$aliasPath = Join-Path $gapsDir 'aliases.csv'
+if (Test-Path -LiteralPath $aliasPath) {
+    $aliases = Import-Csv -LiteralPath $aliasPath
+    $badA = 0
+    foreach ($a in $aliases) {
+        $row = @($reg | Where-Object { $_.id -eq $a.lang_id })
+        if ($row.Count -ne 1) { Bad "alias 指向未登记条目：$($a.lang_id)"; $badA++; continue }
+        if ($row[0].duplicate_of -ne $a.primary_id) { Bad "$($a.lang_id) 的 duplicate_of 与 aliases.csv 不一致"; $badA++ }
+        $pri = @($reg | Where-Object { $_.id -eq $a.primary_id })
+        if ($pri.Count -ne 1) { Bad "主条目不存在：$($a.primary_id)"; $badA++; continue }
+        if ($pri[0].duplicate_of) { Bad "$($a.primary_id) 本身也是重复项（不允许链式覆盖）"; $badA++ }
+        if ($a.lang_id -eq $a.primary_id) { Bad "$($a.lang_id) 指向自身"; $badA++ }
+    }
+    if ($badA -eq 0) { Ok "$($aliases.Count) 条去重映射有效" }
+} else { Ok "无去重表（未启用）" }
+
 Write-Host ''
 if ($fail -gt 0) { Write-Host "GAP REGISTER INVALID: $fail problem(s)" -ForegroundColor Red; exit 1 }
 Write-Host "GAP REGISTER OK: $($reg.Count) 条登记，$(($reg | Where-Object grade -ne 'E1').Count) 条未关闭" -ForegroundColor Green

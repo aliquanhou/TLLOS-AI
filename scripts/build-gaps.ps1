@@ -20,6 +20,7 @@ $gapsDir = Join-Path $repo 'docs/gaps'
 $webCsv = Join-Path $repo 'docs/ledger/data/web_production_ledger.csv'
 $langCsv = Join-Path $repo 'docs/ledger/data/language_ledger.csv'
 $manualCsv = Join-Path $gapsDir 'manual.csv'
+$aliasCsv = Join-Path $gapsDir 'aliases.csv'
 
 function Read-Csv([string]$p) { if (Test-Path -LiteralPath $p) { Import-Csv -LiteralPath $p } else { @() } }
 
@@ -82,6 +83,26 @@ foreach ($r in Read-Csv $manualCsv) {
         })
 }
 
+# 去重：同一件事在两张台账里各记一次时，指定唯一主条目
+$alias = @{}
+foreach ($a in Read-Csv $aliasCsv) { $alias[$a.lang_id] = $a.primary_id }
+
+$rows = @($rows | ForEach-Object {
+        [pscustomobject]@{
+            id           = $_.id
+            domain       = $_.domain
+            sub          = $_.sub
+            subject      = $_.subject
+            severity     = $_.severity
+            grade        = $_.grade
+            evidence     = $_.evidence
+            criterion    = $_.criterion
+            next_action  = $_.next_action
+            duplicate_of = $(if ($alias.ContainsKey($_.id)) { $alias[$_.id] } else { '' })
+            source       = $_.source
+        }
+    })
+
 # 排序：未关闭在前，P0 → P1 → P2，再按领域
 $order = @{ 'P0' = 0; 'P1' = 1; 'P2' = 2; '' = 3 }
 $sorted = $rows | Sort-Object @{ Expression = { $order[$_.severity] } }, domain, id
@@ -92,7 +113,9 @@ New-Item -ItemType Directory -Force -Path $gapsDir | Out-Null
 
 # ---------------------------------------------------------------- GAPS.md
 $open = @($sorted | Where-Object { $_.grade -ne 'E1' })
+$openUnique = @($open | Where-Object { $_.duplicate_of -eq '' })
 $p0 = @($open | Where-Object { $_.severity -eq 'P0' })
+$p0Unique = @($openUnique | Where-Object { $_.severity -eq 'P0' })
 $p1 = @($open | Where-Object { $_.severity -eq 'P1' })
 $p2 = @($open | Where-Object { $_.severity -eq 'P2' })
 $closed = @($sorted | Where-Object { $_.grade -eq 'E1' })
@@ -110,12 +133,16 @@ $md = New-Object System.Text.StringBuilder
 [void]$md.AppendLine('|---|---|')
 [void]$md.AppendLine("| 登记总数 | $($sorted.Count) |")
 [void]$md.AppendLine("| 未关闭 | $($open.Count) |")
+[void]$md.AppendLine("| 未关闭·去重后 | $($openUnique.Count) |")
 [void]$md.AppendLine("| P0（挡住对外可用） | $($p0.Count) |")
+[void]$md.AppendLine("| P0·去重后 | $($p0Unique.Count) |")
 [void]$md.AppendLine("| P1（能跑但不够生产） | $($p1.Count) |")
 [void]$md.AppendLine("| P2（体验与生态） | $($p2.Count) |")
 [void]$md.AppendLine("| 已关闭（E1） | $($closed.Count) |")
 [void]$md.AppendLine('')
 [void]$md.AppendLine('严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。')
+[void]$md.AppendLine('')
+[void]$md.AppendLine('去重规则：同一件事在语言台账与 web 台账各记一次时，`docs/gaps/aliases.csv` 指定唯一主条目；带 `≈` 的行是被主条目覆盖的重复登记，只用于追溯，不计入"去重后"。')
 [void]$md.AppendLine('')
 
 function Emit-Table($title, $items) {
@@ -128,6 +155,7 @@ function Emit-Table($title, $items) {
         $c = ($i.criterion -replace '\|', '/').Trim()
         if ($c.Length -gt 90) { $c = $c.Substring(0, 90) + '…' }
         $s = ($i.subject -replace '\|', '/')
+        if ($i.duplicate_of) { $s = "$s ≈ $($i.duplicate_of)" }
         [void]$md.AppendLine("| $($i.id) | $($i.domain) | $s | $c | $($i.next_action) | $($i.source) |")
     }
     [void]$md.AppendLine('')
@@ -153,7 +181,7 @@ Emit-Table '已关闭 · E1（有可失败的门禁）' $closed
 
 Write-Host ''
 Write-Host "total    : $($sorted.Count)"
-Write-Host "open     : $($open.Count)  (P0 $($p0.Count) / P1 $($p1.Count) / P2 $($p2.Count))"
+Write-Host "open     : $($open.Count)  unique $($openUnique.Count)  (P0 $($p0.Count) / unique $($p0Unique.Count))"
 Write-Host "closed   : $($closed.Count) E1"
 Write-Host "by domain: " + (($sorted | Group-Object domain | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ', ')
 Write-Host "written  : docs/gaps/register.csv, docs/gaps/GAPS.md"

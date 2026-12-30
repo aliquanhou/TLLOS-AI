@@ -1,0 +1,13 @@
+lang_id,primary_id,reason
+HTTP-007,WEB-020,同一件事：大响应分块写出依赖 chunked
+HTTP-008,WEB-017,同一件事：读超时防慢连接占线程
+HTTP-009,WEB-004,同一件事：ETag / Last-Modified / 304
+HTTP-010,WEB-016,同一件事：并发执行被全局锁压成 1
+HTTP-014,WEB-005,同一件事：条件请求与 Range
+HTTP-015,WEB-013,同一件事：二进制安全 body 即 bytes 类型
+HTTP-016,WEB-011,同一件事：Cookie/Session（Cookie 部分见 WEB-010）
+HTTP-017,WEB-009,同一件事：表单解析（multipart 部分见 WEB-014）
+HTTP-019,WEB-024,同一件事：TLS 只在反向代理终止
+HTTP-020,WEB-025,同一件事：响应压缩
+HTTP-021,WEB-007,同一件事：访问日志与请求 ID
+HTTP-022,WEB-018,同一件事：响应/请求体上限与流式写出
