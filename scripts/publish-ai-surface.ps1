@@ -152,7 +152,9 @@ foreach ($t in $targets) {
     } catch {
         Write-Host ("  FAIL  {0,-38} {1}" -f $t.Url.Replace("https://$SiteHost", ''), $_.Exception.Message) -ForegroundColor Red; $bad++; continue
     }
-    $body = [byte[]]$r.Content
+    $body = $null
+    if ($r.Content -is [byte[]]) { $body = [byte[]]$r.Content }
+    else { $body = [System.Text.Encoding]::UTF8.GetBytes([string]$r.Content) }
     $served = ([BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($body)) -replace '-', '').ToLowerInvariant()
     $ct = [string]$r.Headers['Content-Type']
     $ok = ($r.StatusCode -eq 200) -and ($ct -like "*$($t.Type)*") -and ($served -eq $localHash)
