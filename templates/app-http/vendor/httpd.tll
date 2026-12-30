@@ -307,7 +307,14 @@ fn httpd_route(req: map) -> any {
                 try {
                     result = handler(req)
                 } catch e {
-                    return httpd_serverError("handler failed: " + convert.toString(e))
+                    // WEB-008: the wire gets a generic message only; the exception
+                    // text goes to the server log, where operators can read it.
+                    io.eprintln("[httpd] 500 " + path + " :: " + convert.toString(e))
+                    return {
+                        status: 500,
+                        body: "500 Internal Server Error",
+                        contentType: "text/plain; charset=utf-8"
+                    }
                 }
                 return result
             }

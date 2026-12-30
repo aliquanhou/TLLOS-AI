@@ -8,7 +8,7 @@
 
     pwsh -NoProfile -File scripts/verify-production-readiness.ps1
 
-当前裁决：**BLOCKED**（P0 阻断 20 条、P1 8 条，全部 E0）。
+当前裁决：**BLOCKED**（P0 阻断 19 条仍未过关、P1 8 条；已收口 1 条：WEB-008）。
 
 ---
 
@@ -55,7 +55,7 @@
 | WEB-005 | `Range` / 206 单段 | `Range: bytes=0-2` → 206 + 3 字节 + `Content-Range`；越界 → 416 | WEB-004 | E0 | P0 | M0 | HTTP-014 |
 | WEB-006 | `OPTIONS` 预检与 CORS 白名单 | 预检 → 204 + 白名单 `ACAO`；不在白名单的 Origin 不回 `ACAO` | — | E0 | P0 | M0 | HTTP-013 |
 | WEB-007 | 访问日志 + `X-Request-Id` | 每请求一行（方法/路径/状态/字节/耗时）；响应头含回显或新生成的 `X-Request-Id` | — | E0 | P0 | M0 | HTTP-021 |
-| WEB-008 | 错误页不泄漏内部信息 | handler 抛异常对外只回通用 500 文案，异常文本只进日志 | WEB-007 | E0 | P0 | M0 | STD-007（现回 `handler failed: ` + 异常文本） |
+| WEB-008 | 错误页不泄漏内部信息 | handler 抛异常对外只回通用 500 文案，异常文本只进日志 | WEB-007 | E1 | P0 | M0 | `tests/integration/http-static`：body 断言不含异常文本 + stderr 断言含 `[httpd] 500 /api/boom` |
 
 ### B 会话与表单（M1，全部 P0）
 
@@ -134,3 +134,5 @@
 | 日期 | 变更 |
 |---|---|
 | 2026-12-30 | 建立本台账：28 条（P0 20 / P1 8），M0-M4 五个里程碑；新增 `verify-web-production-ledger.ps1`（一致性门禁）与 `verify-production-readiness.ps1`（裁决，默认报告 / `-Enforce` 门禁）；两者接入 CI |
+
+| 2026-12-30 | **WEB-008 收口（第一个 P0 → E1）**：handler 抛异常时对外只回 `500 Internal Server Error`，异常文本改走 `io.eprintln`（宿主 stderr，无缓冲、kill 前已落盘）。断言写进 `tests/integration/http-static`（先加断言跑红 → 改实现 → 转绿）。同时把 `templates/app-http/vendor/httpd.tll` 副本同步。 |

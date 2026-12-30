@@ -130,6 +130,13 @@ try {
     # 7. Throwing handler yields 500 and the server keeps serving
     $r = Send-Raw ("GET /api/boom HTTP/1.1`r`nHost: localhost`r`n" + $Close + "`r`n")
     if ($r.Status -ne 500) { throw "GET /api/boom expected 500, got $($r.Status)." }
+    # WEB-008: the exception text belongs in the server log, never on the wire.
+    $bodyText = if ($r.Body -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Body) } else { [string]$r.Body }
+    if ($bodyText -match 'exploded|httpd|\.tll|stack') { throw "500 body leaks handler internals: $bodyText" }
+    if ($bodyText -notmatch 'Internal Server Error') { throw "500 body must still say Internal Server Error, got: $bodyText" }
+    if (-not (Select-String -Path $Stderr -Pattern 'httpd\] 500 /api/boom' -Quiet)) {
+        throw 'the exception text must be logged to stderr (WEB-008: log, not wire)'
+    }
     $r = Send-Raw ("GET /api/ping HTTP/1.1`r`nHost: localhost`r`n" + $Close + "`r`n")
     if ($r.Status -ne 200) { throw "Server did not survive a throwing handler (ping got $($r.Status))." }
     Write-Output 'PASS: throwing handler returns 500 and the server stays up'
