@@ -214,7 +214,7 @@ enum {
     OP_AND = 15, OP_OR = 16, OP_NOT = 17, OP_NEG = 18,
     OP_JMP = 19, OP_JMP_IF_FALSE = 20, OP_CALL = 21, OP_RET = 22,
     OP_PRINT = 23, OP_PRINTLN = 24, OP_CONCAT = 35, OP_PUSH = 34,
-    OP_MAKE_ARRAY = 25, OP_INDEX_GET = 28, OP_INDEX_SET = 29,
+    OP_MAKE_ARRAY = 25, OP_MAKE_MAP = 26, OP_INDEX_GET = 28, OP_INDEX_SET = 29,
     OP_LOAD_BUILTIN = 36,
     OP_HALT = 32
 };
@@ -430,6 +430,36 @@ static int gen_builtin_call(int idx) {
 static int parse_primary(void) {
     Tok *t = peek();
 
+    if (is_punct("{")) {
+        /* { key: value, ... } : push key then value per pair (MAKE_MAP pops the
+           value first, then the key), keys are identifiers or string literals. */
+        advance();
+        int pairs = 0;
+        if (!is_punct("}")) {
+            for (;;) {
+                int k;
+                if (peek()->kind == T_ID || peek()->kind == T_STR) {
+                    int ci = const_add(C_STR, 0, peek()->text);
+                    k = newreg();
+                    fn_push_instr(OP_LOAD_CONST, k, ci, 0, 2);
+                    advance();
+                } else {
+                    die("map key must be an identifier or a string literal");
+                }
+                fn_push_instr(OP_PUSH, k, 0, 0, 1);
+                expect_punct(":");
+                int v = parse_expr();
+                fn_push_instr(OP_PUSH, v, 0, 0, 1);
+                pairs++;
+                if (is_punct(",")) { advance(); continue; }
+                break;
+            }
+        }
+        expect_punct("}");
+        int dst = newreg();
+        fn_push_instr(OP_MAKE_MAP, dst, pairs, 0, 2);
+        return dst;
+    }
     if (is_punct("[")) {
         /* [e1, e2, ...] : evaluate in source order and PUSH each; MAKE_ARRAY pops
            in reverse and unshifts, so source order comes out as index order. */
@@ -815,6 +845,17 @@ static void prescan_functions(void) {
             if (expect_param) { params++; expect_param = 0; }
             j++;
         }
+        /* R-01: the return type is not optional. `fn main() {` is a gap, not sugar. */
+        if (!(g_tok[j].kind == T_PUNCT && !strcmp(g_tok[j].text, ")")))
+            die("expected ')' after the parameters of '%s'", name);
+        j++;
+        if (!(g_tok[j].kind == T_PUNCT && !strcmp(g_tok[j].text, "->")))
+            die("function '%s' must declare '-> <type>' (the return type is required)", name);
+        j++;
+        if (g_tok[j].kind != T_ID) die("expected a return type after '->' in '%s'", name);
+        j++;
+        if (!(g_tok[j].kind == T_PUNCT && !strcmp(g_tok[j].text, "{")))
+            die("expected '{' after the return type of '%s'", name);
         if (g_nfn == g_fncap) {
             g_fncap = g_fncap ? g_fncap * 2 : 16;
             g_fn = (Fn *)xrealloc(g_fn, (size_t)g_fncap * sizeof(Fn));

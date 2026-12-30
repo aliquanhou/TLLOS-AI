@@ -1,5 +1,0 @@
-fn main() -> int {
-    let m: map = { name: "TLL" }
-    io.println(m["name"])
-    return 0
-}

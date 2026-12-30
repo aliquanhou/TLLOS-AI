@@ -16,3 +16,16 @@ fn main() -> int {
 }
 
 ```
+## 2026-12-30 · tests/negative/map_literal.tll
+
+- **原因**：map 字面量随 L-103 进入子集，这条负例已属"本就该通过"。
+- **处置**：文件删除；替代负例为 missing_return_type.tll（缺 -> int 仍越界）与 dot_field_access.tll（m.name 点号取字段仍越界）。
+- **原内容**：
+
+```
+fn main() -> int {
+    let m: map = { name: "TLL" }
+    io.println(m["name"])
+    return 0
+}
+```

@@ -1,0 +1,10 @@
+fn main() -> int {
+    let m = { name: "TLL", version: 1 }
+    io.println(m["name"])
+    io.println(m["version"])
+    m["year"] = 2026
+    io.println(m["year"])
+    let nested = { inner: { n: 7 } }
+    io.println(nested["inner"]["n"])
+    return 0
+}
