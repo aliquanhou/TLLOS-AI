@@ -4,6 +4,15 @@
 #include "tllvm.h"
 #include <stdint.h>
 
+/* CORE-008: the frame pool lock below is a pthread_mutex_t on POSIX hosts.
+ * Without this include the POSIX build fails to compile (implicit declaration of
+ * pthread_mutex_lock / PTHREAD_MUTEX_INITIALIZER undeclared) - which is exactly
+ * what CI job templates/linux-x64 reported at 2e5cbf8. Windows uses SRWLOCK and
+ * needs no extra header here. */
+#ifndef _WIN32
+#include <pthread.h>
+#endif
+
 /* Debug counters for Heisenbug diagnosis */
 static long long dbg_yield_calls = 0;
 static long long dbg_pass0_no_runnable = 0;
