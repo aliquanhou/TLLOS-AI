@@ -80,7 +80,12 @@ jobs:
           if (-not (Test-Path $csv)) { throw "verification_report.csv was not produced" }
           $rows = Import-Csv $csv
           $rows | Format-Table | Out-String | Write-Host
-          if ($rows.Count -ne 5) { throw "expected 5 template rows, got $($rows.Count)" }
+          # Expected count comes from the registry, not a literal: adding a READY
+          # template must not turn this gate red for a bookkeeping reason.
+          $reg = Get-Content 'spec/templates/TEMPLATE_REGISTRY.json' -Raw | ConvertFrom-Json
+          $expected = @($reg.templates | Where-Object { $_.status -eq 'READY' }).Count
+          if ($expected -lt 1) { throw "registry lists no READY template" }
+          if ($rows.Count -ne $expected) { throw "expected $expected template rows (READY in registry), got $($rows.Count)" }
           $bad = @($rows | Where-Object { $_.build_status -ne 'pass' -or $_.test_status -ne 'pass' -or $_.runtime_status -ne 'pass' })
           if ($bad.Count -gt 0) { throw "$($bad.Count) template(s) did not pass every stage" }
 
@@ -117,7 +122,12 @@ jobs:
           if (-not (Test-Path $csv)) { throw "verification_report.csv was not produced" }
           $rows = Import-Csv $csv
           $rows | Format-Table | Out-String | Write-Host
-          if ($rows.Count -ne 5) { throw "expected 5 template rows, got $($rows.Count)" }
+          # Expected count comes from the registry, not a literal: adding a READY
+          # template must not turn this gate red for a bookkeeping reason.
+          $reg = Get-Content 'spec/templates/TEMPLATE_REGISTRY.json' -Raw | ConvertFrom-Json
+          $expected = @($reg.templates | Where-Object { $_.status -eq 'READY' }).Count
+          if ($expected -lt 1) { throw "registry lists no READY template" }
+          if ($rows.Count -ne $expected) { throw "expected $expected template rows (READY in registry), got $($rows.Count)" }
           $bad = @($rows | Where-Object { $_.build_status -ne 'pass' -or $_.test_status -ne 'pass' -or $_.runtime_status -ne 'pass' })
           if ($bad.Count -gt 0) { throw "$($bad.Count) template(s) did not pass every stage" }
 
@@ -157,6 +167,11 @@ jobs:
           if (-not (Test-Path $csv)) { throw "verification_report.csv was not produced" }
           $rows = Import-Csv $csv
           $rows | Format-Table | Out-String | Write-Host
-          if ($rows.Count -ne 5) { throw "expected 5 template rows, got $($rows.Count)" }
+          # Expected count comes from the registry, not a literal: adding a READY
+          # template must not turn this gate red for a bookkeeping reason.
+          $reg = Get-Content 'spec/templates/TEMPLATE_REGISTRY.json' -Raw | ConvertFrom-Json
+          $expected = @($reg.templates | Where-Object { $_.status -eq 'READY' }).Count
+          if ($expected -lt 1) { throw "registry lists no READY template" }
+          if ($rows.Count -ne $expected) { throw "expected $expected template rows (READY in registry), got $($rows.Count)" }
           $bad = @($rows | Where-Object { $_.build_status -ne 'pass' -or $_.test_status -ne 'pass' -or $_.runtime_status -ne 'pass' })
           if ($bad.Count -gt 0) { throw "$($bad.Count) template(s) did not pass every stage" }
