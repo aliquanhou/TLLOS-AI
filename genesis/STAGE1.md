@@ -76,3 +76,7 @@ TLL-1 没有这些东西，编译器代码只能绕开，不许偷偷扩语言�
 门禁三关：库内不得出现 `fn main`；登记表每一行必须有 driver/样本/期望，反向禁止未登记的 `*.stdout`；编译 driver 后在仓库根运行，stdout 归一化 `\r\n`→`\n` 后与手写期望逐字节比对（当前 17 / 69 / 17 行全 exact）。
 
 **拦截实测**（不是声明，是跑出来的）：手改 `lex_hello.stdout` 里一个字符 → `STAGE1: RED (1 finding)`；往 `lexer.tll` 末尾加 `fn main` → gate 1 报红且 seedc 以 R-87 连拒三个 driver，`RED (4 findings)`；恢复后 `STAGE1: GREEN`。
+
+CI 里由 `.github/workflows/genesis.yml` 的 "Stage-1 self-hosting gates" 一步守住（排在 release 门之后，用 release 门刚造出的 seedc 与 tllvm），不折进 `release.ps1`——release 是版本门（R1..R4），不是往里长分片门的地方。
+
+**台账状态的一个硬约束**：`release.ps1` 的 R4 拒绝任何 `OPEN` 行，所以开工中的大目标行不能写 `OPEN`。`G-201` 在其终判据（`stage2 == stage3`）达成前保持 `PLANNED`，进度写在 `next_action`；分片做完的把分片行改 `DONE`。这是台账有意为之的口径：一个版本不带着半开工的活发布。

@@ -9,9 +9,9 @@
 |---|---|
 | 登记总数 | 56 |
 | 已完成（DONE） | 51 |
-| 待做（OPEN） | 1 |
+| 待做（OPEN） | 0 |
 | 阻塞（BLOCKED） | 0 |
-| 未开工（PLANNED） | 4 |
+| 未开工（PLANNED） | 5 |
 
 状态词只有四个：`DONE` 有可复跑证据、`OPEN` 有判据和下一步、`BLOCKED` 写明谁挡的、`PLANNED` 写明等谁。
 
@@ -75,7 +75,6 @@
 
 | id | 条目 | 判据（机器可判） | 动作 | 依赖 |
 |---|---|---|---|---|
-| G-201 | stage1 自举不动点 | seedc 产出的编译器能用自己重编自己 且二次产物字节相同 | 推进 G-203 解析器 | G-205 |
 
 ## 阻塞
 
@@ -85,6 +84,7 @@
 
 | id | 条目 | 判据 | 等待 | 依赖 |
 |---|---|---|---|---|
+| G-201 | stage1 自举不动点 | seedc 产出的编译器能用自己重编自己 且二次产物字节相同 | 按 G-202 到 G-205 顺序推进 当前 G-202 词法器已 DONE 下一步 G-203 解析器（OPEN 态会被 release R4 拦下 故整体完成前保持 PLANNED） | G-205 |
 | G-203 | stage1 解析器（四片之一） | token 流能被解析成 AST 且 AST 文本 dump 与手写期望逐字节相等 | G-202 已 DONE 写 genesis/stage1/parser.tll 与 AST 文本契约 | G-202 |
 | G-204 | stage1 代码生成（四片之一） | AST 能生成 tllvm 可执行的 tllbc 且 01_hello 输出与主期望一致 | G-203 完成后写 genesis/stage1/codegen.tll | G-203 |
 | G-205 | stage1 自吸收（四片之四） | stage1 编 compiler 得 stage2 且 stage2 编同源得 stage3 且 stage2 与 stage3 逐字节相同 | G-204 完成后接自吸收链 | G-204 |

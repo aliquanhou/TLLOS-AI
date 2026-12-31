@@ -101,6 +101,20 @@ jobs:
           }
           Get-Content genesis/RELEASE-1.0.0.md | Select-Object -First 20
 
+      # The stage-1 ladder (G-201) is a separate gate by design: it judges a
+      # lexer written in TLL-1 against hand-written expectations, so it needs the
+      # seed and the launcher that the release gate just produced, and nothing
+      # else. It is not folded into release.ps1 because release.ps1 is the
+      # version door (R1..R4), not the place to grow per-slice gates.
+      - name: Stage-1 self-hosting gates (G-202..G-205)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path .tmp | Out-Null
+          $env:TMP = (Resolve-Path .tmp).Path
+          $env:TEMP = $env:TMP
+          pwsh -NoProfile -File genesis/stage1.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Upload the release report
         if: always()
         uses: actions/upload-artifact@v4
