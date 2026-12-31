@@ -94,13 +94,25 @@ stage 0: committed tools/TLLC/tllc.tllbc   (in the repository, byte-checked)
   -> .tmp/stage1.tllbc
   -> compiles tools/TLLC/*.tll             [stage 2]
   -> tools/TLLC/tllc.tllbc                 (must equal stage 0, byte for byte)
+
+self-compile: tllc compiles compiler/compiler.tll   [stage 3]
+  -> compiler compiler
+  -> compiles compiler/compiler.tll again
+  -> must equal stage 3, byte for byte
 ```
 
-The build is a fixed point: the committed `tllc.tllbc` rebuilds itself from
-`compiler/` source. `scripts/bootstrap-tllc.*` fails if the rebuilt file differs
-from the committed one by a single byte. The old binary seed
-`compiler/compiler.tllbc` was retired and deleted on 2026-12-31 (see
-`genesis/DISPOSAL-2026-12-30.md`).
+Two separate claims are gated, not one:
+
+- **Builder fixed point**: the CLI rebuilds itself from `compiler/` source and
+  `tools/TLLC/main.tll`, and the result equals the committed `tllc.tllbc`.
+- **Self-compile fixed point**: the same `tllc` compiles `compiler/compiler.tll`
+  (lexer + parser + typechecker + codegen + linker driver) into a compiler, and
+  that compiler reproduces itself byte for byte. Measured 2026-12-31:
+  `37ED28D3…` twice. A compiler that can rebuild its CLI but not its own driver
+  would pass the first claim and fail the second.
+
+The old binary seed `compiler/compiler.tllbc` was retired and deleted on
+2026-12-31 (see `genesis/DISPOSAL-2026-12-30.md`).
 
 Both stages run under `tllvm`. The result is deterministic: the rebuilt file must
 match the committed `tllc.tllbc` byte for byte. That committed artifact is tracked
@@ -112,7 +124,8 @@ regenerated from source.
 and compares the new `tllc.tllbc` against a snapshot of the old one (`fc /b` on
 Windows, `sha256sum` on POSIX). On a mismatch it restores the snapshot and exits
 non-zero, so a non-reproducible build fails the gate instead of silently
-replacing the committed compiler.
+replacing the committed compiler. It then runs the self-compile round and
+deletes the intermediate bytecode, so a clean tree stays clean.
 
 ## Template relationship
 

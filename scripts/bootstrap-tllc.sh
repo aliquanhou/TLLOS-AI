@@ -24,16 +24,19 @@ TLLC_BC="$REPO_ROOT/tools/TLLC/tllc.tllbc"
 WORKDIR="$REPO_ROOT/.tmp"
 STAGE1="$WORKDIR/stage1.tllbc"
 PREV="$WORKDIR/tllc.before-rebuild.tllbc"
+SELF1="$WORKDIR/self1.tllbc"
+SELF2="$WORKDIR/self2.tllbc"
+SELFBC="$COMPILER_DIR/compiler_self_compiled.tllbc"
 
 echo "=== TLL OS Bootstrap tllc (Linux/macOS) ==="
 echo ""
 
 # Step 1: Ensure tllvm exists
 if [ ! -f "$TLLVM_EXE" ]; then
-    echo "[1/5] Building tllvm first..."
+    echo "[1/6] Building tllvm first..."
     "$REPO_ROOT/scripts/build.sh"
 else
-    echo "[1/5] tllvm already available"
+    echo "[1/6] tllvm already available"
 fi
 
 # Step 2: Stage 0 must be present in the repository
@@ -44,15 +47,15 @@ if [ ! -f "$TLLC_BC" ]; then
 fi
 mkdir -p "$WORKDIR"
 cp "$TLLC_BC" "$PREV"
-echo "[2/5] Stage 0 = committed tllc.tllbc (snapshot saved)"
+echo "[2/6] Stage 0 = committed tllc.tllbc (snapshot saved)"
 
 cleanup() {
-    rm -f "$STAGE1" "$PREV"
+    rm -f "$STAGE1" "$PREV" "$SELF1" "$SELF2" "$SELFBC"
 }
 trap cleanup EXIT
 
 # Step 3: Stage 1 - stage 0 compiles the bootstrap entry
-echo "[3/5] Stage 1: stage 0 compiles compiler/bootstrap_tllc.tll..."
+echo "[3/6] Stage 1: stage 0 compiles compiler/bootstrap_tllc.tll..."
 cd "$COMPILER_DIR"
 "$TLLVM_EXE" "$TLLC_BC" compile bootstrap_tllc.tll -o "$STAGE1"
 if [ ! -f "$STAGE1" ]; then
@@ -61,11 +64,11 @@ if [ ! -f "$STAGE1" ]; then
 fi
 
 # Step 4: Stage 2 - stage 1 compiles tools/TLLC/main.tll
-echo "[4/5] Stage 2: stage 1 compiles tools/TLLC/main.tll..."
+echo "[4/6] Stage 2: stage 1 compiles tools/TLLC/main.tll..."
 "$TLLVM_EXE" "$STAGE1"
 
 # Step 5: Fixed point - rebuild must equal the committed artifact
-echo "[5/5] Verifying fixed point..."
+echo "[5/6] Verifying fixed point..."
 prev_hash="$(sha256sum "$PREV" | cut -d' ' -f1)"
 new_hash="$(sha256sum "$TLLC_BC" | cut -d' ' -f1)"
 echo "  committed: $prev_hash"
@@ -77,6 +80,34 @@ if [ "$prev_hash" != "$new_hash" ]; then
     exit 1
 fi
 echo "SUCCESS: fixed point reached - source rebuild reproduces tllc.tllbc exactly"
+
+# Step 6: Self-compile - the compiler must compile its own source and reproduce
+# itself from that source. Separate claim from step 5: step 5 proves the CLI
+# rebuilds itself, step 6 proves compiler.tll (lexer/parser/typechecker/codegen/
+# linker driver) closes on itself as well.
+echo "[6/6] Self-compile: tllc compiles compiler.tll, the result must reproduce itself..."
+"$TLLVM_EXE" "$TLLC_BC" compile compiler.tll -o "$SELF1"
+if [ ! -f "$SELF1" ]; then
+    echo "ERROR: self-compile stage 1 produced no bytecode - tllc cannot compile its own source"
+    exit 1
+fi
+"$TLLVM_EXE" "$SELF1"
+if [ ! -f "$SELFBC" ]; then
+    echo "ERROR: the compiler built from source produced no output bytecode"
+    exit 1
+fi
+if ! cmp -s "$SELF1" "$SELFBC"; then
+    echo "ERROR: the compiler built from source does not reproduce itself"
+    exit 1
+fi
+cp "$SELFBC" "$SELF2"
+"$TLLVM_EXE" "$SELFBC"
+if ! cmp -s "$SELF2" "$SELFBC"; then
+    echo "ERROR: second self-compile round is not byte-identical"
+    exit 1
+fi
+echo "  self-compiled: $(sha256sum "$SELFBC" | cut -d' ' -f1)"
+echo "SUCCESS: self-compile fixed point - compiler.tll compiles to a compiler that reproduces itself"
 
 echo ""
 echo "=== Bootstrap Complete ==="

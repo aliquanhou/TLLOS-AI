@@ -24,6 +24,9 @@ set "TLLC_BC=%REPO_ROOT%\tools\TLLC\tllc.tllbc"
 set "WORKDIR=%REPO_ROOT%\.tmp"
 set "STAGE1=%WORKDIR%\stage1.tllbc"
 set "PREV=%WORKDIR%\tllc.before-rebuild.tllbc"
+set "SELF1=%WORKDIR%\self1.tllbc"
+set "SELF2=%WORKDIR%\self2.tllbc"
+set "SELFBC=%COMPILER_DIR%\compiler_self_compiled.tllbc"
 set "ERRLEV=0"
 
 echo === TLL OS Bootstrap tllc (Windows) ===
@@ -31,11 +34,11 @@ echo.
 
 REM Step 1: Ensure tllvm exists
 if not exist "%TLLVM_EXE%" (
-    echo [1/5] Building tllvm.exe first...
+    echo [1/6] Building tllvm.exe first...
     call "%~dp0build.bat"
     if errorlevel 1 exit /b 1
 ) else (
-    echo [1/5] tllvm.exe already available
+    echo [1/6] tllvm.exe already available
 )
 
 REM Step 2: Stage 0 must be present in the repository
@@ -46,10 +49,10 @@ if not exist "%TLLC_BC%" (
 )
 if not exist "%WORKDIR%" mkdir "%WORKDIR%" >nul 2>&1
 copy /Y "%TLLC_BC%" "%PREV%" >nul
-echo [2/5] Stage 0 = committed tllc.tllbc ^(snapshot saved^)
+echo [2/6] Stage 0 = committed tllc.tllbc ^(snapshot saved^)
 
 REM Step 3: Stage 1 - stage 0 compiles the bootstrap entry
-echo [3/5] Stage 1: stage 0 compiles compiler\bootstrap_tllc.tll...
+echo [3/6] Stage 1: stage 0 compiles compiler\bootstrap_tllc.tll...
 cd /d "%COMPILER_DIR%"
 "%TLLVM_EXE%" "%TLLC_BC%" compile bootstrap_tllc.tll -o "%STAGE1%"
 if errorlevel 1 (
@@ -64,7 +67,7 @@ if not exist "%STAGE1%" (
 )
 
 REM Step 4: Stage 2 - stage 1 compiles tools/TLLC/main.tll
-echo [4/5] Stage 2: stage 1 compiles tools/TLLC/main.tll...
+echo [4/6] Stage 2: stage 1 compiles tools/TLLC/main.tll...
 "%TLLVM_EXE%" "%STAGE1%"
 if errorlevel 1 (
     echo ERROR: Stage 2 failed
@@ -73,7 +76,7 @@ if errorlevel 1 (
 )
 
 REM Step 5: Fixed point - rebuild must equal the committed artifact
-echo [5/5] Verifying fixed point...
+echo [5/6] Verifying fixed point...
 set "PREVHASH="
 set "PREVHASH="
 set "NEWHASH="
@@ -91,9 +94,61 @@ if errorlevel 1 (
 )
 echo SUCCESS: fixed point reached - source rebuild reproduces tllc.tllbc exactly
 
+REM Step 6: Self-compile - the compiler must be able to compile its own source
+REM and reproduce itself from that source. This is a separate claim from step 5:
+REM step 5 proves the CLI rebuilds itself, step 6 proves compiler.tll (the whole
+REM lexer/parser/typechecker/codegen/linker driver) closes on itself too.
+echo [6/6] Self-compile: tllc compiles compiler.tll, the result must reproduce itself...
+"%TLLVM_EXE%" "%TLLC_BC%" compile compiler.tll -o "%SELF1%"
+if errorlevel 1 (
+    echo ERROR: self-compile stage 1 failed - tllc cannot compile its own source
+    set "ERRLEV=1"
+    goto cleanup
+)
+if not exist "%SELF1%" (
+    echo ERROR: self-compile produced no bytecode
+    set "ERRLEV=1"
+    goto cleanup
+)
+"%TLLVM_EXE%" "%SELF1%"
+if errorlevel 1 (
+    echo ERROR: the compiler built from source could not run
+    set "ERRLEV=1"
+    goto cleanup
+)
+if not exist "%SELFBC%" (
+    echo ERROR: the compiler built from source produced no output bytecode
+    set "ERRLEV=1"
+    goto cleanup
+)
+fc /b "%SELF1%" "%SELFBC%" >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: the compiler built from source does not reproduce itself
+    set "ERRLEV=1"
+    goto cleanup
+)
+copy /Y "%SELFBC%" "%SELF2%" >nul
+"%TLLVM_EXE%" "%SELFBC%"
+if errorlevel 1 (
+    echo ERROR: second self-compile round could not run
+    set "ERRLEV=1"
+    goto cleanup
+)
+fc /b "%SELF2%" "%SELFBC%" >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: second self-compile round is not byte-identical
+    set "ERRLEV=1"
+    goto cleanup
+)
+certutil -hashfile "%SELFBC%" SHA256
+echo SUCCESS: self-compile fixed point - compiler.tll compiles to a compiler that reproduces itself
+
 :cleanup
 del "%STAGE1%" >nul 2>&1
 del "%PREV%" >nul 2>&1
+del "%SELF1%" >nul 2>&1
+del "%SELF2%" >nul 2>&1
+del "%SELFBC%" >nul 2>&1
 
 echo.
 if "%ERRLEV%"=="0" (

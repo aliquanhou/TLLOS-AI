@@ -50,3 +50,4 @@ M-002,doc,闭包与一等函数设计,PLANNED,docs/CLOSURES.md 落地且 VM 证�
 C-001,gate,genesis 工作流 GitHub Actions 认证,DONE,release.ps1 在 windows-latest 上一条命令定红绿且无 continue-on-error,run 52779856807 -> success（sha d2f492f）,无,-,.github/workflows/genesis.yml
 P-002,platform,Linux 构建可用（vm.c 显式引 pthread.h + build.sh 补 http_server.c）,DONE,scripts/build.sh 在 ubuntu runner 上建出 tllvm 并跑完 5/5 模板验证,templates run 52783548875 -> linux-x64 success 且 windows-x64 success,无,-,scripts/build.sh
 P-003,gate,CI 集成门 http-core spec 6.4 并行性断言（既有红点）,DONE,spec 6.4 在 GitHub 2 核 runner 上也成立（判服务端自打 Nms 而不用客户端墙上时间）,CI run 52802842439 -> success（spec 6.4 三条判据 + 反向探针 VM_PER_WORKER=0 时报红）,无,-,docs/spec/HTTP-SERVICE-SPEC.md §10
+G-402,gate,自编不动点（compiler.tll 编自身）,DONE,自举脚本第 6 步用 tllc 编 compiler.tll 得编译器 该编译器再编自身产物逐字节相同,tllc 编 compiler.tll -> 1190771 B 37ED28D3 -> 产物再编自身 -> 37ED28D3 两轮同值 -> 写进 bootstrap-tllc.bat 与 .sh 第 6 步 本机 PASS,无,-,scripts/bootstrap-tllc.bat

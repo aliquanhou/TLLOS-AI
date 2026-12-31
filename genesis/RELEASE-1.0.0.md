@@ -2,7 +2,7 @@
 
 > 本文件由 `genesis/release.ps1` 生成，**不要手改**；要改就重跑脚本。
 
-生成时间：2026-12-31 02:55:35 +08:00
+生成时间：2026-12-31 08:02:27 +08:00
 
 | 项 | 值 |
 |---|---|
@@ -10,7 +10,7 @@
 | 判据结论 | GREEN |
 | 规范条款 | 49 |
 | 正例 / 负例 | 20 / 8 |
-| 台账 | 45 DONE / 0 OPEN / 0 BLOCKED / 6 PLANNED |
+| 台账 | 46 DONE / 0 OPEN / 0 BLOCKED / 6 PLANNED |
 | seedc.c sha256 | 002AC34F6C37118CAA58895FB0B4E23E7C0757B5989D78A8A9034E0C71F105CF |
 | TLL0-SPEC.md sha256 | 3AC85D660A04B0CEBB5BB47136F22B62DA9308C200954746806658C5F6E9FE58 |
 | seedc.exe | 88047 bytes |
