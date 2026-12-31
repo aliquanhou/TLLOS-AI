@@ -1,0 +1,7 @@
+from "../parser.tll" import parse, dump_ast
+
+fn main() -> int {
+    let src = fs.readFile("genesis/stage1/tests/ast_expr_input.tll")
+    dump_ast(parse(src))
+    return 0
+}

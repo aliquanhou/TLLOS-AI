@@ -1,0 +1,88 @@
+program
+  global counter
+    int 0
+  fn make ret int
+    block
+      let n
+        int 10
+      fn bump ret int params x
+        block
+          assign n
+            binary +
+              var n
+              var x
+          return
+            var n
+      return
+        var bump
+  fn main ret int
+    block
+      let m
+        map
+          key name
+            str "TLL"
+          key year
+            int 2026
+      assign-index
+        var m
+        str "year"
+        int 2027
+      let xs
+        array
+          int 1
+          int 2
+          int 3
+      assign-index
+        var xs
+        int 1
+        int 5
+      let f
+        call make
+      let total
+        int 0
+      for v
+        var xs
+        block
+          assign total
+            binary +
+              var total
+              var v
+      if
+        binary ==
+          var total
+          int 8
+        block
+          assign counter
+            binary +
+              var counter
+              int 1
+        if
+          binary ==
+            var total
+            int 9
+          block
+            assign counter
+              binary +
+                var counter
+                int 2
+          block
+            assign counter
+              binary +
+                var counter
+                int 3
+      while
+        binary <
+          var counter
+          int 5
+        block
+          assign counter
+            binary +
+              var counter
+              int 1
+      builtin io println
+        call f
+          int 1
+      builtin io println
+        var total
+      return
+        int 0

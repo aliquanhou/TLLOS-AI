@@ -1,0 +1,667 @@
+// genesis/stage1/parser.tll -- TLL-1 parser written in TLL-1 (ledger G-203).
+// Library module: no `main` (R-87). Consumes the token stream from lexer.tll
+// and produces the AST described in genesis/STAGE1.md section 8.
+
+from "./lexer.tll" import lex
+
+// Every node is a map with the same skeleton, so no field is ever "missing":
+// reading an unused field yields the zero value instead of relying on the
+// unspecified null-for-absent-key behaviour.
+fn node(kind) -> map {
+    return { kind: kind, op: "", name: "", text: "", ret: "",
+             bmod: "", bfn: "", path: "", names: [], params: [], kids: [] }
+}
+
+fn new_state(toks) -> map {
+    return { toks: toks, pos: 0, err: 0 }
+}
+
+fn cur(st) -> map {
+    let toks = st["toks"]
+    if st["pos"] >= arrays.length(toks) {
+        return { kind: "EOF", text: "-", line: 0 }
+    }
+    return toks[st["pos"]]
+}
+
+fn advance(st) -> int {
+    st["pos"] = st["pos"] + 1
+    return 0
+}
+
+fn fail(st, msg) -> int {
+    if st["err"] == 0 {
+        st["err"] = 1
+        io.println("parse error at line " + convert.toString(cur(st)["line"]) + ": " + msg)
+    }
+    return 0
+}
+
+fn at_p(st, text) -> int {
+    let t = cur(st)
+    if t["kind"] == "PUNCT" && t["text"] == text {
+        return 1
+    }
+    return 0
+}
+
+fn at_id(st, text) -> int {
+    let t = cur(st)
+    if t["kind"] == "ID" && t["text"] == text {
+        return 1
+    }
+    return 0
+}
+
+fn expect_p(st, text) -> map {
+    let t = cur(st)
+    if t["kind"] == "PUNCT" && t["text"] == text {
+        advance(st)
+        return t
+    }
+    fail(st, "expected '" + text + "' but got " + t["kind"] + ":" + t["text"])
+    return t
+}
+
+fn expect_kind(st, kind) -> map {
+    let t = cur(st)
+    if t["kind"] == kind {
+        advance(st)
+        return t
+    }
+    fail(st, "expected " + kind + " but got " + t["kind"] + ":" + t["text"])
+    return t
+}
+
+// ------------------------------------------------------------------ helpers
+fn mk_binary(op, l, r) -> map {
+    let n = node("binary")
+    n["op"] = op
+    arrays.push(n["kids"], l)
+    arrays.push(n["kids"], r)
+    return n
+}
+
+fn mk_unary(op, e) -> map {
+    let n = node("unary")
+    n["op"] = op
+    arrays.push(n["kids"], e)
+    return n
+}
+
+// Walks an index chain down to its base and collects the index expressions
+// innermost-first, so `a[i][j] = v` becomes base, i, j, v.
+fn collect_index(n, acc) -> map {
+    if n["kind"] != "index" {
+        return n
+    }
+    let kids = n["kids"]
+    let base = collect_index(kids[0], acc)
+    arrays.push(acc, kids[1])
+    return base
+}
+
+// ------------------------------------------------------------- expressions
+fn parse_args(st) -> array {
+    let args = []
+    expect_p(st, "(")
+    let more = 1
+    if at_p(st, ")") == 1 {
+        more = 0
+    }
+    while more == 1 && st["err"] == 0 {
+        arrays.push(args, parse_expr(st))
+        if at_p(st, ",") == 1 {
+            advance(st)
+        } else {
+            more = 0
+        }
+    }
+    expect_p(st, ")")
+    return args
+}
+
+fn parse_array_lit(st) -> map {
+    let n = node("array")
+    advance(st)
+    let more = 1
+    if at_p(st, "]") == 1 {
+        more = 0
+    }
+    while more == 1 && st["err"] == 0 {
+        arrays.push(n["kids"], parse_expr(st))
+        if at_p(st, ",") == 1 {
+            advance(st)
+        } else {
+            more = 0
+        }
+    }
+    expect_p(st, "]")
+    return n
+}
+
+fn parse_map_lit(st) -> map {
+    let n = node("map")
+    advance(st)
+    let more = 1
+    if at_p(st, "}") == 1 {
+        more = 0
+    }
+    while more == 1 && st["err"] == 0 {
+        let t = cur(st)
+        if t["kind"] == "STR" {
+            advance(st)
+            let key = node("keystr")
+            key["text"] = t["text"]
+            expect_p(st, ":")
+            arrays.push(key["kids"], parse_expr(st))
+            arrays.push(n["kids"], key)
+        } else if t["kind"] == "ID" {
+            advance(st)
+            let key2 = node("key")
+            key2["name"] = t["text"]
+            expect_p(st, ":")
+            arrays.push(key2["kids"], parse_expr(st))
+            arrays.push(n["kids"], key2)
+        } else {
+            fail(st, "map key must be an identifier or a string")
+            more = 0
+        }
+        if st["err"] == 1 {
+            more = 0
+        } else if at_p(st, ",") == 1 {
+            advance(st)
+        } else {
+            more = 0
+        }
+    }
+    expect_p(st, "}")
+    return n
+}
+
+fn parse_primary(st) -> map {
+    let t = cur(st)
+    if t["kind"] == "INT" {
+        advance(st)
+        let n = node("int")
+        n["text"] = t["text"]
+        return n
+    }
+    if t["kind"] == "STR" {
+        advance(st)
+        let n2 = node("str")
+        n2["text"] = t["text"]
+        return n2
+    }
+    if t["kind"] == "ID" {
+        advance(st)
+        if at_p(st, ".") == 1 {
+            advance(st)
+            let fnm = expect_kind(st, "ID")
+            let n3 = node("builtin")
+            n3["bmod"] = t["text"]
+            n3["bfn"] = fnm["text"]
+            if at_p(st, "(") == 1 {
+                n3["kids"] = parse_args(st)
+            }
+            return n3
+        }
+        if at_p(st, "(") == 1 {
+            let n4 = node("call")
+            n4["name"] = t["text"]
+            n4["kids"] = parse_args(st)
+            return n4
+        }
+        let n5 = node("var")
+        n5["name"] = t["text"]
+        return n5
+    }
+    if t["kind"] == "PUNCT" && t["text"] == "(" {
+        advance(st)
+        let e = parse_expr(st)
+        expect_p(st, ")")
+        return e
+    }
+    if t["kind"] == "PUNCT" && t["text"] == "[" {
+        return parse_array_lit(st)
+    }
+    if t["kind"] == "PUNCT" && t["text"] == "{" {
+        return parse_map_lit(st)
+    }
+    fail(st, "unexpected token " + t["kind"] + ":" + t["text"])
+    advance(st)
+    return node("int")
+}
+
+fn parse_postfix(st) -> map {
+    let e = parse_primary(st)
+    while st["err"] == 0 && at_p(st, "[") == 1 {
+        advance(st)
+        let ix = parse_expr(st)
+        expect_p(st, "]")
+        let n = node("index")
+        arrays.push(n["kids"], e)
+        arrays.push(n["kids"], ix)
+        e = n
+    }
+    return e
+}
+
+fn parse_unary(st) -> map {
+    if at_p(st, "!") == 1 || at_p(st, "-") == 1 {
+        let op = cur(st)["text"]
+        advance(st)
+        return mk_unary(op, parse_unary(st))
+    }
+    return parse_postfix(st)
+}
+
+fn parse_mul(st) -> map {
+    let left = parse_unary(st)
+    let more = 1
+    while more == 1 && st["err"] == 0 {
+        if at_p(st, "*") == 1 || at_p(st, "/") == 1 || at_p(st, "%") == 1 {
+            let op = cur(st)["text"]
+            advance(st)
+            left = mk_binary(op, left, parse_unary(st))
+        } else {
+            more = 0
+        }
+    }
+    return left
+}
+
+fn parse_add(st) -> map {
+    let left = parse_mul(st)
+    let more = 1
+    while more == 1 && st["err"] == 0 {
+        if at_p(st, "+") == 1 || at_p(st, "-") == 1 {
+            let op = cur(st)["text"]
+            advance(st)
+            left = mk_binary(op, left, parse_mul(st))
+        } else {
+            more = 0
+        }
+    }
+    return left
+}
+
+fn parse_rel(st) -> map {
+    let left = parse_add(st)
+    let more = 1
+    while more == 1 && st["err"] == 0 {
+        if at_p(st, "<") == 1 || at_p(st, "<=") == 1 || at_p(st, ">") == 1 || at_p(st, ">=") == 1 {
+            let op = cur(st)["text"]
+            advance(st)
+            left = mk_binary(op, left, parse_add(st))
+        } else {
+            more = 0
+        }
+    }
+    return left
+}
+
+fn parse_eq(st) -> map {
+    let left = parse_rel(st)
+    let more = 1
+    while more == 1 && st["err"] == 0 {
+        if at_p(st, "==") == 1 || at_p(st, "!=") == 1 {
+            let op = cur(st)["text"]
+            advance(st)
+            left = mk_binary(op, left, parse_rel(st))
+        } else {
+            more = 0
+        }
+    }
+    return left
+}
+
+fn parse_and(st) -> map {
+    let left = parse_eq(st)
+    let more = 1
+    while more == 1 && st["err"] == 0 {
+        if at_p(st, "&&") == 1 {
+            advance(st)
+            left = mk_binary("&&", left, parse_eq(st))
+        } else {
+            more = 0
+        }
+    }
+    return left
+}
+
+fn parse_or(st) -> map {
+    let left = parse_and(st)
+    let more = 1
+    while more == 1 && st["err"] == 0 {
+        if at_p(st, "||") == 1 {
+            advance(st)
+            left = mk_binary("||", left, parse_and(st))
+        } else {
+            more = 0
+        }
+    }
+    return left
+}
+
+fn parse_expr(st) -> map {
+    return parse_or(st)
+}
+
+// ---------------------------------------------------------------- statements
+fn parse_block(st) -> map {
+    let b = node("block")
+    expect_p(st, "{")
+    while st["err"] == 0 && at_p(st, "}") == 0 && cur(st)["kind"] != "EOF" {
+        arrays.push(b["kids"], parse_stmt(st))
+    }
+    expect_p(st, "}")
+    return b
+}
+
+fn parse_let(st) -> map {
+    let n = node("let")
+    advance(st)
+    let nm = expect_kind(st, "ID")
+    n["name"] = nm["text"]
+    if at_p(st, "=") == 1 {
+        advance(st)
+        arrays.push(n["kids"], parse_expr(st))
+    }
+    return n
+}
+
+fn parse_fn(st) -> map {
+    let n = node("fn")
+    advance(st)
+    let nm = expect_kind(st, "ID")
+    n["name"] = nm["text"]
+    expect_p(st, "(")
+    let more = 1
+    if at_p(st, ")") == 1 {
+        more = 0
+    }
+    while more == 1 && st["err"] == 0 {
+        let p = expect_kind(st, "ID")
+        arrays.push(n["params"], p["text"])
+        if at_p(st, ",") == 1 {
+            advance(st)
+        } else {
+            more = 0
+        }
+    }
+    expect_p(st, ")")
+    expect_p(st, "->")
+    let rt = expect_kind(st, "ID")
+    n["ret"] = rt["text"]
+    arrays.push(n["kids"], parse_block(st))
+    return n
+}
+
+fn parse_if(st) -> map {
+    let n = node("if")
+    advance(st)
+    arrays.push(n["kids"], parse_expr(st))
+    arrays.push(n["kids"], parse_block(st))
+    if at_id(st, "else") == 1 {
+        advance(st)
+        if at_id(st, "if") == 1 {
+            arrays.push(n["kids"], parse_if(st))
+        } else {
+            arrays.push(n["kids"], parse_block(st))
+        }
+    }
+    return n
+}
+
+fn parse_while(st) -> map {
+    let n = node("while")
+    advance(st)
+    arrays.push(n["kids"], parse_expr(st))
+    arrays.push(n["kids"], parse_block(st))
+    return n
+}
+
+fn parse_for(st) -> map {
+    let n = node("for")
+    advance(st)
+    let nm = expect_kind(st, "ID")
+    n["name"] = nm["text"]
+    let kw = expect_kind(st, "ID")
+    if kw["text"] != "in" {
+        fail(st, "for loop needs 'in' after the loop variable")
+    }
+    arrays.push(n["kids"], parse_expr(st))
+    arrays.push(n["kids"], parse_block(st))
+    return n
+}
+
+fn parse_return(st) -> map {
+    let n = node("return")
+    advance(st)
+    arrays.push(n["kids"], parse_expr(st))
+    return n
+}
+
+fn parse_expr_or_assign(st) -> map {
+    let e = parse_expr(st)
+    if st["err"] == 1 {
+        return e
+    }
+    if at_p(st, "=") == 1 {
+        advance(st)
+        let v = parse_expr(st)
+        if e["kind"] == "var" {
+            let n = node("assign")
+            n["name"] = e["name"]
+            arrays.push(n["kids"], v)
+            return n
+        }
+        if e["kind"] == "index" {
+            let n2 = node("assign-index")
+            let idxs = []
+            let base = collect_index(e, idxs)
+            arrays.push(n2["kids"], base)
+            for ix in idxs {
+                arrays.push(n2["kids"], ix)
+            }
+            arrays.push(n2["kids"], v)
+            return n2
+        }
+        fail(st, "assignment target must be a name or an index")
+        return e
+    }
+    return e
+}
+
+fn parse_stmt(st) -> map {
+    let t = cur(st)
+    if t["kind"] == "ID" {
+        if t["text"] == "let" {
+            return parse_let(st)
+        }
+        if t["text"] == "fn" {
+            return parse_fn(st)
+        }
+        if t["text"] == "if" {
+            return parse_if(st)
+        }
+        if t["text"] == "while" {
+            return parse_while(st)
+        }
+        if t["text"] == "for" {
+            return parse_for(st)
+        }
+        if t["text"] == "return" {
+            return parse_return(st)
+        }
+    }
+    return parse_expr_or_assign(st)
+}
+
+// -------------------------------------------------------------------- top
+fn parse_from(st) -> map {
+    let n = node("from")
+    advance(st)
+    let p = expect_kind(st, "STR")
+    n["path"] = p["text"]
+    let kw = expect_kind(st, "ID")
+    if kw["text"] != "import" {
+        fail(st, "from needs 'import' after the module path")
+    }
+    let more = 1
+    while more == 1 && st["err"] == 0 {
+        let nm = expect_kind(st, "ID")
+        arrays.push(n["names"], nm["text"])
+        if at_p(st, ",") == 1 {
+            advance(st)
+        } else {
+            more = 0
+        }
+    }
+    return n
+}
+
+fn parse_top(st) -> map {
+    let t = cur(st)
+    if t["kind"] == "ID" && t["text"] == "from" {
+        return parse_from(st)
+    }
+    if t["kind"] == "ID" && t["text"] == "let" {
+        let g = parse_let(st)
+        g["kind"] = "global"
+        return g
+    }
+    if t["kind"] == "ID" && t["text"] == "fn" {
+        return parse_fn(st)
+    }
+    fail(st, "unexpected top-level token " + t["kind"] + ":" + t["text"])
+    advance(st)
+    return node("program")
+}
+
+fn parse(src) -> map {
+    let st = new_state(lex(src))
+    let p = node("program")
+    while st["err"] == 0 && cur(st)["kind"] != "EOF" {
+        arrays.push(p["kids"], parse_top(st))
+    }
+    if st["err"] == 1 {
+        p["name"] = "failed"
+    }
+    return p
+}
+
+// -------------------------------------------------------------------- dump
+fn spaces(n) -> string {
+    let s = ""
+    let i = 0
+    while i < n {
+        s = s + " "
+        i = i + 1
+    }
+    return s
+}
+
+// R-03 in reverse: the AST text keeps string bodies readable and re-parsable.
+fn esc(s) -> string {
+    let out = ""
+    let n = strings.length(s)
+    let i = 0
+    while i < n {
+        let c = strings.charAt(s, i)
+        if c == "\"" {
+            out = out + "\\\""
+        } else if c == "\\" {
+            out = out + "\\\\"
+        } else if c == "\t" {
+            out = out + "\\t"
+        } else {
+            out = out + c
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn join_names(arr) -> string {
+    let s = ""
+    let first = 1
+    for e in arr {
+        if first == 1 {
+            s = e
+            first = 0
+        } else {
+            s = s + " " + e
+        }
+    }
+    return s
+}
+
+fn node_line(n) -> string {
+    let k = n["kind"]
+    if k == "int" {
+        return "int " + n["text"]
+    }
+    if k == "str" {
+        return "str \"" + esc(n["text"]) + "\""
+    }
+    if k == "var" {
+        return "var " + n["name"]
+    }
+    if k == "let" {
+        return "let " + n["name"]
+    }
+    if k == "assign" {
+        return "assign " + n["name"]
+    }
+    if k == "global" {
+        return "global " + n["name"]
+    }
+    if k == "for" {
+        return "for " + n["name"]
+    }
+    if k == "call" {
+        return "call " + n["name"]
+    }
+    if k == "builtin" {
+        return "builtin " + n["bmod"] + " " + n["bfn"]
+    }
+    if k == "binary" {
+        return "binary " + n["op"]
+    }
+    if k == "unary" {
+        return "unary " + n["op"]
+    }
+    if k == "from" {
+        return "from \"" + n["path"] + "\" " + join_names(n["names"])
+    }
+    if k == "fn" {
+        let s = "fn " + n["name"] + " ret " + n["ret"]
+        if arrays.length(n["params"]) > 0 {
+            s = s + " params " + join_names(n["params"])
+        }
+        return s
+    }
+    if k == "key" {
+        return "key " + n["name"]
+    }
+    if k == "keystr" {
+        return "key \"" + esc(n["text"]) + "\""
+    }
+    return k
+}
+
+fn dump_node(n, ind) -> int {
+    io.println(spaces(ind) + node_line(n))
+    let kids = n["kids"]
+    for k in kids {
+        dump_node(k, ind + 2)
+    }
+    return 0
+}
+
+fn dump_ast(root) -> int {
+    dump_node(root, 0)
+    return 0
+}

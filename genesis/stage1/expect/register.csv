@@ -1,4 +1,7 @@
-case,spec
-lex_hello,R-01 R-02
-lex_ops,R-02
-lex_edge,R-03 R-04
+case,suite,spec
+lex_hello,lex,R-01 R-02
+lex_ops,lex,R-02
+lex_edge,lex,R-03 R-04
+ast_hello,parse,R-01 R-02
+ast_expr,parse,R-10 R-11 R-12
+ast_stmt,parse,R-02 R-45 R-48 R-49 R-50 R-90

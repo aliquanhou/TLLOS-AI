@@ -1,0 +1,60 @@
+program
+  fn id ret int params x
+    block
+      return
+        var x
+  fn main ret int
+    block
+      let xs
+        array
+          int 7
+          int 8
+      let a
+        binary -
+          binary +
+            int 2
+            binary *
+              int 3
+              int 4
+          binary %
+            int 5
+            int 2
+      let b
+        binary ==
+          binary <
+            int 1
+            int 2
+          binary >
+            int 3
+            int 4
+      let c
+        binary ||
+          binary &&
+            var a
+            var b
+          unary !
+            var a
+      let d
+        binary -
+          binary +
+            index
+              var xs
+              int 0
+            call id
+              int 9
+          builtin arrays length
+            array
+              int 1
+              int 2
+      let e
+        binary *
+          unary -
+            binary +
+              int 1
+              int 2
+          unary -
+            int 3
+      builtin io println
+        var d
+      return
+        int 0

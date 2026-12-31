@@ -1,0 +1,7 @@
+program
+  fn main ret int
+    block
+      builtin io println
+        str "Hello, TLL OS!"
+      return
+        int 0

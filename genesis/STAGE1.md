@@ -80,3 +80,51 @@ TLL-1 没有这些东西，编译器代码只能绕开，不许偷偷扩语言�
 CI 里由 `.github/workflows/genesis.yml` 的 "Stage-1 self-hosting gates" 一步守住（排在 release 门之后，用 release 门刚造出的 seedc 与 tllvm），不折进 `release.ps1`——release 是版本门（R1..R4），不是往里长分片门的地方。
 
 **台账状态的一个硬约束**：`release.ps1` 的 R4 拒绝任何 `OPEN` 行，所以开工中的大目标行不能写 `OPEN`。`G-201` 在其终判据（`stage2 == stage3`）达成前保持 `PLANNED`，进度写在 `next_action`；分片做完的把分片行改 `DONE`。这是台账有意为之的口径：一个版本不带着半开工的活发布。
+
+## 8. AST 文本格式（stage1 内部契约，`G-203`）
+
+词法器出 token，解析器出 AST，两者都只以**文本**交付，判据都是手写期望。AST 的文本格式是这一片的地基，先钉死再写代码。
+
+**三条规则**：一行一个节点；父节点的子节点按固定顺序缩进 2 空格依次写出（不写标签）；**不含行号**（行号留在节点里供错误报告，dump 不打印）。`)` 与括号一律不出现——子节点个数由节点类型定死，所以文本本身就是可读的轮廓，diff 也干净。
+
+节点表（"子"列写死顺序）：
+
+| 行 | 子节点（按序） |
+|---|---|
+| `program` | 顶层项（`from` / `global` / `fn`） |
+| `from "path" name name …` | 无 |
+| `global name` | 初始化表达式 |
+| `fn name ret type` / `fn name ret type params p1 p2` | `block` |
+| `block` | 语句 |
+| `let name` | 表达式 |
+| `assign name` | 表达式 |
+| `assign-index` | 基础表达式、索引表达式…、值表达式（最后一个是值） |
+| `if` | 条件、`block`、[else 分支：`block` 或 `if`] |
+| `while` | 条件、`block` |
+| `for name` | 序列表达式、`block` |
+| `return` | 表达式 |
+| `int 42` / `str "…"` / `var name` | 无 |
+| `array` | 元素 |
+| `map` | key 项 |
+| `key name` / `key "…"` | 值表达式 |
+| `binary op` | 左、右 |
+| `unary op` | 操作数 |
+| `call name` | 实参 |
+| `builtin mod fn` | 实参 |
+| `index` | 基础表达式、索引表达式 |
+
+约定：括号**不产生节点**（`(2+3)*4` 的树形自己体现结合与优先级）；`else if` 的 else 子节点就是一个 `if` 节点；无参函数省略 `params` 段；表达式作语句时直接出现该表达式节点，不额外包一层 `stmt`；`io.println(...)` 是 `builtin io println`，`math.abs(...)` 是 `builtin math abs`，与用户函数 `call f` 分开（R-40：`mod.fn` 是内置语法，不是字段访问）；`m["k"]` 是 `index`；`str` 与 `key "…"` 的内文按 **R-03 反向转义**（`"`→`\"`、`\`→`\\`、TAB→`\t`），所以这两行永远是可直接读回的字面量。
+
+三个用例，覆盖不重叠：`ast_hello`（最短的完整程序：`fn`/`block`/`builtin`/`str`/`int`/`return`）、`ast_expr`（七层优先级、左结合、一元、索引、内置与用户调用混排）、`ast_stmt`（语句全集：`let`/`assign`/`assign-index`/`if`+`else if`/`while`/`for`/`array`/`map`/嵌套 `fn`/函数名作值）。
+
+门禁沿用 `genesis/stage1.ps1`，登记表加一列 `suite`（`lex` / `parse`）来分派期望目录：`stage1/expect/<suite>/<case>.stdout`。
+
+**G-203 解析器（DONE）**：`genesis/stage1/parser.tll`（库模块，无 `main`）+ 三个用例 `ast_hello`（7 行）/ `ast_expr`（60 行）/ `ast_stmt`（88 行），期望全部先手写、实现照着契约去对。
+
+实现要点：状态打包成一只 map（`toks`/`pos`/`err`）随参数传，模块里没有可残留的全局状态；每个节点用同一套字段骨架（`kind`/`op`/`name`/`text`/`ret`/`bmod`/`bfn`/`path`/`names`/`params`/`kids`），读未用字段得零值，**不依赖"缺失键返回 null"**这条没写进规范的行为；表达式按规范 R-11 的七层优先级各写一个函数，左结合靠 `while` 循环；`a[i][j] = v` 由 `collect_index` 往下走到 base，再按"base、i、j、v"装进 `assign-index`；`else if` 的 else 子节点就是另一个 `if` 节点，位置式文本因此不需要额外标记；`str`/`key "…"` 输出时按 R-03 反向转义，保证这两行能被读回。
+
+**真错一条**：`parse_top` 一开始直接复用 `parse_let`，于是顶层 `let counter = 0` 的 dump 是 `let counter`，而 §8 契约写的是 `global name`（顶层 `let` 声明全局，R-61）。判为**实现错**：改 `parse_top` 把节点 `kind` 翻成 `global`，期望一个字节没动。改完后三例 7 / 60 / 88 行逐字节 exact。
+
+**拦截实测**：把 `ast_expr.stdout` 里一个 `binary *` 改成 `binary /` → `STAGE1: RED (1 finding)`；把登记表里 `ast_stmt,parse` 写成 `parze` → `RED (2 findings)`（未知 suite + 该期望无登记）。两次恢复后 `STAGE1: GREEN`。
+
+

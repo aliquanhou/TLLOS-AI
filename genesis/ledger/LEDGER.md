@@ -8,10 +8,10 @@
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 56 |
-| 已完成（DONE） | 51 |
+| 已完成（DONE） | 52 |
 | 待做（OPEN） | 0 |
 | 阻塞（BLOCKED） | 0 |
-| 未开工（PLANNED） | 5 |
+| 未开工（PLANNED） | 4 |
 
 状态词只有四个：`DONE` 有可复跑证据、`OPEN` 有判据和下一步、`BLOCKED` 写明谁挡的、`PLANNED` 写明等谁。
 
@@ -63,6 +63,7 @@
 | V-003 | gate | 语料扩到 20 正例与 5 负例 | 实得 20 正例与 8 负例 全绿 且负例全部登记条款 | genesis\run-genesis.ps1 -> 20 pass 0 fail / 8 rejected 0 holes / spec 49 clauses all referenced |
 | P-001 | platform | 跨平台复跑（Linux 与 macOS） | Linux 与 macOS 上各有一份来自干净检出的通过记录（CI runner 即他人机器） | templates run 52806272415 -> windows-x64 + linux-x64 + macos-arm64 三平台 success；本机仍只 Windows |
 | G-202 | build | stage1 词法器（四片之一） | 三例 token 流逐字节命中先写的手写期望 且库模块不含 main 且门禁可拦截 | genesis/stage1.ps1 -> STAGE1 GREEN（gate1 库无 main ok；gate2 3 用例 3 期望全在；gate3 lex_hello 17 行 / lex_ops 69 行 / lex_edge 17 行逐字节 exact）；反向实测 手改期望一字符 -> RED 1 finding、库内加 main -> RED 4 findings |
+| G-203 | build | stage1 解析器（四片之一） | AST 文本 dump 与先写的手写期望逐字节相等 且三例覆盖表达式优先级与语句全集 | genesis/stage1.ps1 -> STAGE1 GREEN（6 用例 6 期望全在；ast_hello 7 行 / ast_expr 60 行 / ast_stmt 88 行逐字节 exact）；反向实测 改期望一个运算符 -> RED 1 finding、登记表 suite 拼错 -> RED 2 findings |
 | G-401 | build | 退役旧种子 | 仓库内不再有来源不可验证的二进制火种；从源码重建 tllc 由不动点判据守住 | 删 compiler/compiler.tllbc 1190237 B 95F6E4E2 -> stage 0 改为已提交的 tools/TLLC/tllc.tllbc -> 重建产物 55A33205 与提交件逐字节相同 实测 PASS -> 反向探针改一字节即报红 |
 | M-001 | doc | 模块与 import 设计 | docs/MODULES.md 落地且被 BACKLOG 引用 | docs/MODULES.md 已落地 D-M1..D-M8 八条加 9 条判据 -> genesis/BACKLOG-v1.x.md §M-001 已引用并附设计落点 |
 | M-002 | doc | 闭包与一等函数设计 | docs/CLOSURES.md 落地且 VM 证据复核 | docs/CLOSURES.md 已落地 D-C1..D-C7 加 7 条判据 四个 opcode 42/43/44/45 逐条对 VM 语义复核 -> genesis/BACKLOG-v1.x.md §M-002 已引用并更正陈旧行号 |
@@ -84,9 +85,8 @@
 
 | id | 条目 | 判据 | 等待 | 依赖 |
 |---|---|---|---|---|
-| G-201 | stage1 自举不动点 | seedc 产出的编译器能用自己重编自己 且二次产物字节相同 | 按 G-202 到 G-205 顺序推进 当前 G-202 词法器已 DONE 下一步 G-203 解析器（OPEN 态会被 release R4 拦下 故整体完成前保持 PLANNED） | G-205 |
-| G-203 | stage1 解析器（四片之一） | token 流能被解析成 AST 且 AST 文本 dump 与手写期望逐字节相等 | G-202 已 DONE 写 genesis/stage1/parser.tll 与 AST 文本契约 | G-202 |
-| G-204 | stage1 代码生成（四片之一） | AST 能生成 tllvm 可执行的 tllbc 且 01_hello 输出与主期望一致 | G-203 完成后写 genesis/stage1/codegen.tll | G-203 |
+| G-201 | stage1 自举不动点 | seedc 产出的编译器能用自己重编自己 且二次产物字节相同 | 按 G-202 到 G-205 顺序推进 当前 G-202 词法器与 G-203 解析器已 DONE 下一步 G-204 代码生成（OPEN 态会被 release R4 拦下 故整体完成前保持 PLANNED） | G-205 |
+| G-204 | stage1 代码生成（四片之一） | AST 能生成 tllvm 可执行的 tllbc 且 01_hello 输出与主期望一致 | G-203 已 DONE 写 genesis/stage1/codegen.tll 按 §8 AST 生成 tllbc | G-203 |
 | G-205 | stage1 自吸收（四片之四） | stage1 编 compiler 得 stage2 且 stage2 编同源得 stage3 且 stage2 与 stage3 逐字节相同 | G-204 完成后接自吸收链 | G-204 |
 | G-301 | TLL-2 类型检查可枚举 | 类型检查错误可按条款枚举 且每条有负例 | 待 G-201 完成后立项 | G-201 |
 

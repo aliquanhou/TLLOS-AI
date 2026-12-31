@@ -7,11 +7,12 @@
 # regenerated from the implementation's output.
 #
 # Gates:
-#   1. library discipline: genesis/stage1/lexer.tll must stay a library module,
-#      i.e. it declares no `main` (R-87: `main` belongs to the entry module only).
-#   2. case wiring: every row of genesis/stage1/expect/register.csv must have a
-#      driver, an input sample and an expectation; stale rows and unlisted
-#      expectations turn the gate red.
+#   1. library discipline: every genesis/stage1/*.tll must stay a library
+#      module, i.e. it declares no `main` (R-87: `main` is for the entry module).
+#   2. case wiring: every row of genesis/stage1/expect/register.csv must name a
+#      known suite (lex / parse), a driver, an input sample and an expectation at
+#      stage1/expect/<suite>/<case>.stdout; stale rows and unlisted expectations
+#      turn the gate red.
 #   3. execution: each driver is compiled by the C seed and run on the real
 #      launcher from the repository root, and its stdout must equal the
 #      expectation byte for byte (CRLF normalised to LF).
@@ -26,22 +27,22 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$Stage1 = $PSScriptRoot
-if (-not (Test-Path (Join-Path $Stage1 'stage1'))) { $Stage1 = Split-Path -Parent $PSScriptRoot }
-$GenesisDir = $Stage1
+$GenesisDir = $PSScriptRoot
+if (Test-Path (Join-Path $GenesisDir 'stage1')) { } else { $GenesisDir = Split-Path -Parent $PSScriptRoot }
 $Repo = Split-Path -Parent $GenesisDir
-$Lib = Join-Path $GenesisDir 'stage1/lexer.tll'
-$Tests = Join-Path $GenesisDir 'stage1/tests'
-$Expect = Join-Path $GenesisDir 'stage1/expect'
+$Stage1 = Join-Path $GenesisDir 'stage1'
+$Tests = Join-Path $Stage1 'tests'
+$Expect = Join-Path $Stage1 'expect'
 $ExpectCsv = Join-Path $Expect 'register.csv'
 $Work = Join-Path $Repo '.build/stage1'
 $Vm = Join-Path $Repo 'host/c/tllvm.exe'
 $Seedc = Join-Path $GenesisDir 'seedc.exe'
+$Suites = @('lex', 'parse')
 
 if ($PSVersionTable.PSVersion.Major -lt 7) { Write-Host 'needs PowerShell 7+'; exit 2 }
 if (-not (Test-Path $Vm)) { Write-Host "ERROR: launcher missing at $Vm"; exit 2 }
 if (-not (Test-Path $Seedc)) { Write-Host "ERROR: seed missing at $Seedc (run genesis/run-genesis.ps1 first)"; exit 2 }
-if (-not (Test-Path $Lib)) { Write-Host "ERROR: lexer library missing at $Lib"; exit 2 }
+if (-not (Test-Path $Stage1)) { Write-Host "ERROR: stage1 directory missing at $Stage1"; exit 2 }
 if (-not (Test-Path $ExpectCsv)) { Write-Host "ERROR: expectations missing at $ExpectCsv"; exit 2 }
 
 if (-not $Gcc) {
@@ -83,30 +84,50 @@ function Read-Normalised([string]$path) {
 }
 
 # ------------------------------------------------- gate 1: library discipline
-Write-Host '=== gate 1: stage1 library has no main ==='
-$libText = [IO.File]::ReadAllText($Lib)
-if ($libText -match '(?m)^\s*fn\s+main\s*\(') {
-    Write-Host '  RED   lexer.tll declares main; R-87 keeps main in the entry module'
+Write-Host '=== gate 1: stage1 libraries have no main ==='
+$libs = @(Get-ChildItem $Stage1 -Filter '*.tll')
+if ($libs.Count -eq 0) {
+    Write-Host '  RED   no library module under stage1/'
     $red++
-} else {
-    Write-Host '  ok    lexer.tll is a library module'
+}
+foreach ($f in $libs) {
+    $text = [IO.File]::ReadAllText($f.FullName)
+    if ($text -match '(?m)^\s*fn\s+main\s*\(') {
+        Write-Host ("  RED   {0} declares main; R-87 keeps main in the entry module" -f $f.Name)
+        $red++
+    } else {
+        Write-Host ("  ok    {0} is a library module" -f $f.Name)
+    }
 }
 
 # ------------------------------------------------------- gate 2: case wiring
 Write-Host '=== gate 2: cases vs expectations ==='
 $rows = @(Import-Csv $ExpectCsv)
-$expectFiles = @(Get-ChildItem $Expect -Filter '*.stdout' | ForEach-Object { $_.BaseName })
+$expectFiles = @()
+foreach ($s in $Suites) {
+    $dir = Join-Path $Expect $s
+    if (Test-Path $dir) {
+        foreach ($f in (Get-ChildItem $dir -Filter '*.stdout')) {
+            $expectFiles += [pscustomobject]@{ Suite = $s; Case = $f.BaseName }
+        }
+    }
+}
 foreach ($r in $rows) {
+    if ($Suites -notcontains $r.suite) {
+        Write-Host ("  RED   {0}: unknown suite '{1}' (expected one of: {2})" -f $r.case, $r.suite, ($Suites -join ' '))
+        $red++
+        continue
+    }
     $driver = Join-Path $Tests ($r.case + '.tll')
     $input = Join-Path $Tests ($r.case + '_input.tll')
-    $want = Join-Path $Expect ($r.case + '.stdout')
+    $want = Join-Path (Join-Path $Expect $r.suite) ($r.case + '.stdout')
     if (-not (Test-Path $driver)) { Write-Host ("  RED   {0}: driver missing (stage1/tests/{0}.tll)" -f $r.case); $red++ }
     if (-not (Test-Path $input)) { Write-Host ("  RED   {0}: input sample missing (stage1/tests/{0}_input.tll)" -f $r.case); $red++ }
-    if (-not (Test-Path $want)) { Write-Host ("  RED   {0}: expectation missing (stage1/expect/{0}.stdout)" -f $r.case); $red++ }
+    if (-not (Test-Path $want)) { Write-Host ("  RED   {0}: expectation missing (stage1/expect/{1}/{0}.stdout)" -f $r.case, $r.suite); $red++ }
 }
-foreach ($name in $expectFiles) {
-    if (-not ($rows | Where-Object { $_.case -eq $name })) {
-        Write-Host ("  RED   {0}.stdout exists but cites no clause in stage1/expect/register.csv" -f $name)
+foreach ($e in $expectFiles) {
+    if (-not ($rows | Where-Object { $_.case -eq $e.Case -and $_.suite -eq $e.Suite })) {
+        Write-Host ("  RED   {0}/{1}.stdout exists but cites no clause in stage1/expect/register.csv" -f $e.Suite, $e.Case)
         $red++
     }
 }
@@ -114,12 +135,12 @@ Write-Host ("  cases: {0}   expectations: {1}" -f $rows.Count, $expectFiles.Coun
 Write-Host ''
 
 # --------------------------------------------------------- gate 3: execution
-Write-Host '=== gate 3: lexer output vs hand-written expectations ==='
+Write-Host '=== gate 3: stage1 output vs hand-written expectations ==='
 Push-Location $Repo
 try {
     foreach ($r in $rows) {
         $driver = Join-Path $Tests ($r.case + '.tll')
-        $want = Join-Path $Expect ($r.case + '.stdout')
+        $want = Join-Path (Join-Path $Expect $r.suite) ($r.case + '.stdout')
         if (-not (Test-Path $driver) -or -not (Test-Path $want)) { continue }
         $bc = Join-Path $Work ($r.case + '.tllbc')
         $compile = & $Seedc $driver -o $bc 2>&1
@@ -140,9 +161,9 @@ try {
         $gotText = Read-Normalised $run.OutFile
         if ($gotText -ceq $wantText) {
             $n = ($wantText -split "`n").Count
-            Write-Host ("  ok    {0}: {1} tokens lines exact  [{2}]" -f $r.case, $n, $r.spec)
+            Write-Host ("  ok    {0} [{1}]: {2} lines exact  [{3}]" -f $r.case, $r.suite, $n, $r.spec)
         } else {
-            Write-Host ("  RED   {0}: output differs from the hand-written expectation  [{1}]" -f $r.case, $r.spec)
+            Write-Host ("  RED   {0} [{1}]: output differs from the hand-written expectation  [{2}]" -f $r.case, $r.suite, $r.spec)
             $a = $wantText -split "`n"
             $b = $gotText -split "`n"
             $shown = 0
