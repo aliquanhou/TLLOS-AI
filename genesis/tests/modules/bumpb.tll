@@ -1,0 +1,6 @@
+// bumpb: second importer of counter.
+from "./counter.tll" import bump
+
+fn bumpb() -> int {
+    return bump()
+}

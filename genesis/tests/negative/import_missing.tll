@@ -1,5 +1,8 @@
-from "./other" import helper
+// Negative R-83: the imported file does not exist, so the build must stop with
+// a file:line error instead of compiling a call to something that was never
+// linked in.
+from "../modules/absent.tll" import ghost
 
 fn main() -> int {
-    return helper()
+    return ghost()
 }

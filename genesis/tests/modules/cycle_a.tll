@@ -1,0 +1,6 @@
+// cycle_a: imports its own importer back (fixture for negative/import_cycle).
+from "./cycle_b.tll" import cb
+
+fn ca() -> int {
+    return cb()
+}

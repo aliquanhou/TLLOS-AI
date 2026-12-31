@@ -1,0 +1,4 @@
+// chain_b: leaf of the chain.
+fn level2() -> string {
+    return "b"
+}

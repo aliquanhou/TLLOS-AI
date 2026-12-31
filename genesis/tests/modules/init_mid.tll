@@ -1,0 +1,5 @@
+// init_mid: its own top-level `let` reads a global it imported from init_base,
+// so this module's initialiser only produces 42 if base ran first (R-86).
+from "./init_base.tll" import base
+
+let mid = base + 2

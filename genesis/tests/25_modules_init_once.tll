@@ -1,0 +1,11 @@
+// 25: one module, two importers, one set of globals. bump() writes the module's
+// own `count`; two calls through two different importers must see 1 then 2, not
+// two separate counters (R-81, R-85).
+from "./modules/bumpa.tll" import bumpa
+from "./modules/bumpb.tll" import bumpb
+
+fn main() -> int {
+    io.println(bumpa())
+    io.println(bumpb())
+    return 0
+}

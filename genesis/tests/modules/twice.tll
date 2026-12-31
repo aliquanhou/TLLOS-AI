@@ -1,0 +1,4 @@
+// twice: shared leaf, reached from two different modules (R-80).
+fn twice(x: int) -> int {
+    return x * 2
+}

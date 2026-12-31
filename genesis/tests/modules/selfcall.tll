@@ -1,0 +1,9 @@
+// selfcall: a module calling its own function must not be captured by another
+// module's function of the same name (R-82).
+fn render() -> string {
+    return "dep-render"
+}
+
+fn wrapper() -> string {
+    return "[" + render() + "]"
+}

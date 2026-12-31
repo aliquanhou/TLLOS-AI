@@ -1,0 +1,7 @@
+// Negative R-82: the module exists but has no such name, so the import must be
+// refused. "It probably exists somewhere" is not a rule.
+from "../modules/twice.tll" import nosuch
+
+fn main() -> int {
+    return 0
+}

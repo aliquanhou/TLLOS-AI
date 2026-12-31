@@ -1,0 +1,6 @@
+// four: uses twice twice.
+from "./twice.tll" import twice
+
+fn four(x: int) -> int {
+    return twice(twice(x))
+}

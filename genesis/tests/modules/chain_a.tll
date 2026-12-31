@@ -1,0 +1,7 @@
+// chain_a: middle of a three-module chain. The path is relative to THIS file,
+// so "./chain_b.tll" resolves beside it, not beside the entry (R-81).
+from "./chain_b.tll" import level2
+
+fn level1() -> string {
+    return "a>" + level2()
+}

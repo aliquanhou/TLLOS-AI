@@ -1,0 +1,10 @@
+// 24: two different modules import the same third module and both use it, so
+// the third one is compiled in once and reachable from both (R-80, R-82).
+from "./modules/four.tll" import four
+from "./modules/six.tll" import six
+
+fn main() -> int {
+    io.println(four(3))
+    io.println(six(3))
+    return 0
+}

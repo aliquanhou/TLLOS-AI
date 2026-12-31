@@ -1,0 +1,8 @@
+// Negative R-84: cycle_a imports cycle_b, which imports cycle_a again. A cycle
+// is a compile error here, not a silent skip: skipping would make the meaning
+// depend on which file happened to be the entry.
+from "../modules/cycle_a.tll" import ca
+
+fn main() -> int {
+    return ca()
+}

@@ -1,0 +1,12 @@
+// 26: the dependency's wrapper calls render(), and that call must reach the
+// dependency's own render - not the entry module's same-named one (R-82).
+from "./modules/selfcall.tll" import wrapper
+
+fn render() -> string {
+    return "entry-render"
+}
+
+fn main() -> int {
+    io.println(wrapper())
+    return 0
+}

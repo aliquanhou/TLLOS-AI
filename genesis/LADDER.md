@@ -25,17 +25,21 @@
 
 ---
 
-## 2. TLL-0：第一级语言（正式范围）
+## 2. TLL-1：第一级语言（正式范围，v1.1.0）
 
 ```
-プログラム   := fn_decl+
-fn_decl      := "fn" IDENT "(" [param ("," param)*] ")" ["->" IDENT] block
+プログラム   := top_item+
+top_item     := fn_decl
+              | "let" IDENT [":" IDENT] "=" expr        -- 顶层 let = 全局
+              | "from" STRING "import" IDENT ("," IDENT)*
+fn_decl      := "fn" IDENT "(" [param ("," param)*] ")" "->" IDENT block
 param        := IDENT [":" IDENT]
 block        := "{" stmt* "}"
 stmt         := "let" IDENT [":" IDENT] "=" expr
               | IDENT "=" expr
               | "if" expr block ["else" (block | if_stmt)]
               | "while" expr block
+              | "for" IDENT "in" expr block
               | "return" [expr]
               | expr
 expr         := 二元表达式，优先级（松→紧）：
@@ -46,15 +50,17 @@ primary      := INT | STRING | "true" | "false" | IDENT | "(" expr ")"
               | "convert" "." "toString" "(" expr ")"
 ```
 
-**TLL-0 明确不含**（越界即硬错，带行号，绝不猜）：
+**TLL-1 明确不含**（越界即硬错，带行号，绝不猜）：
 
-- 数组 / map 字面量与索引、成员访问
-- `from … import …`、多文件、包
-- 闭包、嵌套函数、一等函数值
-- 全局变量与顶层语句（允许的顶层只有 `fn`）
-- for 循环、`else if` 之外的复杂控制流（`else if` 已支持）
-- 浮点、`break`/`continue`、异常、协程
+- 闭包、嵌套函数、一等函数值（`L-109` / `R-90` 起）
+- 成员访问：`a.b` 只能出现在 `io.print` / `io.println` / `convert.toString` 这三处固定形态，别处的 `.` 一律拒绝
+- `import … as`、通配 `import *`、裸包名、包管理器语义、条件/动态导入
+- 顶层语句：顶层只允许 `fn`、全局 `let`、`from … import`
+- `else if` 之外的复杂控制流残余：`break`/`continue`/`switch`/异常/协程
+- 浮点
 - 类型注解：只解析、不校验（动态语义与参考实现一致）
+
+模块规则见 `R-80..R-87` 与设计文档 `docs/MODULES.md`（编号、规范化路径、环依赖判错、`main` 只许入口、初始化顺序降序）。
 
 **已知语义偏离**（必须在下一级消掉，不得长期驻留）：
 
@@ -70,10 +76,10 @@ primary      := INT | STRING | "true" | "false" | IDENT | "(" expr ")"
 
 | 级 | 内容 | 谁能编它 | 验收门（全部机器可判） |
 |---|---|---|---|
-| **G0（本轮已完成）** | `seedc.c` + TLL-0 + 10 例差分 + 4 例负例 | C 编译器 | ① `seedc` 编出的每例，输出与退出码逐字节等于参考 `tllc`；② 越界输入必须非零退出且带 `error:`；③ 产物必须被 `tllvm` 真实执行 |
-| **G1** | TLL-1：加数组、map、索引、`for`、字符串库、`from/import`、全局 | 仍是 `seedc`（扩展 TLL-0） | 同 G0 三项，语料扩到 ≥20 例，含 ≥5 个越界负例 |
+| **G0（v1.0.0，已完成）** | `seedc.c` + 最小子集 + 10 例差分 + 4 例负例 | C 编译器 | ① `seedc` 编出的每例，输出与退出码逐字节等于**手写期望**（参考编译器只被观察）；② 越界输入必须非零退出且带 `error:`；③ 产物必须被 `tllvm` 真实执行 |
+| **G1（v1.1.0，已完成）** | TLL-1：数组、map、索引、`for`、字符串库、fs、全局、`from/import` | 仍是 `seedc` | 三条同 G0；语料现为 26 正 / 12 负。闭包按台账主动 defer（`L-109`）到 G3 |
 | **G2** | 用 TLL-1 **写一个编译器**（`genesis/compiler.tll`），功能覆盖 TLL-1 自身 | `seedc` 编它 → 得到 `stage1.tllbc` | `stage1` 能编译 `compiler.tll` 得到 `stage2.tllbc`，且 `stage2 == stage1`（字节相同） |
-| **G3** | TLL-2：闭包、一等函数、异常、结构体、类型检查可枚举 | `stage1` | 语料扩到覆盖参考仓库 `tests/` 的 acceptance + scope 全集 |
+| **G3** | TLL-2：闭包、一等函数、异常、结构体、类型检查可枚举 | `stage1` | 语料扩到覆盖参考仓库 `tests/` 的 acceptance + scope 全集；闭包先落地（`L-109`，设计见 `docs/CLOSURES.md`） |
 | **G4** | 用 G3 编出等价于 `tools/TLLC` 的编译器，**替换**原不可验证种子 | `stage2` | 用新链重建 `tools/TLLC/tllc.tllbc`，与 `genesis` 链两次自举字节相同；旧种子退役，写进处置台账 |
 
 铁律：**每一级只允许"多会一点"，不允许"多会的不说"。** 任何本表之外的能力，一律以
@@ -99,11 +105,11 @@ genesis\run-genesis.ps1         # 只跑：建种子 → 差分门 → 负例门
 pwsh genesis\scripts\ledger.ps1 -Check   # 只查台账
 ```
 
-当前状态：**差分 10/10 PASS，负例 4/4 全红（符合预期）**，产物由 `host/c/tllvm.exe` 真实执行，种子产物可重编且字节确定。
+当前状态（v1.1.0）：**正例 26/26 逐字节 PASS，负例 11/11 按各自条款被拒**（`GENESIS: GREEN spec: 57 clauses / 26 cases exact; negative: 11 rejected`），产物由 `host/c/tllvm.exe` 真实执行，种子产物可重编且字节确定。
 证据文件落在 `D:\TLLOS-AI\.build\`（不污染仓库）。
 
 **施工顺序不在本文件，在台账**：`genesis/ledger/register.csv`（视图 `LEDGER.md`）。
-G1 起每条能力登记为一个 id，行序即施工顺序，`depends_on` 未清不许跳。G1 队列：
+每条能力登记为一个 id，行序即施工顺序，`depends_on` 未清不许跳。G1 队列已清：
 `L-101` 内置调用 → `L-102` 数组 → `L-103` map → `L-104` for-in → `L-105` 字符串 →
-`L-106` 文件 → `L-107` 全局变量 → `L-110`/`L-111` 消偏离（已完成）→ `L-108` import → `L-109` 闭包。台账 `ledger/register.csv` 才是权威顺序。
-这七类补齐后，才具备"用 TLL 写编译器"的资格。
+`L-106` 文件 → `L-107` 全局变量 → `L-110`/`L-111` 消偏离 → `L-108` import。
+下一步是 `L-109` 闭包（G3 的第一项）。台账 `ledger/register.csv` 才是权威顺序。

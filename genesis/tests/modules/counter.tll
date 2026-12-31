@@ -1,0 +1,7 @@
+// counter: the single instance both importers share (R-81).
+let count = 0
+
+fn bump() -> int {
+    count = count + 1
+    return count
+}

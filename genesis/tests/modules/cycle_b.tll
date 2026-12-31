@@ -1,0 +1,6 @@
+// cycle_b: closes the loop back to cycle_a (fixture for negative/import_cycle).
+from "./cycle_a.tll" import ca
+
+fn cb() -> int {
+    return ca()
+}

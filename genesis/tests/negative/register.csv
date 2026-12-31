@@ -3,7 +3,10 @@ uninit_global,R-64
 for_missing_in,R-50
 missing_return_type,R-01
 nested_fn,R-06
-import_missing,R-06
+import_missing,R-83
 dot_field_access,R-06
 unknown_builtin,R-06
 block_scope_leak,R-72
+import_cycle,R-84
+import_unknown_name,R-82
+import_main_in_dep,R-87

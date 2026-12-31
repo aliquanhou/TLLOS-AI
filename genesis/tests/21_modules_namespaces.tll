@@ -1,0 +1,13 @@
+// 21: three modules may all define `render`; each call reaches its own module's
+// function because a dependency's names are renamed __mod_<n>__<name> (R-80, R-82).
+from "./modules/paint.tll" import paint
+
+fn render() -> string {
+    return "entry-render"
+}
+
+fn main() -> int {
+    io.println(render())
+    io.println(paint())
+    return 0
+}

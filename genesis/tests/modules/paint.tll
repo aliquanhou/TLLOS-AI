@@ -1,0 +1,6 @@
+// paint: a dependency that imports another dependency and calls it.
+from "./ink.tll" import render
+
+fn paint() -> string {
+    return "paint(" + render() + ")"
+}

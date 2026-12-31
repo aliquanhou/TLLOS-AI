@@ -1,5 +1,5 @@
 id,area,item,status,criterion,evidence,next_action,depends_on,doc
-S-001,seed,种子单文件可编译,DONE,gcc -std=c99 -O2 -Wall -Wextra 零错误零警告,run-genesis.ps1 -> seed 83573 bytes; seedc.c sha256 002AC34F6C37118C (87 KB 级单文件 含全局与短路与块作用域),任何新特性仍在同一文件内实现并保持零警告,-,genesis/seedc.c
+S-001,seed,种子单文件可编译,DONE,gcc -std=c99 -O2 -Wall -Wextra 零错误零警告,run-genesis.ps1 -> GENESIS: GREEN spec 57 clauses / 26 cases exact / negative 11 rejected；seedc.c sha256 61EA66642D673425（61401 B 单文件 含模块与全局与短路与块作用域）,任何新特性仍在同一文件内实现并保持零警告,-,genesis/seedc.c
 S-002,seed,入口跳板与退出码契约,DONE,return 7 的程序进程退出码为 7,差分 test 02_exit7 -> seed[exit=7] ref[exit=7],契约变更须同步 host/c/vm.c 注释与 LADDER 入口段,-,seedc.c emit_entry_wrapper
 S-003,seed,常量池去重与 JSON 转义,DONE,含 制表 引号 反斜杠 空串 的程序常量逐字节等于参考,差分 test 10_escapes -> PASS,新增常量类型必须补转义用例,-,seedc.c json_string
 S-004,seed,产物确定性,DONE,同一源码两次编译的字节码 SHA256 相同,det_a/det_b -> DA9E21C0 相同,把该比对并入 verify.ps1 常驻,S-001,.build/genesis
@@ -35,7 +35,7 @@ L-104,lang,for-in 与 arrays.range,DONE,for x in [10 20] 输出两行且与参�
 L-105,lang,字符串内置,DONE,strings.length 与 charAt 与 substring 三例与本语言期望一致,genesis\run-genesis.ps1 -> 16_strings 21 bytes exact / 17 pass 0 fail / reference agree,无,L-101,spec/TLL0-SPEC.md R-53 R-54 R-55 R-56
 L-106,lang,fs 读写,DONE,写读回环与缺失路径行为符合期望,genesis\run-genesis.ps1 -> 17_fs 38 bytes exact / 18 pass 0 fail / reference agree,无,L-101,spec/TLL0-SPEC.md R-57 R-58 R-59 R-60
 L-107,lang,全局变量与顶层 let,DONE,顶层 let 自增三次后函数内读到 3,genesis\run-genesis.ps1 -> 18_globals 12 bytes exact / 18 pass 0 fail / reference agree / verify.ps1 -> VERIFY GREEN,无 L-108 依赖本条已完成,L-101,spec/TLL0-SPEC.md R-61 R-62 R-63 R-64
-L-108,lang,from/import 多文件,PLANNED,v1.1 六正三负全绿且设计文档先落地,无,写 TLL0-SPEC v1.1 六条条款与 6 正 3 负手写期望,M-001,genesis/BACKLOG-v1.x.md §M-001
+L-108,lang,from/import 多文件,DONE,v1.1 六正四负全绿且设计文档先落地,genesis/run-genesis.ps1 -> spec 57 clauses / 26 cases exact / negative 11 rejected；tests 21..26 逐字节 PASS；import 四负例各自命中 R-83/R-84/R-82/R-87,无,M-001,genesis/spec/TLL0-SPEC.md §R-80..R-87
 L-109,lang,闭包与一等函数,PLANNED,v1.2 五正两负全绿且设计文档先落地,无,写 TLL0-SPEC v1.2 五条条款与 5 正 2 负手写期望,M-002,genesis/BACKLOG-v1.x.md §M-002
 L-110,lang,块级作用域消偏离,DONE,块内 let 遮蔽到 } 为止 块外不可见 且负例被拒,genesis\run-genesis.ps1 -> 20_scope 12 bytes exact / negative block_scope_leak rejected / reference differs 2 2 vs 2 1,无,L-101,spec/TLL0-SPEC.md R-72
 L-111,lang,&& 与 || 短路消偏离,DONE,右操作数在已决定结果的路径上不求值 结果仍是 bool,genesis\run-genesis.ps1 -> 19_logic 29 bytes exact / reference agree,无,L-101,spec/TLL0-SPEC.md R-70 R-71

@@ -1,0 +1,6 @@
+// six: the second importer of the same twice module.
+from "./twice.tll" import twice
+
+fn six(x: int) -> int {
+    return twice(x) + x
+}

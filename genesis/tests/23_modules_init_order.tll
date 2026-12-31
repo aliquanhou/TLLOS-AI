@@ -1,0 +1,11 @@
+// 23: initialisation order is a property of the module numbers, not of the walk:
+// dependencies run first (descending index, entry module last), all inside the
+// entry thunk before CALL main (R-85, R-86). 40 -> 42 -> 1042.
+from "./modules/init_mid.tll" import mid
+
+let grand = mid + 1000
+
+fn main() -> int {
+    io.println(grand)
+    return 0
+}

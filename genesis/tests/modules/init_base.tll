@@ -1,0 +1,3 @@
+// init_base: the deepest module; its global is the root of the initialisation
+// chain in 23_modules_init_order (R-86).
+let base = 40

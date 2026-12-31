@@ -1,0 +1,8 @@
+// Negative R-87: a dependency defines `main`. The VM recognises a module main by
+// the __mod_*__main name pattern, so two of them would leave the process exit
+// code ambiguous - the compiler refuses instead.
+from "../modules/main_dep.tll" import helper
+
+fn main() -> int {
+    return helper()
+}

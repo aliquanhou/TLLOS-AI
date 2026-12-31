@@ -8,9 +8,14 @@
  *
  *     seedc.c (auditable) -> foo.tllbc -> tllvm  -> stdout / exit code
  *
- * Language accepted: TLL-0, the deliberately small bootstrap subset described
- * in genesis/LADDER.md. Anything outside TLL-0 is a hard error with a line
+ * Language accepted: TLL-1, the deliberately small bootstrap subset described
+ * in genesis/LADDER.md. Anything outside TLL-1 is a hard error with a line
  * number - the seed never guesses.
+ *
+ * TLL-1 adds modules on top of TLL-0: `from "./x.tll" import a, b`. The rules
+ * are written down in docs/MODULES.md (D-M1..D-M8, spec clauses R-80..R-87) and
+ * the seed implements exactly those, no more. Still one file, still no VM of its
+ * own.
  *
  * Usage: seedc <input.tll> -o <output.tllbc>
  */
@@ -84,6 +89,8 @@ static void tok_push(int kind, const char *text, long ival, int line) {
 static void tokenize(const char *src) {
     int line = 1;
     const char *p = src;
+    g_ntok = 0;          /* every module tokenises into its own stream */
+    g_pos = 0;
     while (*p) {
         if (*p == '\n') { line++; p++; continue; }
         if (isspace((unsigned char)*p)) { p++; continue; }
@@ -112,7 +119,7 @@ static void tokenize(const char *src) {
         if (isdigit((unsigned char)*p)) {
             const char *s = p;
             while (isdigit((unsigned char)*p)) p++;
-            if (*p == '.') die("float literals are outside TLL-0");
+            if (*p == '.') die("float literals are outside TLL-1");
             char *num = (char *)xmalloc((size_t)(p - s) + 1);
             memcpy(num, s, (size_t)(p - s));
             num[p - s] = 0;
@@ -170,6 +177,283 @@ static void tokenize(const char *src) {
         die("unexpected character '%c' (0x%02X)", *p, (unsigned char)*p);
     }
     tok_push(T_EOF, NULL, 0, line);
+}
+
+/* ----------------------------------------------------------------- modules
+   Four rules, all of them written down in docs/MODULES.md before this code:
+
+   D-M1/R-80  the entry file is module 0; dependencies take 1..N in the order a
+              depth-first walk first reaches them. Numbering is preorder, which
+              is what makes "descending index" a valid initialisation order.
+   D-M2/R-81  a module's identity is its normalised path: separators unified,
+              ./ and ../ resolved textually, .tll appended, key case-folded
+              (Windows paths are not case sensitive). Two spellings of the same
+              file are ONE module, compiled once and initialised once.
+   D-M4/R-85  globalCount stays one program-wide table; each module owns a
+              contiguous segment in module order, in declaration order.
+   D-M5/R-86  top-level `let` initialisers run dependencies-first: descending
+              module index, then the entry module last, all before CALL main.
+
+   Dependency functions are renamed __mod_<n>__<name>. The entry module keeps
+   bare names, so the entry thunk stays __mod_0__main exactly as LADDER.md §1
+   describes and the VM needs no change. */
+
+typedef struct { char *name; int fnIdx; } FnSym;            /* source name -> function */
+typedef struct { char *name; int kind; int idx; } Bind;      /* imported name, 0=fn 1=global */
+typedef struct { char *path; char **names; int nnames; int target; int line; } Imp;
+
+typedef struct {
+    char *path;          /* normalised path used to open the file              */
+    char *key;           /* case-folded path: the module identity              */
+    char *src;
+    Tok  *tok;
+    int   ntok;
+    int   tokcap;        /* token capacity travels with the stream: one shared
+                            capacity for several streams corrupts the heap */
+    int   idx;
+    int   state;         /* 0 fresh, 1 on the dfs stack, 2 finished            */
+    int   initIdx;       /* the __mod_<n>__init thunk that runs its top-level lets */
+    char  prefix[32];    /* "__mod_<n>__" for dependencies, "" for the entry   */
+    FnSym *fns;  int nfns,  fncap;
+    Bind  *binds; int nbinds, bindcap;
+    Imp   *imps;  int nimps,  impcap;
+} Module;
+
+static Module *g_mod = NULL;
+static int g_nmod = 0, g_modcap = 0;
+static int g_curmod = 0;
+
+static char *read_file(const char *path);
+
+static int ends_with(const char *s, const char *suf) {
+    size_t a = strlen(s), b = strlen(suf);
+    return a >= b && strcmp(s + a - b, suf) == 0;
+}
+
+static void path_dir(const char *p, char *out, size_t osz) {
+    const char *slash = NULL, *q;
+    size_t n;
+    for (q = p; *q; q++) if (*q == '/' || *q == '\\') slash = q;
+    if (!slash) { out[0] = 0; return; }
+    n = (size_t)(slash - p);
+    if (n >= osz) n = osz - 1;
+    memcpy(out, p, n);
+    out[n] = 0;
+}
+
+static void path_key(const char *path, char *out, size_t osz) {
+    size_t i = 0;
+    for (; path[i] && i + 1 < osz; i++) out[i] = (char)tolower((unsigned char)path[i]);
+    out[i] = 0;
+}
+
+/* Textual normalisation, deliberately not a filesystem call: the same source
+   tree must number its modules the same way on any host. */
+static void path_norm(const char *cur, const char *imp, char *out, size_t osz) {
+    char dir[1024], joined[2048], res[2048];
+    char seg[256][128];
+    int ns = 0;
+    size_t rlen = 0;
+    const char *p;
+
+    path_dir(cur, dir, sizeof(dir));
+    if (dir[0]) snprintf(joined, sizeof(joined), "%s/%s", dir, imp);
+    else snprintf(joined, sizeof(joined), "%s", imp);
+
+    p = joined;
+    while (*p && ns < 256) {
+        const char *s;
+        size_t n;
+        while (*p == '/' || *p == '\\') p++;
+        if (!*p) break;
+        s = p;
+        while (*p && *p != '/' && *p != '\\') p++;
+        n = (size_t)(p - s);
+        if (n >= sizeof(seg[0])) n = sizeof(seg[0]) - 1;
+        memcpy(seg[ns], s, n);
+        seg[ns][n] = 0;
+        ns++;
+    }
+
+    res[0] = 0;
+    for (int i = 0; i < ns; i++) {
+        const char *s = seg[i];
+        size_t n;
+        if (!strcmp(s, ".")) continue;
+        if (!strcmp(s, "..")) {
+            while (rlen > 0 && res[rlen - 1] != '/') rlen--;
+            if (rlen > 0) rlen--;
+            res[rlen] = 0;
+            continue;
+        }
+        n = strlen(s);
+        if (rlen + n + 2 >= sizeof(res)) die("module path too long");
+        if (rlen > 0) res[rlen++] = '/';
+        memcpy(res + rlen, s, n);
+        rlen += n;
+        res[rlen] = 0;
+    }
+    if (rlen == 0) die("module path resolves to nothing");
+    if (!ends_with(res, ".tll")) {
+        if (rlen + 5 >= sizeof(res)) die("module path too long");
+        memcpy(res + rlen, ".tll", 4);
+        rlen += 4;
+        res[rlen] = 0;
+    }
+    snprintf(out, osz, "%s", res);
+}
+
+static int file_exists(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    fclose(f);
+    return 1;
+}
+
+static int mod_add(const char *path) {
+    char key[2048];
+    Module *m;
+    path_key(path, key, sizeof(key));
+    for (int i = 0; i < g_nmod; i++)
+        if (strcmp(g_mod[i].key, key) == 0) return i;
+    if (g_nmod == g_modcap) {
+        g_modcap = g_modcap ? g_modcap * 2 : 8;
+        g_mod = (Module *)xrealloc(g_mod, (size_t)g_modcap * sizeof(Module));
+    }
+    m = &g_mod[g_nmod];
+    memset(m, 0, sizeof(Module));
+    m->path = xstrdup(path);
+    m->key = xstrdup(key);
+    m->idx = g_nmod;
+    if (g_nmod > 0) snprintf(m->prefix, sizeof(m->prefix), "__mod_%d__", g_nmod);
+    else m->prefix[0] = 0;
+    return g_nmod++;
+}
+
+/* Swapping the token stream is what lets one parser serve every module: the
+   file/line state that errors report moves with it. */
+static void mod_enter(Module *m) {
+    g_tok = m->tok;
+    g_ntok = m->ntok;
+    g_tokcap = m->tokcap;
+    g_pos = 0;
+    g_file = m->path;
+    g_curmod = m->idx;
+}
+
+static void mod_leave(Module *m) {
+    m->tok = g_tok;
+    m->ntok = g_ntok;
+    m->tokcap = g_tokcap;
+}
+
+static void imp_add(Module *m, const char *path, char *const *names, int nnames, int line) {
+    Imp *im;
+    if (m->nimps == m->impcap) {
+        m->impcap = m->impcap ? m->impcap * 2 : 4;
+        m->imps = (Imp *)xrealloc(m->imps, (size_t)m->impcap * sizeof(Imp));
+    }
+    im = &m->imps[m->nimps];
+    memset(im, 0, sizeof(Imp));
+    im->path = xstrdup(path);
+    im->line = line;
+    im->nnames = nnames;
+    if (nnames > 0) {
+        im->names = (char **)xmalloc((size_t)nnames * sizeof(char *));
+        for (int i = 0; i < nnames; i++) im->names[i] = xstrdup(names[i]);
+    }
+    m->nimps++;
+}
+
+/* Collect `from "path" import a, b` from a module's tokens. Resolution and
+   recursion happen afterwards, because those reallocate g_mod and swap the
+   token stream out from under this scan. */
+static void collect_imports(Module *m) {
+    int depth = 0;
+    for (int i = 0; i < m->ntok; i++) {
+        Tok *t = &m->tok[i];
+        if (t->kind == T_PUNCT) {
+            if (!strcmp(t->text, "{")) depth++;
+            else if (!strcmp(t->text, "}")) depth--;
+            continue;
+        }
+        if (depth != 0 || t->kind != T_ID) continue;
+        g_file = m->path;
+        g_line = t->line;
+        if (!strcmp(t->text, "import")) {
+            die("write 'from \"./file.tll\" import name': a bare 'import' is not part of TLL-1");
+        }
+        if (strcmp(t->text, "from") != 0) continue;
+        {
+            int j = i + 1;
+            char *names[128];
+            int nnames = 0;
+            if (j >= m->ntok || m->tok[j].kind != T_STR)
+                die("expected a quoted module path after 'from'");
+            {
+                char *path = m->tok[j].text;
+                j++;
+                if (j >= m->ntok || m->tok[j].kind != T_ID || strcmp(m->tok[j].text, "import") != 0)
+                    die("expected 'import' after the module path '%s'", path);
+                j++;
+                for (;;) {
+                    if (j >= m->ntok || m->tok[j].kind != T_ID)
+                        die("expected a name to import from '%s'", path);
+                    if (nnames < 128) names[nnames++] = m->tok[j].text;
+                    j++;
+                    if (j < m->ntok && m->tok[j].kind == T_PUNCT && !strcmp(m->tok[j].text, ",")) { j++; continue; }
+                    break;
+                }
+                imp_add(m, path, names, nnames, t->line);
+                i = j - 1;      /* the whole statement is consumed; continue after it */
+            }
+        }
+    }
+}
+
+static void mod_load(int mi, int *stack, int depth, const char *fromfile, int line) {
+    Module *m = &g_mod[mi];
+    char full[2048];
+    if (m->state == 2) return;
+    if (m->state == 1) {
+        fprintf(stderr, "seedc: %s:%d: error: circular import: ", fromfile, line);
+        for (int i = 0; i < depth && i < 128; i++) fprintf(stderr, "%s -> ", g_mod[stack[i]].path);
+        fprintf(stderr, "%s\n", m->path);
+        exit(1);
+    }
+    if (!m->src) {
+        if (!file_exists(m->path)) {
+            fprintf(stderr, "seedc: %s:%d: error: cannot resolve module: %s\n", fromfile, line, m->path);
+            exit(1);
+        }
+        m->src = read_file(m->path);
+    }
+    m->state = 1;
+    mod_enter(m);
+    tokenize(m->src);
+    m->tok = g_tok;                 /* collect_imports reads the saved stream */
+    m->ntok = g_ntok;
+    m->tokcap = g_tokcap;
+    collect_imports(m);
+    mod_leave(m);
+
+    if (depth < 128) stack[depth] = mi;
+    for (int k = 0; k < g_mod[mi].nimps; k++) {
+        int target;
+        const char *impath;
+        int imline;
+        /* g_mod is reallocated by mod_add and by the recursion below, so take
+           everything out of the row before touching it again */
+        impath = g_mod[mi].imps[k].path;
+        imline = g_mod[mi].imps[k].line;
+        g_file = g_mod[mi].path;
+        g_line = imline;
+        path_norm(g_mod[mi].path, impath, full, sizeof(full));
+        target = mod_add(full);
+        g_mod[mi].imps[k].target = target;
+        mod_load(target, stack, depth + 1, g_mod[mi].path, imline);
+    }
+    g_mod[mi].state = 2;
 }
 
 /* --------------------------------------------------------------- constants */
@@ -286,25 +570,27 @@ static int find_var(const char *name) {
 /* ------------------------------------------------------------ global table */
 
 /* A top-level `let g = e` owns a global slot, not a local one. Globals are
-   numbered in declaration order, which is also the order the entry thunk
-   initialises them in, so a global is readable from any function but carries
-   null until its initialiser has run. */
-typedef struct { char *name; } Global;
+   numbered in module order and then in declaration order inside each module
+   (D-M4/R-85), so a module's globals form one contiguous segment. A global is
+   readable from any function of its own module but carries null until its
+   initialiser has run; another module sees it only through `from ... import`. */
+typedef struct { char *name; int mod; } Global;
 static Global *g_glob = NULL;
 static int  g_nglob = 0, g_globcap = 0;
 
-static int add_global(const char *name) {
+static int add_global(int mod, const char *name) {
     if (g_nglob == g_globcap) {
         g_globcap = g_globcap ? g_globcap * 2 : 8;
         g_glob = (Global *)xrealloc(g_glob, (size_t)g_globcap * sizeof(Global));
     }
     g_glob[g_nglob].name = xstrdup(name);
+    g_glob[g_nglob].mod = mod;
     return g_nglob++;
 }
 
-static int lookup_global(const char *name) {
+static int lookup_global_in(int mod, const char *name) {
     for (int i = 0; i < g_nglob; i++)
-        if (strcmp(g_glob[i].name, name) == 0) return i;
+        if (g_glob[i].mod == mod && strcmp(g_glob[i].name, name) == 0) return i;
     return -1;
 }
 
@@ -347,10 +633,50 @@ static const char *tok_desc(Tok *t) {
 static int  parse_expr(void);
 static void parse_block(void);
 
-static int lookup_fn(const char *name) {
-    for (int i = 0; i < g_nfn; i++)
-        if (strcmp(g_fn[i].name, name) == 0) return i;
+/* Name resolution is module-scoped (D-M3/R-82): a name is visible because the
+   module declares it or imported it, never because some other module happens to
+   declare it. The import binding is resolved once, after every module's symbols
+   are known, and then read straight from the table. */
+static int fn_own(int mod, const char *name) {
+    Module *m = &g_mod[mod];
+    for (int i = 0; i < m->nfns; i++)
+        if (strcmp(m->fns[i].name, name) == 0) return m->fns[i].fnIdx;
     return -1;
+}
+
+static int bind_add(int mod, const char *name, int kind, int idx) {
+    Module *m = &g_mod[mod];
+    for (int i = 0; i < m->nbinds; i++)
+        if (strcmp(m->binds[i].name, name) == 0)
+            die("name '%s' is imported twice", name);
+    if (m->nbinds == m->bindcap) {
+        m->bindcap = m->bindcap ? m->bindcap * 2 : 4;
+        m->binds = (Bind *)xrealloc(m->binds, (size_t)m->bindcap * sizeof(Bind));
+    }
+    m->binds[m->nbinds].name = xstrdup(name);
+    m->binds[m->nbinds].kind = kind;
+    m->binds[m->nbinds].idx = idx;
+    return m->nbinds++;
+}
+
+static int bind_lookup(int mod, const char *name, int kind) {
+    Module *m = &g_mod[mod];
+    for (int i = 0; i < m->nbinds; i++)
+        if (m->binds[i].kind == kind && strcmp(m->binds[i].name, name) == 0)
+            return m->binds[i].idx;
+    return -1;
+}
+
+static int resolve_fn(const char *name) {
+    int idx = fn_own(g_curmod, name);
+    if (idx >= 0) return idx;
+    return bind_lookup(g_curmod, name, 0);
+}
+
+static int resolve_global(const char *name) {
+    int idx = lookup_global_in(g_curmod, name);
+    if (idx >= 0) return idx;
+    return bind_lookup(g_curmod, name, 1);
 }
 
 static void skip_type_annotation(void) {
@@ -555,7 +881,7 @@ static int parse_primary(void) {
             advance();
             char prop[128];
             expect_id(prop, sizeof(prop));
-            if (!is_punct("(")) die("%s.%s used as a value is outside TLL-0", name, prop);
+            if (!is_punct("(")) die("%s.%s used as a value is outside TLL-1", name, prop);
             if (strcmp(name, "io") == 0 && (strcmp(prop, "println") == 0 || strcmp(prop, "print") == 0)) {
                 advance();
                 int r = parse_expr();
@@ -575,11 +901,11 @@ static int parse_primary(void) {
             }
             int bidx = builtin_index(name, prop);
             if (bidx >= 0) return gen_builtin_call(bidx);
-            die("builtin %s.%s is outside TLL-0", name, prop);
+            die("builtin %s.%s is outside TLL-1", name, prop);
         }
 
         if (is_punct("(")) {
-            int idx = lookup_fn(name);
+            int idx = resolve_fn(name);
             if (idx < 0) die("call to undefined function '%s'", name);
             return gen_call_args_and_emit(idx);
         }
@@ -590,8 +916,9 @@ static int parse_primary(void) {
             fn_push_instr(OP_LOAD_VAR, r, slot, 0, 2);
             return r;
         }
-        /* R-61: no local of that name -> try the global table before giving up. */
-        int gi = lookup_global(name);
+        /* R-61: no local of that name -> try the globals this module owns or
+           imported before giving up. */
+        int gi = resolve_global(name);
         if (gi >= 0) {
             int r = newreg();
             fn_push_instr(OP_LOAD_GLOBAL, r, gi, 0, 2);   /* LOAD_GLOBAL a=dst b=index */
@@ -881,8 +1208,8 @@ static void parse_stmt(void) {
         g_nvar = savedVars;
         return;
     }
-    if (is_id("fn")) die("nested functions are outside TLL-0");
-    if (is_id("from") || is_id("import")) die("imports are outside TLL-0 (single-module programs only)");
+    if (is_id("fn")) die("nested functions are outside TLL-1 (they arrive with closures, L-109)");
+    if (is_id("from") || is_id("import")) die("imports are only allowed at the top level of a module");
 
     /* indexed assignment:  name[i] = value */
     if (peek()->kind == T_ID && peek_at(1)->kind == T_PUNCT &&
@@ -909,7 +1236,7 @@ static void parse_stmt(void) {
         char name[128];
         snprintf(name, sizeof(name), "%s", peek()->text);
         int slot = find_var(name);
-        int gi = (slot < 0) ? lookup_global(name) : -1;
+        int gi = (slot < 0) ? resolve_global(name) : -1;
         if (slot < 0 && gi < 0) die("assignment to undefined variable '%s'", name);
         advance(); advance();
         int r = parse_expr();
@@ -983,10 +1310,10 @@ static void parse_function_body(int fnIdx) {
 
 /* --------------------------------------------------------------- top level */
 
-static void prescan_functions(void) {
+static void prescan_functions(Module *m) {
     int depth = 0;
-    for (int i = 0; i < g_ntok; i++) {
-        Tok *t = &g_tok[i];
+    for (int i = 0; i < m->ntok; i++) {
+        Tok *t = &m->tok[i];
         if (t->kind == T_PUNCT) {
             if (!strcmp(t->text, "{")) depth++;
             else if (!strcmp(t->text, "}")) depth--;
@@ -996,135 +1323,235 @@ static void prescan_functions(void) {
 
         /* fn NAME ( params... ) */
         int j = i + 1;
-        if (g_tok[j].kind != T_ID) die("expected a function name after 'fn'");
         char name[128];
-        snprintf(name, sizeof(name), "%s", g_tok[j].text);
-        if (lookup_fn(name) >= 0) die("function '%s' defined twice", name);
+        g_file = m->path;
+        g_line = t->line;
+        if (j >= m->ntok || m->tok[j].kind != T_ID) die("expected a function name after 'fn'");
+        snprintf(name, sizeof(name), "%s", m->tok[j].text);
+        if (m->idx > 0 && strcmp(name, "main") == 0)
+            die("'main' is only allowed in the entry module: the VM recognises a module "
+                "main by the __mod_*__main name pattern, so two of them leave the exit "
+                "code ambiguous (R-87)");
+        if (fn_own(m->idx, name) >= 0) die("function '%s' defined twice", name);
         j++;
-        if (g_tok[j].kind != T_PUNCT || strcmp(g_tok[j].text, "(") != 0)
+        if (j >= m->ntok || m->tok[j].kind != T_PUNCT || strcmp(m->tok[j].text, "(") != 0)
             die("expected '(' after function name '%s'", name);
         j++;
         int params = 0;
         int expect_param = 1;
-        while (g_tok[j].kind != T_EOF) {
-            if (g_tok[j].kind == T_PUNCT && !strcmp(g_tok[j].text, ")")) break;
-            if (g_tok[j].kind == T_PUNCT && !strcmp(g_tok[j].text, ",")) { expect_param = 1; j++; continue; }
-            if (g_tok[j].kind == T_PUNCT && !strcmp(g_tok[j].text, ":")) { j++; j++; continue; }
+        while (j < m->ntok && m->tok[j].kind != T_EOF) {
+            if (m->tok[j].kind == T_PUNCT && !strcmp(m->tok[j].text, ")")) break;
+            if (m->tok[j].kind == T_PUNCT && !strcmp(m->tok[j].text, ",")) { expect_param = 1; j++; continue; }
+            if (m->tok[j].kind == T_PUNCT && !strcmp(m->tok[j].text, ":")) { j++; j++; continue; }
             if (expect_param) { params++; expect_param = 0; }
             j++;
         }
         /* R-01: the return type is not optional. `fn main() {` is a gap, not sugar. */
-        if (!(g_tok[j].kind == T_PUNCT && !strcmp(g_tok[j].text, ")")))
+        if (!(j < m->ntok && m->tok[j].kind == T_PUNCT && !strcmp(m->tok[j].text, ")")))
             die("expected ')' after the parameters of '%s'", name);
         j++;
-        if (!(g_tok[j].kind == T_PUNCT && !strcmp(g_tok[j].text, "->")))
+        if (!(j < m->ntok && m->tok[j].kind == T_PUNCT && !strcmp(m->tok[j].text, "->")))
             die("function '%s' must declare '-> <type>' (the return type is required)", name);
         j++;
-        if (g_tok[j].kind != T_ID) die("expected a return type after '->' in '%s'", name);
+        if (j >= m->ntok || m->tok[j].kind != T_ID) die("expected a return type after '->' in '%s'", name);
         j++;
-        if (!(g_tok[j].kind == T_PUNCT && !strcmp(g_tok[j].text, "{")))
+        if (!(j < m->ntok && m->tok[j].kind == T_PUNCT && !strcmp(m->tok[j].text, "{")))
             die("expected '{' after the return type of '%s'", name);
         if (g_nfn == g_fncap) {
             g_fncap = g_fncap ? g_fncap * 2 : 16;
             g_fn = (Fn *)xrealloc(g_fn, (size_t)g_fncap * sizeof(Fn));
         }
         memset(&g_fn[g_nfn], 0, sizeof(Fn));
-        g_fn[g_nfn].name = xstrdup(name);
+        {
+            char internal[192];
+            snprintf(internal, sizeof(internal), "%s%s", m->prefix, name);
+            g_fn[g_nfn].name = xstrdup(internal);
+        }
         g_fn[g_nfn].paramCount = params;
+        if (m->nfns == m->fncap) {
+            m->fncap = m->fncap ? m->fncap * 2 : 8;
+            m->fns = (FnSym *)xrealloc(m->fns, (size_t)m->fncap * sizeof(FnSym));
+        }
+        m->fns[m->nfns].name = xstrdup(name);
+        m->fns[m->nfns].fnIdx = g_nfn;
+        m->nfns++;
         g_nfn++;
     }
 }
 
-static void prescan_globals(void) {
+static void prescan_globals(Module *m) {
     int depth = 0;
-    for (int i = 0; i < g_ntok; i++) {
-        Tok *t = &g_tok[i];
+    for (int i = 0; i < m->ntok; i++) {
+        Tok *t = &m->tok[i];
         if (t->kind == T_PUNCT) {
             if (!strcmp(t->text, "{")) depth++;
             else if (!strcmp(t->text, "}")) depth--;
             continue;
         }
         if (depth != 0 || t->kind != T_ID || strcmp(t->text, "let") != 0) continue;
-        if (g_tok[i + 1].kind != T_ID) continue;                 /* not a declaration */
-        if (!(g_tok[i + 2].kind == T_PUNCT && !strcmp(g_tok[i + 2].text, "=")))
-            die("top-level let '%s' must be initialised (TLL-0 has no uninitialised globals)",
-                g_tok[i + 1].text);
-        if (lookup_global(g_tok[i + 1].text) >= 0)
-            die("global '%s' declared twice", g_tok[i + 1].text);
-        add_global(g_tok[i + 1].text);
+        if (i + 1 >= m->ntok || m->tok[i + 1].kind != T_ID) continue;      /* not a declaration */
+        g_file = m->path;
+        g_line = t->line;
+        if (!(i + 2 < m->ntok && m->tok[i + 2].kind == T_PUNCT && !strcmp(m->tok[i + 2].text, "=")))
+            die("top-level let '%s' must be initialised (TLL-1 has no uninitialised globals)",
+                m->tok[i + 1].text);
+        if (lookup_global_in(m->idx, m->tok[i + 1].text) >= 0)
+            die("global '%s' declared twice", m->tok[i + 1].text);
+        add_global(m->idx, m->tok[i + 1].text);
     }
 }
 
-/* The entry thunk is created before the bodies so that top-level `let`
-   initialisers can be emitted straight into it while the program is walked
-   once, front to back. CALL main + HALT are appended at the end. */
+/* Every module gets its own init thunk: `__mod_0__init` for the entry module,
+   `__mod_<n>__init` for a dependency. That module's top-level `let`
+   initialisers are emitted into it during the module's single pass, so the code
+   is written once and in source order. The entry thunk `__mod_0__main` then
+   calls the init thunks dependencies-first (descending module index, entry
+   last), calls main, and halts - D-M5/R-86. */
 static int g_wrapIdx = -1, g_wrapReg = 0, g_mainIdx = -1, g_entryIdx = -1;
+static int *g_initIdx = NULL;      /* one init thunk per module */
+static int *g_initReg = NULL;      /* that thunk's monotonic register cursor */
 
-static void begin_entry_wrapper(void) {
-    g_mainIdx = lookup_fn("main");
-    if (g_mainIdx < 0) die("this program has no fn main() - TLL-0 requires one");
+static int fn_new(const char *name, int localCount) {
     if (g_nfn == g_fncap) {
         g_fncap = g_fncap ? g_fncap * 2 : 16;
         g_fn = (Fn *)xrealloc(g_fn, (size_t)g_fncap * sizeof(Fn));
     }
     memset(&g_fn[g_nfn], 0, sizeof(Fn));
-    g_fn[g_nfn].name = xstrdup("__mod_0__main");
-    g_fn[g_nfn].paramCount = 0;
-    g_fn[g_nfn].localCount = 1;
-    g_wrapIdx = g_nfn++;
+    g_fn[g_nfn].name = xstrdup(name);
+    g_fn[g_nfn].localCount = localCount;
+    return g_nfn++;
+}
+
+static void create_thunks(void) {
+    g_initIdx = (int *)xmalloc((size_t)g_nmod * sizeof(int));
+    g_initReg = (int *)xmalloc((size_t)g_nmod * sizeof(int));
+    for (int i = 0; i < g_nmod; i++) {
+        char name[64];
+        if (i == 0) snprintf(name, sizeof(name), "__mod_0__init");
+        else snprintf(name, sizeof(name), "%sinit", g_mod[i].prefix);
+        g_initIdx[i] = fn_new(name, 1);
+        g_initReg[i] = 0;
+        g_mod[i].initIdx = g_initIdx[i];
+    }
+    /* R-01/R-87: main lives in the entry module and nowhere else (a dependency
+       defining it was already refused while prescanning functions). */
+    g_mainIdx = fn_own(0, "main");
+    if (g_mainIdx < 0) die("this program has no fn main() in its entry module - TLL-1 requires one");
+    g_wrapIdx = fn_new("__mod_0__main", 1);
     g_wrapReg = 0;
 }
 
 static void finish_entry_wrapper(void) {
     g_cur = g_wrapIdx;
     g_nextreg = g_wrapReg;
+    for (int i = g_nmod - 1; i >= 0; i--)         /* dependencies first */
+        fn_push_instr(OP_CALL, 0, g_initIdx[i], 0, 3);
     fn_push_instr(OP_CALL, 0, g_mainIdx, 0, 3);   /* r0 = main()  */
     fn_push_instr(OP_HALT, 0, 0, 0, 0);
     g_fn[g_wrapIdx].localCount = g_nextreg > 0 ? g_nextreg : 1;
     g_entryIdx = g_wrapIdx;
 }
 
-static void generate(void) {
-    g_pos = 0;
+static void skip_import_stmt(void) {
+    advance();                                   /* from  */
+    if (peek()->kind != T_STR) die("expected a quoted module path after 'from'");
+    advance();
+    if (!is_id("import")) die("expected 'import' after the module path");
+    advance();
+    for (;;) {
+        if (peek()->kind != T_ID) die("expected a name to import");
+        advance();
+        if (is_punct(",")) { advance(); continue; }
+        break;
+    }
+    if (is_punct(";")) advance();
+}
+
+static void gen_module(Module *m) {
     int emitted = 0;
-    begin_entry_wrapper();
+    mod_enter(m);
+    g_cur = m->initIdx;
+    g_nextreg = g_initReg[m->idx];
     while (peek()->kind != T_EOF) {
         if (is_id("fn")) {
             advance();
-            if (emitted >= g_nfn) die("internal: more functions than prescanned");
-            int idx = emitted;          /* declaration order == prescan order */
+            if (emitted >= m->nfns) die("internal: more functions than prescanned in %s", m->path);
             g_line = peek()->line;
-            parse_function_body(idx);
+            g_initReg[m->idx] = g_nextreg;      /* parse_function_body resets it */
+            parse_function_body(m->fns[emitted].fnIdx);
             emitted++;
+            g_cur = m->initIdx;
+            g_nextreg = g_initReg[m->idx];
             continue;
         }
 
-        /* top-level `let g = e`: the initialiser runs in the entry thunk before
-           main is called, and lands in a global slot (not a local). */
+        if (is_id("from")) {
+            g_line = peek()->line;
+            skip_import_stmt();                 /* imports are compile-time only */
+            continue;
+        }
+        if (is_id("import")) {
+            g_line = peek()->line;
+            die("write 'from \"./file.tll\" import name': a bare 'import' is not part of TLL-1");
+        }
+
+        /* top-level `let g = e`: the initialiser lands in this module's global
+           segment and runs in this module's init thunk. */
         if (is_id("let")) {
             g_line = peek()->line;
-            g_cur = g_wrapIdx;
-            g_nextreg = g_wrapReg;
             advance();
             char name[128];
             expect_id(name, sizeof(name));
-            int gi = lookup_global(name);
+            int gi = lookup_global_in(m->idx, name);
             if (gi < 0) die("internal: global '%s' was not prescanned", name);
             skip_type_annotation();
             expect_punct("=");
             int r = parse_expr();
             fn_push_instr(OP_STORE_GLOBAL, gi, r, 0, 2);   /* STORE_GLOBAL a=index b=src */
             if (is_punct(";")) advance();
-            g_wrapReg = g_nextreg;
             continue;
         }
 
         if (is_punct(";")) { advance(); continue; }
-        die("top-level statement '%s' is outside TLL-0 (only fn definitions and let g = e)",
+        die("top-level statement '%s' is outside TLL-1 (only fn definitions, from-import, and let g = e)",
             tok_desc(peek()));
     }
-    if (emitted != g_nfn - 1) die("internal: function count mismatch");
-    if (g_nfn - 1 == 0) die("no functions in this program");
+    /* Close the init thunk: a function that falls off its end would otherwise
+       run straight into the next function's instructions. */
+    {
+        int idx = const_add(C_NULL, 0, NULL);
+        int r = newreg();
+        fn_push_instr(OP_LOAD_CONST, r, idx, 0, 2);
+        fn_push_instr(OP_RET, r, 0, 0, 1);
+    }
+    g_initReg[m->idx] = g_nextreg;
+    if (emitted != m->nfns) die("internal: function count mismatch in %s", m->path);
+    mod_leave(m);
+}
+
+static void resolve_imports(void) {
+    for (int i = 0; i < g_nmod; i++) {
+        for (int k = 0; k < g_mod[i].nimps; k++) {
+            int target = g_mod[i].imps[k].target;
+            int line = g_mod[i].imps[k].line;
+            for (int n = 0; n < g_mod[i].imps[k].nnames; n++) {
+                const char *name = g_mod[i].imps[k].names[n];
+                int fi, gi;
+                g_file = g_mod[i].path;
+                g_line = line;
+                fi = fn_own(target, name);
+                if (fi >= 0) { bind_add(i, name, 0, fi); continue; }
+                gi = lookup_global_in(target, name);
+                if (gi >= 0) { bind_add(i, name, 1, gi); continue; }
+                die("module %s has no name '%s' to import", g_mod[target].path, name);
+            }
+        }
+    }
+}
+
+static void generate(void) {
+    create_thunks();
+    for (int i = 0; i < g_nmod; i++) gen_module(&g_mod[i]);
     finish_entry_wrapper();
 }
 
@@ -1231,12 +1658,26 @@ int main(int argc, char **argv) {
         return 2;
     }
 
-    g_file = in;
-    char *src = read_file(in);
-    tokenize(src);
-    prescan_functions();
-    prescan_globals();
+    /* Load the module graph first: numbering, identity and cycle detection all
+       happen before any code is generated, because a function index and a global
+       slot are only meaningful once every module is known (D-M1/D-M2). */
+    {
+        char entrypath[2048];
+        int stack[128];
+        int mi;
+        path_norm("", in, entrypath, sizeof(entrypath));
+        g_file = entrypath;
+        g_line = 1;
+        mi = mod_add(entrypath);
+        mod_load(mi, stack, 0, entrypath, 1);
+        if (mi != 0) die("internal: the entry file is not module 0");
+    }
+    for (int i = 0; i < g_nmod; i++) prescan_functions(&g_mod[i]);
+    for (int i = 0; i < g_nmod; i++) prescan_globals(&g_mod[i]);
+    resolve_imports();
     generate();
+
+    g_file = in;
 
     /* localCount is finalised here: every function's slots were added while its
        body was generated, so record the per-function count now. */

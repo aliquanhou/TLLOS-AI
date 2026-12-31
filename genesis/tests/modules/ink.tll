@@ -1,0 +1,4 @@
+// ink: leaf dependency. Its `render` has the same source name as the entry's.
+fn render() -> string {
+    return "ink-render"
+}

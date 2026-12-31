@@ -1,0 +1,8 @@
+// 22: entry -> chain_a -> chain_b: a three-module chain, numbered 0,1,2 in the
+// order the depth-first walk first reaches them (R-80).
+from "./modules/chain_a.tll" import level1
+
+fn main() -> int {
+    io.println(level1())
+    return 0
+}

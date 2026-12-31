@@ -1,0 +1,9 @@
+// main_dep: a dependency that wrongly declares `main` (fixture for
+// negative/import_main_in_dep). Errors are reported against this file and line.
+fn helper() -> int {
+    return 1
+}
+
+fn main() -> int {
+    return 2
+}

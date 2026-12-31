@@ -17,5 +17,11 @@ case,spec,exit
 16_strings,R-53 R-54 R-55 R-56,0
 17_fs,R-57 R-58 R-59 R-60,0
 18_globals,R-61 R-62 R-63,0
-19_logic,R-70 R-71 R-13
-20_scope,R-72 R-22 R-50
+19_logic,R-70 R-71 R-13,0
+20_scope,R-72 R-22 R-50,0
+21_modules_namespaces,R-80 R-82,0
+22_modules_chain,R-80 R-81,0
+23_modules_init_order,R-85 R-86,0
+24_modules_shared_dep,R-80 R-82,0
+25_modules_init_once,R-81 R-85,0
+26_modules_own_calls,R-82,0
