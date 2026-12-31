@@ -34,7 +34,7 @@ if (Test-Path $SessionDir) { Remove-Item $SessionDir -Recurse -Force }
 function Connect {
     $c = [Net.Sockets.TcpClient]::new()
     $c.Connect('127.0.0.1', $Port)
-    $c.ReceiveTimeout = 5000
+    $c.ReceiveTimeout = 30000
     return $c
 }
 

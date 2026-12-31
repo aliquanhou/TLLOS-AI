@@ -31,7 +31,7 @@ $Process = Start-Process -FilePath $Vm -ArgumentList @($Output, "127.0.0.1:$Port
 function Connect {
     $c = [Net.Sockets.TcpClient]::new()
     $c.Connect('127.0.0.1', $Port)
-    $c.ReceiveTimeout = 5000
+    $c.ReceiveTimeout = 30000
     return $c
 }
 

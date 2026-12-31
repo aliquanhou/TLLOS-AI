@@ -45,6 +45,22 @@ function Invoke-Suite([string]$Script) {
     return $Code
 }
 
+function Dump-ServerLogs {
+    # Suites redirect the fixture's stdout/stderr into %TEMP%\tllos-*.log. On a
+    # failure those logs are the only witness, and CI keeps them out of the step
+    # output, so a "read timeout" arrives with no way to tell "slow" from "crashed".
+    # Bounded on purpose: files touched in the last few minutes, 15 lines each.
+    $cutoff = (Get-Date).AddMinutes(-4)
+    $logs = @(Get-ChildItem -Path (Join-Path $env:TEMP 'tllos-*.log') -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -gt $cutoff })
+    foreach ($L in $logs) {
+        $tail = @(Get-Content -LiteralPath $L.FullName -Tail 15 -ErrorAction SilentlyContinue)
+        if ($tail.Count -eq 0) { continue }
+        Write-Output "  SERVER LOG: $($L.Name) (last $($tail.Count) line(s))"
+        foreach ($line in $tail) { Write-Output "    $line" }
+    }
+}
+
 $Failed = @()
 $Passed = @()
 
@@ -61,6 +77,7 @@ foreach ($Suite in $Suites) {
     }
     if ($Code -ne 0) {
         Write-Output "  SUITE FAILED: $($Suite.Name) (exit $Code)"
+        Dump-ServerLogs
         $Failed += $Suite.Name
     }
     else {

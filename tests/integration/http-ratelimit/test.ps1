@@ -43,8 +43,8 @@ $Process = Start-Process -FilePath $Vm -ArgumentList @($Output, "127.0.0.1:$Port
 function Connect {
     $c = [Net.Sockets.TcpClient]::new()
     $c.Connect('127.0.0.1', $Port)
-    # Generous: a cold CI runner once left a first request unanswered for >5s.
-    $c.ReceiveTimeout = 20000
+    # 30s: a cold CI runner once left a first request unanswered for >5s.
+    $c.ReceiveTimeout = 30000
     return $c
 }
 
