@@ -20,10 +20,10 @@
 #      is compared; for exec the driver emits a .tllbc, that artifact is run on
 #      the same launcher, and its stdout is compared. Either way the comparison
 #      is byte for byte (CRLF normalised to LF).
-#   4. ledger binding: G-204's criterion is "the generated 01_hello runs and
-#      matches the main expectation", so stage1/expect/exec/exec_hello.stdout
-#      must stay byte-identical to genesis/tests/expect/01_hello.stdout. A copy
-#      that drifts is a red gate, not a quiet difference.
+#   4. ledger binding: an exec case that compiles a main-suite file directly
+#      (genesis/tests/<name>.tll) must keep its expectation byte-identical to
+#      genesis/tests/expect/<name>.stdout. A copy that drifts is a red gate, not
+#      a quiet difference.
 #
 # Exit: 0 green, 1 a gate failed, 2 toolchain missing.
 #
@@ -260,25 +260,33 @@ try {
 }
 
 # ------------------------------------------------------ gate 4: ledger binding
-Write-Host '=== gate 4: G-204 binds 01_hello to the main expectation ==='
-$mainExpect = Join-Path $GenesisDir 'tests/expect/01_hello.stdout'
-$stgExpect = Join-Path $Expect 'exec/exec_hello.stdout'
-if (-not (Test-Path $mainExpect)) {
-    Write-Host '  RED   genesis/tests/expect/01_hello.stdout is missing'
-    $red++
-} elseif (-not (Test-Path $stgExpect)) {
-    Write-Host '  RED   stage1/expect/exec/exec_hello.stdout is missing'
-    $red++
-} else {
-    $a = Read-Normalised $mainExpect
-    $b = Read-Normalised $stgExpect
-    if ($a -ceq $b) {
-        Write-Host '  ok    exec_hello expectation equals the main 01_hello expectation'
-    } else {
-        Write-Host '  RED   exec_hello expectation drifted from the main 01_hello expectation'
+Write-Host '=== gate 4: exec cases borrowing a main-suite file reuse its expectation ==='
+$bound = 0
+foreach ($r in $rows) {
+    if ($r.suite -ne 'exec') { continue }
+    $driver = Join-Path $Tests ($r.case + '.tll')
+    $paths = Get-ExecPaths $driver
+    if ($null -eq $paths) { continue }
+    $m = [regex]::Match($paths.Src, '^genesis/tests/([^/]+)\.tll$')
+    if (-not $m.Success) { continue }
+    $name = $m.Groups[1].Value
+    $mainExpect = Join-Path $GenesisDir ("tests/expect/$name.stdout")
+    $stgExpect = Join-Path (Join-Path $Expect $r.suite) ($r.case + '.stdout')
+    if (-not (Test-Path $mainExpect)) {
+        Write-Host ("  RED   {0}: borrows {1} but genesis/tests/expect/{1}.stdout is missing" -f $r.case, $name)
+        $red++
+    } elseif ((Read-Normalised $mainExpect) -cne (Read-Normalised $stgExpect)) {
+        Write-Host ("  RED   {0}: expectation drifted from genesis/tests/expect/{1}.stdout" -f $r.case, $name)
         Show-Diff $mainExpect $stgExpect
         $red++
+    } else {
+        Write-Host ("  ok    {0} expectation equals the main {1} expectation" -f $r.case, $name)
+        $bound++
     }
+}
+if ($bound -eq 0) {
+    Write-Host '  RED   no exec case is bound to a main-suite expectation'
+    $red++
 }
 
 Write-Host ''

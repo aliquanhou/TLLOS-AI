@@ -195,4 +195,60 @@ CI 里由 `.github/workflows/genesis.yml` 的 "Stage-1 self-hosting gates" 一�
 
 下一片：`G-206`（`if`/`else`、`while`、`for`、`&&`/`||` 短路降低到 `JMP`/`JMP_IF_FALSE`），判据 `05_loop` / `19_logic` / `20_scope` 的主期望。
 
+## 10. 控制流与短路（G-206）
+
+### 10.1 短路的形状
+
+规范 R-70/R-71 要的是「已决定结果的那条路径上不求值右操作数」，而 `OP_AND`/`OP_OR`（15/16）两侧都会先求值，所以**不用这两条指令**，按 `seedc.c:parse_logic_chain` 的同一套降低方式发跳转：
+
+```
+a && b:   l = a ; JMP_IF_FALSE l -> Lfalse
+          r = b ; JMP_IF_FALSE r -> Lfalse
+          dst = LOAD_CONST true ; JMP -> end
+          Lfalse: dst = LOAD_CONST false
+          end:
+a || b:   l = a ; JMP_IF_FALSE l -> Lright
+          dst = LOAD_CONST true ; JMP -> end
+          Lright: r = b ; JMP_IF_FALSE r -> Lfalse
+          dst = LOAD_CONST true ; JMP -> end
+          Lfalse: dst = LOAD_CONST false
+          end:
+```
+
+两条路径最后都写同一个 `dst` 寄存器，所以结果恒为 `bool`（R-32 的小写 `true`/`false` 由常量池里的裸 `true`/`false` 字面量给出，`write_bytecode` 对 bool 常量就是这么写的）。
+
+### 10.2 跳转目标怎么定
+
+`JMP a=绝对 pc`、`JMP_IF_FALSE a=条件, b=绝对 pc`（`vm.c:1617`）。目标在发射时还不知道，所以先发**占位**、拿到标签的 pc 再回填——和 `seedc` 的 `cur()->code[jf].ops[1] = cur()->len` 是同一个做法。`codegen.tll` 里对应三件工具：`here(f)`（当前 pc = 指令数）、`ins_jf(f, cond)`/`ins_jmp(f)`（发占位并返回指令下标）、`patch_ops(f, idx, pos, val)`（只改那一条的某一个操作数）。
+
+回填走的是**单层**索引写：`let ins = f["code"][idx]` → `let ops = ins["ops"]` → `ops[pos] = val`。TLL-1 里数组/map 是引用语义，这样改就改在原处（`.tmp/patch_probe.tll` 实测：`ops[1] = 42` 之后从 `m["code"][0]["ops"][1]` 读回 42）。
+
+### 10.3 块作用域（R-72）
+
+- **进入块记一次槽数，离开块截回去**：`gen_block_scoped` 保存 `arrays.length(f["slots"])`，块内 `let` 照常 `add_slot`，块尾 `arrays.pop` 到入口值。槽被截掉之后，外层同名变量重新可见。
+- **名字查找必须倒着走**：`find_slot` 从最后一个槽往前找，后声明的遮蔽先声明的（R-72 与 LADDER「后声明覆盖查找结果」一致）。正着找会命中外层，`while` 体里的 `let x` 就会改写外层 `x`。
+- **`localCount` 取峰值而不是收尾时的长度**：块尾截断之后 `slots` 会变短，所以 `add_slot` 顺手维护 `nslots` 峰值，`finish_fn` 用 `max(nslots, nextreg, 1)`。否则某个块里的槽会被 `create_frame` 截断掉。
+- 寄存器仍然单调不复用，所以循环体里的临时值不会互相踩：代码只生成一次，寄存器号每次迭代被覆写，语义正确。
+
+### 10.4 本片范围
+
+`if` / `else if` / `else`、`while`、`&&`、`||`，加上 R-72 的块作用域。
+
+**`for` 不在本片**：`seedc` 把 `for` 降到「`idx` 计数 + `arrays.length` + `INDEX_GET`」，而内置调用（`LOAD_BUILTIN` + `100000+reg` 间接调用）与索引指令都属 `G-207`。所以 `for` 随 G-207 一起落地，`20_scope`（含 `for` 段）也留到那时才整条接通——本轮只覆盖它前面的 `if`/`while` 遮蔽部分，见 `exec_scope`。
+
+### 10.5 落地记录（DONE）
+
+新增 `exec_loop`（直接编主套件 `genesis/tests/05_loop.tll`，判据 R-22）、`exec_logic`（直接编 `genesis/tests/19_logic.tll`，判据 R-70/R-71 + R-32）、`exec_scope`（自写输入，判据 R-23 + R-72，含一个遮蔽陷阱：`while` 体里再 `let x`）。期望全部先手写。
+
+`stage1.ps1` 的 gate 4 从「只钉 `exec_hello`」泛化成一条规则：**任何 exec 用例只要直接编 `genesis/tests/<name>.tll`，它的期望就必须与 `genesis/tests/expect/<name>.stdout` 逐字节相同**，并且至少有一条这样的绑定（`bound == 0` 也判红）。现在自动覆盖 `exec_hello` / `exec_loop` / `exec_logic` 三条。
+
+拦截实测（四组，全部先红后绿）：
+
+1. `find_slot` 改回正着找 → `exec_scope` 红（`RED 1`）：遮蔽失效，`while` 体里的 `let x` 打到外层。
+2. `&&` 的最后一个 `JMP_IF_FALSE` 不再指向 false 标签（改成落到 `LOAD_CONST true`）→ `exec_logic` 红（`RED 1`）：`1 == 2 && 1 == 1` 会打 `true`。
+3. `exec_scope.stdout` 改一个数字 → `exec_scope` 红（`RED 1`）。
+4. `exec_loop.stdout` 改成 `56` → `RED 2`：输出不符 + 与主 `05_loop` 期望漂移（gate 4 生效）。
+
+恢复后 `STAGE1: GREEN`，12 个用例全 exact（lex 3 / parse 3 / exec 6）。
+
 

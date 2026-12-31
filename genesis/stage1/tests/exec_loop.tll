@@ -1,0 +1,6 @@
+// stage1 driver: R-22 while loop, straight from the main suite (05_loop).
+from "../codegen.tll" import compile_to_file
+
+fn main() -> int {
+    return compile_to_file("genesis/tests/05_loop.tll", ".build/stage1/exec_loop.gen.tllbc")
+}

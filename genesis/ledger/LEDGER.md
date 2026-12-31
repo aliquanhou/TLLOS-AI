@@ -8,10 +8,10 @@
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 60 |
-| 已完成（DONE） | 53 |
+| 已完成（DONE） | 54 |
 | 待做（OPEN） | 0 |
 | 阻塞（BLOCKED） | 0 |
-| 未开工（PLANNED） | 7 |
+| 未开工（PLANNED） | 6 |
 
 状态词只有四个：`DONE` 有可复跑证据、`OPEN` 有判据和下一步、`BLOCKED` 写明谁挡的、`PLANNED` 写明等谁。
 
@@ -65,6 +65,7 @@
 | G-202 | build | stage1 词法器（四片之一） | 三例 token 流逐字节命中先写的手写期望 且库模块不含 main 且门禁可拦截 | genesis/stage1.ps1 -> STAGE1 GREEN（gate1 库无 main ok；gate2 3 用例 3 期望全在；gate3 lex_hello 17 行 / lex_ops 69 行 / lex_edge 17 行逐字节 exact）；反向实测 手改期望一字符 -> RED 1 finding、库内加 main -> RED 4 findings |
 | G-203 | build | stage1 解析器（四片之一） | AST 文本 dump 与先写的手写期望逐字节相等 且三例覆盖表达式优先级与语句全集 | genesis/stage1.ps1 -> STAGE1 GREEN（6 用例 6 期望全在；ast_hello 7 行 / ast_expr 60 行 / ast_stmt 88 行逐字节 exact）；反向实测 改期望一个运算符 -> RED 1 finding、登记表 suite 拼错 -> RED 2 findings |
 | G-204 | build | stage1 代码生成（四片之一） | AST 能生成 tllvm 可执行的 tllbc 且 01_hello 输出与主期望逐字节一致 | genesis/stage1.ps1 -> STAGE1 GREEN（9 用例 9 期望；exec_hello 1 行 / exec_arith 6 行 / exec_cmp 6 行 生成物经 tllvm 执行逐字节 exact；gate4 钉住 exec_hello 期望与 genesis/tests/expect/01_hello.stdout 逐字节相同）；反向实测 期望改一字节 -> RED 1、println 降为 print -> RED 3、hello 期望漂移 -> RED 2 |
+| G-206 | build | stage1 控制流与短路（codegen 增量片） | if else 与 while 与 && // 短路生成的字节码 使 05_loop 与 19_logic 输出与主期望一致 且块内 let 遮蔽外层后块外仍见外层 | genesis/stage1.ps1 -> STAGE1 GREEN（12 用例；exec_loop 1 行 / exec_logic 7 行 / exec_scope 7 行 逐字节 exact；gate4 泛化后自动绑定 01_hello 05_loop 19_logic 三条）；反向实测 遮蔽查找改正序 -> RED 1、&& 不收敛 false 分支 -> RED 1、期望改一字节 -> RED 1、exec_loop 期望漂移 -> RED 2 |
 | G-401 | build | 退役旧种子 | 仓库内不再有来源不可验证的二进制火种；从源码重建 tllc 由不动点判据守住 | 删 compiler/compiler.tllbc 1190237 B 95F6E4E2 -> stage 0 改为已提交的 tools/TLLC/tllc.tllbc -> 重建产物 55A33205 与提交件逐字节相同 实测 PASS -> 反向探针改一字节即报红 |
 | M-001 | doc | 模块与 import 设计 | docs/MODULES.md 落地且被 BACKLOG 引用 | docs/MODULES.md 已落地 D-M1..D-M8 八条加 9 条判据 -> genesis/BACKLOG-v1.x.md §M-001 已引用并附设计落点 |
 | M-002 | doc | 闭包与一等函数设计 | docs/CLOSURES.md 落地且 VM 证据复核 | docs/CLOSURES.md 已落地 D-C1..D-C7 加 7 条判据 四个 opcode 42/43/44/45 逐条对 VM 语义复核 -> genesis/BACKLOG-v1.x.md §M-002 已引用并更正陈旧行号 |
@@ -86,10 +87,9 @@
 
 | id | 条目 | 判据 | 等待 | 依赖 |
 |---|---|---|---|---|
-| G-201 | stage1 自举不动点 | seedc 产出的编译器能用自己重编自己 且二次产物字节相同 | 按 G-202 到 G-205 顺序推进 当前 G-202 词法器与 G-203 解析器与 G-204 代码生成已 DONE 下一步 G-206 控制流（OPEN 态会被 release R4 拦下 故整体完成前保持 PLANNED） | G-205 |
+| G-201 | stage1 自举不动点 | seedc 产出的编译器能用自己重编自己 且二次产物字节相同 | 按 G-202 到 G-205 顺序推进 当前 G-202 词法器与 G-203 解析器与 G-204 代码生成与 G-206 控制流已 DONE 下一步 G-207 内置与容器与 for（OPEN 态会被 release R4 拦下 故整体完成前保持 PLANNED） | G-205 |
 | G-205 | stage1 自吸收（四片之四） | stage1 编 compiler 得 stage2 且 stage2 编同源得 stage3 且 stage2 与 stage3 逐字节相同 | 等 G-206 到 G-209 的 codegen 覆盖补齐后接自吸收链 | G-209 |
-| G-206 | stage1 控制流与短路（codegen 增量片） | if else 与 while for 与 && // 短路生成的字节码 使 05_loop 与 19_logic 与 20_scope 输出与主期望一致 | 接 G-204 在 codegen.tll 加 19 20 跳转降低与控制流语句 | G-204 |
-| G-207 | stage1 内置表与容器（codegen 增量片） | 内置表全量（math strings arrays convert fs）与数组 map 字面量及索引存取 使 12 13 14 16 与 17_fs 用例输出与主期望一致 | 接 G-206 补 100000 加寄存器号的间接调用与 25 26 28 29 | G-206 |
+| G-207 | stage1 内置表与容器与 for（codegen 增量片） | 内置表全量（math strings arrays convert fs）与数组 map 字面量与索引存取与 for 循环 使 12 13 14 15_for 16 17_fs 与 20_scope 用例输出与主期望一致 | 接 G-206 补 100000 加寄存器号的间接调用与 25 26 28 29 与 for 的计数降低（依赖 arrays length 与 INDEX_GET） | G-206 |
 | G-208 | stage1 多模块与全局分段（codegen 增量片） | from import 多模块编译含模块编号与全局分段与降序初始化 使 21 到 27 用例输出与主期望一致 | 接 G-207 按 seedc 的 __mod_N__ 命名与降序 CALL init 生成 | G-207 |
 | G-209 | stage1 闭包与一等函数（codegen 增量片） | 闭包捕获与一等函数值（42 到 45）使 28 到 34 用例输出与主期望一致 | 接 G-208 补 CLOSURE 与 upvalue 与 BOX_LOCAL | G-208 |
 | G-301 | TLL-2 类型检查可枚举 | 类型检查错误可按条款枚举 且每条有负例 | 待 G-201 完成后立项 | G-201 |

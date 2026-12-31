@@ -1,0 +1,6 @@
+// stage1 driver: R-72 block scope plus R-23 if/else, with a shadowing trap.
+from "../codegen.tll" import compile_to_file
+
+fn main() -> int {
+    return compile_to_file("genesis/stage1/tests/exec_scope_input.tll", ".build/stage1/exec_scope.gen.tllbc")
+}

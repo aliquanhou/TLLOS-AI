@@ -8,3 +8,6 @@ ast_stmt,parse,R-02 R-45 R-48 R-49 R-50 R-90
 exec_hello,exec,R-30
 exec_arith,exec,R-10 R-14 R-30 R-61
 exec_cmp,exec,R-13 R-14 R-32
+exec_loop,exec,R-22
+exec_logic,exec,R-70 R-71 R-32
+exec_scope,exec,R-23 R-72

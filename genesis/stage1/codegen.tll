@@ -25,6 +25,8 @@ fn op_push() -> int { return 34 }
 fn op_concat() -> int { return 35 }
 fn op_load_global() -> int { return 40 }
 fn op_store_global() -> int { return 41 }
+fn op_jmp() -> int { return 19 }
+fn op_jmp_if_false() -> int { return 20 }
 
 fn binop(op) -> int {
     if op == "+" { return 3 }
@@ -61,12 +63,13 @@ fn fail_cg(ctx, msg) -> int {
 }
 
 fn new_fn(name, params) -> map {
-    let f = { name: name, params: params, slots: [], nlocal: 0,
+    let f = { name: name, params: params, slots: [], nslots: 0, nlocal: 0,
               nextreg: 0, code: [], nparam: 0 }
     f["nparam"] = arrays.length(params)
     for p in params {
         arrays.push(f["slots"], p)
     }
+    f["nslots"] = arrays.length(f["slots"])
     return f
 }
 
@@ -79,17 +82,21 @@ fn alloc_reg(f) -> int {
 fn add_slot(f, name) -> int {
     let s = arrays.length(f["slots"])
     arrays.push(f["slots"], name)
+    if s + 1 > f["nslots"] {
+        f["nslots"] = s + 1
+    }
     return s
 }
 
+// Searched back to front: R-72 lets an inner block shadow an outer name, so the
+// name declared last is the one a lookup must find.
 fn find_slot(f, name) -> int {
-    let i = 0
-    let n = arrays.length(f["slots"])
-    while i < n {
+    let i = arrays.length(f["slots"]) - 1
+    while i >= 0 {
         if f["slots"][i] == name {
             return i
         }
-        i = i + 1
+        i = i - 1
     }
     return -1
 }
@@ -146,6 +153,27 @@ fn const_str(ctx, text) -> int {
     return arrays.length(ctx["kvals"]) - 1
 }
 
+// Booleans are real constants in the bytecode (write_bytecode emits the bare
+// literals true/false), so `&&` / `||` can converge on one register by
+// LOAD_CONST. R-32 fixes their printed text as lowercase.
+fn const_bool(ctx, b) -> int {
+    let txt = "false"
+    if b == 1 {
+        txt = "true"
+    }
+    let i = 0
+    let n = arrays.length(ctx["kvals"])
+    while i < n {
+        if ctx["kkinds"][i] == "bool" && ctx["kvals"][i] == txt {
+            return i
+        }
+        i = i + 1
+    }
+    arrays.push(ctx["kvals"], txt)
+    arrays.push(ctx["kkinds"], "bool")
+    return arrays.length(ctx["kvals"]) - 1
+}
+
 // ------------------------------------------------------------- instruction
 fn ins0(f, op) -> int {
     arrays.push(f["code"], { op: op, ops: [] })
@@ -165,6 +193,38 @@ fn ins2(f, op, a, b) -> int {
 fn ins3(f, op, a, b, c) -> int {
     arrays.push(f["code"], { op: op, ops: [a, b, c] })
     return 0
+}
+
+// ----------------------------------------------------------- jump patching
+// Jump targets are absolute pcs (vm.c: `case OP_JMP: frame->pc = a;`). The
+// target is not known when the jump is emitted, so the instruction is emitted
+// with a placeholder and patched once the label's pc is known -- exactly what
+// seedc does with cur()->code[jf].ops[1].
+fn here(f) -> int {
+    return arrays.length(f["code"])
+}
+
+fn ins_jf(f, cond) -> int {
+    let at = here(f)
+    arrays.push(f["code"], { op: op_jmp_if_false(), ops: [cond, 0] })
+    return at
+}
+
+fn ins_jmp(f) -> int {
+    let at = here(f)
+    arrays.push(f["code"], { op: op_jmp(), ops: [0] })
+    return at
+}
+
+fn patch_ops(f, idx, pos, val) -> int {
+    let ins = f["code"][idx]
+    let ops = ins["ops"]
+    ops[pos] = val
+    return 0
+}
+
+fn patch_here(f, idx, pos) -> int {
+    return patch_ops(f, idx, pos, here(f))
 }
 
 // --------------------------------------------------------------- exprs
@@ -199,9 +259,11 @@ fn gen_expr(ctx, f, n) -> int {
     }
     if k == "binary" {
         let op = n["op"]
-        if op == "&&" || op == "||" {
-            fail_cg(ctx, "\"" + op + "\" short-circuit is not in this slice (G-206)")
-            return alloc_reg(f)
+        if op == "&&" {
+            return gen_and(ctx, f, n["kids"])
+        }
+        if op == "||" {
+            return gen_or(ctx, f, n["kids"])
         }
         let kids = n["kids"]
         let l = gen_expr(ctx, f, kids[0])
@@ -267,6 +329,50 @@ fn gen_expr(ctx, f, n) -> int {
     return alloc_reg(f)
 }
 
+// ---------------------------------------------------- short-circuit lowering
+// R-70 / R-71: the right operand is not evaluated on the path that already
+// decided the result, and the value is still a bool. Both paths converge on one
+// register (dst) holding true or false, then jump over the other path.
+
+fn gen_and(ctx, f, kids) -> int {
+    let l = gen_expr(ctx, f, kids[0])
+    let dst = alloc_reg(f)
+    let jf = ins_jf(f, l)
+    let r = gen_expr(ctx, f, kids[1])
+    let jf_last = ins_jf(f, r)
+    let t = const_bool(ctx, 1)
+    ins2(f, op_load_const(), dst, t)
+    let jend = ins_jmp(f)
+    let lfalse = here(f)
+    let fa = const_bool(ctx, 0)
+    ins2(f, op_load_const(), dst, fa)
+    patch_ops(f, jf, 1, lfalse)
+    patch_ops(f, jf_last, 1, lfalse)
+    patch_here(f, jend, 0)
+    return dst
+}
+
+fn gen_or(ctx, f, kids) -> int {
+    let l = gen_expr(ctx, f, kids[0])
+    let dst = alloc_reg(f)
+    let jf = ins_jf(f, l)
+    let t = const_bool(ctx, 1)
+    ins2(f, op_load_const(), dst, t)
+    let jend = ins_jmp(f)
+    patch_here(f, jf, 1)
+    let r = gen_expr(ctx, f, kids[1])
+    let jf_last = ins_jf(f, r)
+    ins2(f, op_load_const(), dst, t)
+    let jend2 = ins_jmp(f)
+    let lfalse = here(f)
+    let fa = const_bool(ctx, 0)
+    ins2(f, op_load_const(), dst, fa)
+    patch_ops(f, jf_last, 1, lfalse)
+    patch_here(f, jend, 0)
+    patch_here(f, jend2, 0)
+    return dst
+}
+
 // --------------------------------------------------------------- statements
 fn gen_stmt(ctx, f, n) -> int {
     let k = n["kind"]
@@ -300,6 +406,36 @@ fn gen_stmt(ctx, f, n) -> int {
         ins1(f, op_ret(), v)
         return 0
     }
+    if k == "if" {
+        let ik = n["kids"]
+        let cond = gen_expr(ctx, f, ik[0])
+        let jf = ins_jf(f, cond)
+        gen_block_scoped(ctx, f, ik[1])
+        if arrays.length(ik) > 2 {
+            let jend = ins_jmp(f)
+            patch_here(f, jf, 1)
+            let els = ik[2]
+            if els["kind"] == "block" {
+                gen_block_scoped(ctx, f, els)
+            } else {
+                gen_stmt_dispatch(ctx, f, els)
+            }
+            patch_here(f, jend, 0)
+        } else {
+            patch_here(f, jf, 1)
+        }
+        return 0
+    }
+    if k == "while" {
+        let wk = n["kids"]
+        let start = here(f)
+        let cond = gen_expr(ctx, f, wk[0])
+        let jf = ins_jf(f, cond)
+        gen_block_scoped(ctx, f, wk[1])
+        ins1(f, op_jmp(), start)
+        patch_here(f, jf, 1)
+        return 0
+    }
     fail_cg(ctx, "statement \"" + k + "\" is not in this slice")
     return 0
 }
@@ -323,7 +459,7 @@ fn gen_stmt_dispatch(ctx, f, n) -> int {
 }
 
 fn finish_fn(f) -> int {
-    let m = arrays.length(f["slots"])
+    let m = f["nslots"]
     if f["nextreg"] > m {
         m = f["nextreg"]
     }
@@ -434,17 +570,32 @@ fn gen(ast) -> map {
     return ctx
 }
 
-fn gen_block_body(ctx, f, fnode) -> int {
-    let body = fnode["kids"]
-    if arrays.length(body) > 0 {
-        let b = body[0]
-        let stmts = b["kids"]
+// R-72: a block owns the locals it declares. Entering saves the slot count,
+// leaving truncates back to it, so an inner `let x` shadows the outer one only
+// inside the braces and the outer slot is live again afterwards. Slots are
+// truncated (not the registers): code is generated once per lexical block, so a
+// loop body's slot is simply rewritten on each iteration.
+fn gen_block_scoped(ctx, f, block) -> int {
+    let saved = arrays.length(f["slots"])
+    if block["kind"] == "block" {
+        let stmts = block["kids"]
         let i = 0
         let n = arrays.length(stmts)
         while i < n {
             gen_stmt_dispatch(ctx, f, stmts[i])
             i = i + 1
         }
+    }
+    while arrays.length(f["slots"]) > saved {
+        arrays.pop(f["slots"])
+    }
+    return 0
+}
+
+fn gen_block_body(ctx, f, fnode) -> int {
+    let body = fnode["kids"]
+    if arrays.length(body) > 0 {
+        gen_block_scoped(ctx, f, body[0])
     }
     if ends_with_ret(f) == 0 {
         ins1(f, op_ret(), alloc_reg(f))
@@ -522,6 +673,8 @@ fn emit(ctx) -> string {
             s = s + ","
         }
         if kk[i] == "int" {
+            s = s + kv[i]
+        } else if kk[i] == "bool" {
             s = s + kv[i]
         } else {
             s = s + "\"" + json_esc(kv[i]) + "\""

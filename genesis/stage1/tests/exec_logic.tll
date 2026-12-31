@@ -1,0 +1,6 @@
+// stage1 driver: R-70/R-71 short-circuit, straight from the main suite (19_logic).
+from "../codegen.tll" import compile_to_file
+
+fn main() -> int {
+    return compile_to_file("genesis/tests/19_logic.tll", ".build/stage1/exec_logic.gen.tllbc")
+}
