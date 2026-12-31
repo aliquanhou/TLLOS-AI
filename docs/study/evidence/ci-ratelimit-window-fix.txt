@@ -67,3 +67,45 @@ Assertions preserved: served-to-limit 200s, 429 + Retry-After in 1..Window, 429
 body non-empty, unknown path 429 (limiter before routing), spoofed X-Forwarded-For
 does not reset the bucket, rollover restores service. Nothing was weakened except
 the wall-clock assumption that five requests fit in two seconds.
+
+Addendum: second failure, the shared client assumption, and the green run
+-----------------------------------------------------------------------
+After the 10s window fix, gates CI run 53032505280 (174cfe8) went red again - but
+on a DIFFERENT suite, http-session-store, and again as a bare 5s socket read
+timeout after 10 of its 11 assertions had passed:
+
+  20:30:46  PASS: an expired session is refused and its file is gone
+  20:30:50  PASS: session_sweep deletes expired records (removed=2, files 5 -> 5)
+  20:30:57  test.ps1: Exception calling "Read" ... "connected party did not
+            properly respond after a period of time"
+  20:31:18  SUITE FAILED: http-session-store (exit 1)   [both attempts]
+
+A failure that wanders between suites is not a suite bug, it is a shared client
+assumption: ten suites opened their socket with `$c.ReceiveTimeout = 5000` while
+this runner answers 5-10x slower than a dev box (one local sweep request already
+costs ~3s of real file work). Fixed centrally:
+
+  $c.ReceiveTimeout 5000/8000 -> 30000 in http-binary/cache/config/csrf/gzip/
+      methods/multipart/protocol/session/session-store/ratelimit
+  http-core untouched: there the 4s/5s/60s timeouts ARE the assertions
+      (idle keep-alive, no early response, long handler).
+
+run-integration.ps1 now dumps the fixture's own stdout/stderr tail
+(%TEMP%\tllos-*.log, last 15 lines) when a suite fails. Both failures so far
+arrived as a .NET exception with the server silent, which is exactly the case
+where the fixture's own words decide "slow" vs "crashed".
+
+Green run (the one that counts)
+-------------------------------
+  run 53035767737, workflow_dispatch, commit 154f883, gates (windows-latest), success
+    TYPE-CHECK GATE: PASSED (7 assertions)
+    ALL TESTS PASSED
+    Integration suites: 18 passed, 0 failed.
+    INTEGRATION GATE PASSED
+    Concurrency stability (8 clients x 60 rounds): success
+    VERDICT: READY (P0 all E1)
+
+Timeline of the three runs on this branch tip:
+  53028958892  52af6fc  failure  http-ratelimit   (2s window split the probes)
+  53032505280  174cfe8  failure  http-session-store (5s client read timeout)
+  53035767737  154f883  success  (10s window + 30s client timeout + log dump)
