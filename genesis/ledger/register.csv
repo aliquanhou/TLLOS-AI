@@ -35,8 +35,8 @@ L-104,lang,for-in 与 arrays.range,DONE,for x in [10 20] 输出两行且与参�
 L-105,lang,字符串内置,DONE,strings.length 与 charAt 与 substring 三例与本语言期望一致,genesis\run-genesis.ps1 -> 16_strings 21 bytes exact / 17 pass 0 fail / reference agree,无,L-101,spec/TLL0-SPEC.md R-53 R-54 R-55 R-56
 L-106,lang,fs 读写,DONE,写读回环与缺失路径行为符合期望,genesis\run-genesis.ps1 -> 17_fs 38 bytes exact / 18 pass 0 fail / reference agree,无,L-101,spec/TLL0-SPEC.md R-57 R-58 R-59 R-60
 L-107,lang,全局变量与顶层 let,DONE,顶层 let 自增三次后函数内读到 3,genesis\run-genesis.ps1 -> 18_globals 12 bytes exact / 18 pass 0 fail / reference agree / verify.ps1 -> VERIFY GREEN,无 L-108 依赖本条已完成,L-101,spec/TLL0-SPEC.md R-61 R-62 R-63 R-64
-L-108,lang,from/import 多文件,PLANNED,v1.1 六正三负全绿且设计文档先落地,无,等 M-001 设计文档批准,M-001,genesis/BACKLOG-v1.x.md §M-001
-L-109,lang,闭包与一等函数,PLANNED,v1.2 五正两负全绿且设计文档先落地,无,等 M-002 设计文档批准,M-002,genesis/BACKLOG-v1.x.md §M-002
+L-108,lang,from/import 多文件,PLANNED,v1.1 六正三负全绿且设计文档先落地,无,写 TLL0-SPEC v1.1 六条条款与 6 正 3 负手写期望,M-001,genesis/BACKLOG-v1.x.md §M-001
+L-109,lang,闭包与一等函数,PLANNED,v1.2 五正两负全绿且设计文档先落地,无,写 TLL0-SPEC v1.2 五条条款与 5 正 2 负手写期望,M-002,genesis/BACKLOG-v1.x.md §M-002
 L-110,lang,块级作用域消偏离,DONE,块内 let 遮蔽到 } 为止 块外不可见 且负例被拒,genesis\run-genesis.ps1 -> 20_scope 12 bytes exact / negative block_scope_leak rejected / reference differs 2 2 vs 2 1,无,L-101,spec/TLL0-SPEC.md R-72
 L-111,lang,&& 与 || 短路消偏离,DONE,右操作数在已决定结果的路径上不求值 结果仍是 bool,genesis\run-genesis.ps1 -> 19_logic 29 bytes exact / reference agree,无,L-101,spec/TLL0-SPEC.md R-70 R-71
 V-004,gate,证据锚点门,DONE,台账声明的 seedc.c sha256 前缀必须等于磁盘实际哈希,verify.ps1 -> MATCH S-001 与磁盘一致,新证据类型同时加入锚点解析,-,genesis/verify.ps1
@@ -45,8 +45,8 @@ P-001,platform,跨平台复跑（Linux 与 macOS）,DONE,Linux 与 macOS 上各�
 G-201,build,stage1 自举不动点,PLANNED,seedc 产出的编译器能用自己重编自己 且二次产物字节相同,无,等 M-001 与 M-002 与 L-107 全部完成后立项,-,genesis/LADDER.md §5
 G-301,build,TLL-2 类型检查可枚举,PLANNED,类型检查错误可按条款枚举 且每条有负例,无,待 G-201 完成后立项,G-201,genesis/LADDER.md §5
 G-401,build,退役旧种子,DONE,仓库内不再有来源不可验证的二进制火种；从源码重建 tllc 由不动点判据守住,删 compiler/compiler.tllbc 1190237 B 95F6E4E2 -> stage 0 改为已提交的 tools/TLLC/tllc.tllbc -> 重建产物 55A33205 与提交件逐字节相同 实测 PASS -> 反向探针改一字节即报红,无,-,genesis/DISPOSAL-2026-12-30.md §B
-M-001,doc,模块与 import 设计,PLANNED,docs/MODULES.md 落地且被 BACKLOG 引用,无,写模块索引与名字解析与初始化顺序与环检测,-,genesis/BACKLOG-v1.x.md
-M-002,doc,闭包与一等函数设计,PLANNED,docs/CLOSURES.md 落地且 VM 证据复核,无,写 upvalue 捕获分析与 BOX_LOCAL 触发条件,-,genesis/BACKLOG-v1.x.md
+M-001,doc,模块与 import 设计,DONE,docs/MODULES.md 落地且被 BACKLOG 引用,docs/MODULES.md 已落地 D-M1..D-M8 八条加 9 条判据 -> genesis/BACKLOG-v1.x.md §M-001 已引用并附设计落点,无,-,docs/MODULES.md
+M-002,doc,闭包与一等函数设计,DONE,docs/CLOSURES.md 落地且 VM 证据复核,docs/CLOSURES.md 已落地 D-C1..D-C7 加 7 条判据 四个 opcode 42/43/44/45 逐条对 VM 语义复核 -> genesis/BACKLOG-v1.x.md §M-002 已引用并更正陈旧行号,无,-,docs/CLOSURES.md
 C-001,gate,genesis 工作流 GitHub Actions 认证,DONE,release.ps1 在 windows-latest 上一条命令定红绿且无 continue-on-error,run 52779856807 -> success（sha d2f492f）,无,-,.github/workflows/genesis.yml
 P-002,platform,Linux 构建可用（vm.c 显式引 pthread.h + build.sh 补 http_server.c）,DONE,scripts/build.sh 在 ubuntu runner 上建出 tllvm 并跑完 5/5 模板验证,templates run 52783548875 -> linux-x64 success 且 windows-x64 success,无,-,scripts/build.sh
 P-003,gate,CI 集成门 http-core spec 6.4 并行性断言（既有红点）,DONE,spec 6.4 在 GitHub 2 核 runner 上也成立（判服务端自打 Nms 而不用客户端墙上时间）,CI run 52802842439 -> success（spec 6.4 三条判据 + 反向探针 VM_PER_WORKER=0 时报红）,无,-,docs/spec/HTTP-SERVICE-SPEC.md §10

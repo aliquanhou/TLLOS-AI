@@ -2,7 +2,7 @@
 
 > 本文件由 `genesis/release.ps1` 生成，**不要手改**；要改就重跑脚本。
 
-生成时间：2026-12-31 08:02:27 +08:00
+生成时间：2026-12-31 11:31:02 +08:00
 
 | 项 | 值 |
 |---|---|
@@ -10,7 +10,7 @@
 | 判据结论 | GREEN |
 | 规范条款 | 49 |
 | 正例 / 负例 | 20 / 8 |
-| 台账 | 46 DONE / 0 OPEN / 0 BLOCKED / 6 PLANNED |
+| 台账 | 48 DONE / 0 OPEN / 0 BLOCKED / 4 PLANNED |
 | seedc.c sha256 | 002AC34F6C37118CAA58895FB0B4E23E7C0757B5989D78A8A9034E0C71F105CF |
 | TLL0-SPEC.md sha256 | 3AC85D660A04B0CEBB5BB47136F22B62DA9308C200954746806658C5F6E9FE58 |
 | seedc.exe | 88047 bytes |
@@ -42,12 +42,10 @@
 
 ## 未进本版本的两项（有设计依据，不是遗忘）
 
-- **L-108**（PLANNED）from/import 多文件 — 等待：等 M-001 设计文档批准；依据：`genesis/BACKLOG-v1.x.md §M-001`
-- **L-109**（PLANNED）闭包与一等函数 — 等待：等 M-002 设计文档批准；依据：`genesis/BACKLOG-v1.x.md §M-002`
+- **L-108**（PLANNED）from/import 多文件 — 等待：写 TLL0-SPEC v1.1 六条条款与 6 正 3 负手写期望；依据：`genesis/BACKLOG-v1.x.md §M-001`
+- **L-109**（PLANNED）闭包与一等函数 — 等待：写 TLL0-SPEC v1.2 五条条款与 5 正 2 负手写期望；依据：`genesis/BACKLOG-v1.x.md §M-002`
 - **G-201**（PLANNED）stage1 自举不动点 — 等待：等 M-001 与 M-002 与 L-107 全部完成后立项；依据：`genesis/LADDER.md §5`
 - **G-301**（PLANNED）TLL-2 类型检查可枚举 — 等待：待 G-201 完成后立项；依据：`genesis/LADDER.md §5`
-- **M-001**（PLANNED）模块与 import 设计 — 等待：写模块索引与名字解析与初始化顺序与环检测；依据：`genesis/BACKLOG-v1.x.md`
-- **M-002**（PLANNED）闭包与一等函数设计 — 等待：写 upvalue 捕获分析与 BOX_LOCAL 触发条件；依据：`genesis/BACKLOG-v1.x.md`
 
 ## 怎么复验
 
