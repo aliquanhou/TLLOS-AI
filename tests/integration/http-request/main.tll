@@ -1,5 +1,28 @@
 // Integration fixture for request framing and request-body boundaries.
+//
+// `/` echoes the request body as text (framing cases).
+// `/bytes` reports what the host handed over as bytes: the exact hex, the byte
+// count, whether the body was valid text, and the text projection. HTTP-SERVICE-SPEC
+// 3.5 makes `bodyBytes` authoritative for length and content; `body` is only the
+// text view, and is empty when the bytes contain NUL.
 fn echoRequest(req: map) -> map {
+    let path = convert.toString(req["path"])
+    if path == "/bytes" {
+        let data = req["bodyBytes"]
+        let hex = ""
+        let length = 0
+        if data != null {
+            hex = bytes.toHex(data)
+            length = bytes.length(data)
+        }
+        let summary: map = {
+            hex: hex,
+            length: length,
+            isText: req["bodyIsText"],
+            text: convert.toString(req["body"])
+        }
+        return { status: 200, body: json.stringify(summary), contentType: "application/json; charset=utf-8" }
+    }
     return {
         status: 200,
         body: convert.toString(req["body"]),

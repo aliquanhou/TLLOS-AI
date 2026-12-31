@@ -1,0 +1,74 @@
+// WEB-014 fixture: multipart/form-data parsed in the language on top of bodyBytes.
+//
+// Start: tllvm main.tllbc <addr>
+//
+//   POST /upload      -> JSON summary of the parsed parts (names, file metadata,
+//                        exact bytes as hex)
+//   POST /noboundary  -> same parse on a request whose Content-Type has no
+//                        boundary: MUST answer parts=0, never a partial form
+//   POST /many        -> 1001 parts, over the limit: parts=0
+//
+// The handler never inspects the raw body itself. It calls httpd_multipartParts,
+// so the suite measures the library contract in MULTIPART-SPEC-1 and not a
+// second parser written for the test.
+
+from "../../../stdlib/httpd" import httpd_multipartParts, httpd_multipartValue, httpd_multipartFile
+
+fn summarize(req: map) -> any {
+    let parts = httpd_multipartParts(req)
+    let file = httpd_multipartFile(req, "avatar")
+    let fname = ""
+    let ffile = ""
+    let ftype = ""
+    let fsize = 0
+    let fhex = ""
+    if file != null {
+        fname = convert.toString(file["name"])
+        ffile = convert.toString(file["filename"])
+        ftype = convert.toString(file["contentType"])
+        fsize = convert.toInt(convert.toString(file["size"]))
+        let data = file["data"]
+        if data != null {
+            fhex = bytes.toHex(data)
+        }
+    }
+    // Text fields carry no filename; counting them here proves a part without a
+    // filename is not mistaken for a file (MULTIPART-SPEC-1 §3.1, §8).
+    let textParts = 0
+    let i = 0
+    while i < arrays.length(parts) {
+        if convert.toString(parts[i]["filename"]) == "" {
+            textParts = textParts + 1
+        }
+        i = i + 1
+    }
+    let summary: map = {
+        parts: arrays.length(parts),
+        textParts: textParts,
+        title: httpd_multipartValue(req, "title"),
+        tag: httpd_multipartValue(req, "tag"),
+        file: { name: fname, filename: ffile, type: ftype, size: fsize, hex: fhex }
+    }
+    return { status: 200, body: json.stringify(summary), contentType: "application/json; charset=utf-8" }
+}
+
+fn handle(req: map) -> any {
+    let path = convert.toString(req["path"])
+    if path == "/upload" {
+        return summarize(req)
+    }
+    if path == "/noboundary" {
+        return summarize(req)
+    }
+    if path == "/many" {
+        return summarize(req)
+    }
+    return { status: 404, body: "not found", contentType: "text/plain; charset=utf-8" }
+}
+
+fn main() {
+    let addr = convert.toString(arrays.get(process.argv, 2))
+    http.serve(addr, handle)
+}
+
+main()

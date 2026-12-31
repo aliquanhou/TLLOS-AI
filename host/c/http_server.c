@@ -800,14 +800,9 @@ static int hs_read_request(HsServer *srv, HS_SOCK fd, char **buf_io, HsRequest *
     }
     req->body = header_end + 4;
     req->body_len = content_length;
-    /* TLL strings are NUL-terminated: a body byte of 0 would be read as the end
-       of the string by every stdlib call. Refuse it instead of truncating
-       (spec 3.5). */
-    if (req->body_len && memchr(req->body, '\0', req->body_len)) {
-        free(buf);
-        *status_out = 400;
-        return HS_READ_ERROR;
-    }
+    /* spec 3.5: a body may contain NUL. It used to be refused because a TLL
+       string is NUL-terminated; now the exact bytes travel as `bodyBytes` and the
+       text view is withheld when the body is not text. */
     *buf_io = buf;
     *status_out = 0;
     return HS_READ_OK;
@@ -859,7 +854,15 @@ static TLLValue hs_build_req_map(HsRequest *req) {
     }
     map_set(map.as.map, "queryKeys", keys);
     map_set(map.as.map, "queryValues", values);
-    map_set(map.as.map, "body", tll_string_n(req->body ? req->body : "", (int)req->body_len));
+    /* spec 3.5: the body travels twice - exact bytes always, text only when the
+       body really is text. `body` is never a truncated prefix of a binary body. */
+    {
+        int is_text = 1;
+        if (req->body_len && memchr(req->body, '\0', req->body_len)) is_text = 0;
+        map_set(map.as.map, "bodyBytes", tll_bytes_n((const unsigned char*)(req->body ? req->body : ""), (int)req->body_len));
+        map_set(map.as.map, "bodyIsText", tll_bool(is_text));
+        map_set(map.as.map, "body", tll_string_n(is_text && req->body ? req->body : "", is_text ? (int)req->body_len : 0));
+    }
     return map;
 }
 

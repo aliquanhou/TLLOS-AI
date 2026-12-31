@@ -32,8 +32,9 @@
 7. 请求行解析后：`path` 做百分号解码，`query` 保留原文不做解码（解码策略属于 TLL 层）。
    `path` 里的 `%2F`、`%5C`、`%00` 一律拒绝（`400`）：编码分隔符一旦解码，`/a%2Fb` 与
    `/a/b` 就成了同一个路由键，任何基于前缀的授权判断都会被打穿。
-8. 交给 handler 的请求 map 固定六个键：`method`、`path`、`rawPath`、`query`、`headers`、
-   `queryKeys`/`queryValues`（`&` 分段，`=` 切键值；没有 `=` 的段取整段为键、值为空串）、`body`。
+8. 交给 handler 的请求 map 固定九个键：`method`、`path`、`rawPath`、`query`、`headers`、
+   `queryKeys`/`queryValues`（`&` 分段，`=` 切键值；没有 `=` 的段取整段为键、值为空串）、`body`、
+   `bodyBytes`、`bodyIsText`（§3.5）。
 9. 读包阶段**只碰 C 内存**：头部先落成明文数组，进入 TLL 区才建 map/字符串。TLL 堆不是
    线程安全的，解析路径上一旦分配 TLL 对象就会在并发下被写坏。
 
@@ -43,8 +44,12 @@
 2. `Content-Length` 重复或非法 → `400`；超过 `max_body` → `413`（此时不读 body）。
 3. `Transfer-Encoding` 与 `Content-Length` 同时出现 → `400`；只有 `Transfer-Encoding` → `501`。
 4. 请求体上限默认 1 MiB，由 `TLL_HTTP_MAX_BODY_BYTES` 覆盖。
-5. 请求体含 `NUL` 字节 → `400`。TLL 字符串以 NUL 结尾，放进语言里任何 stdlib 调用都会
-   提前截断，静默截断比拒绝更糟。
+5. 请求体**允许**含 `NUL`（台账 WEB-014 的前置条件，`bytes` 落地后本条才成立）：字节原样进
+   `bodyBytes`（类型 `bytes`，长度恒等于 `Content-Length`）；只有整体不含 `NUL` 时 `body` 才是
+   同一份文本，含 `NUL` 时 `body` 为空串且 `bodyIsText` 为 `false`。两者必须成对读，任何
+   "只看 `body`"的代码在二进制请求上都会看到空串，这是显式契约不是陷阱。
+   *依据*：字符串以 `NUL` 结尾，把二进制塞进字符串只能截断；拒绝它则 `multipart/form-data`
+   与图片上传永远不可能实现（`docs/roadmap/FULLSTACK-WEB.md` §9）。
 6. 读到一半对端关闭（收到 `FIN`，字节数不足）→ `400`；读超时（等不到字节）→ `408`。
    两者不能混：客户端主动放弃和它一直不发是两回事。
 

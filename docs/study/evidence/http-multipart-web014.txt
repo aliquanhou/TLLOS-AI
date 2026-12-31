@@ -1,0 +1,60 @@
+# WEB-014 — multipart/form-data 取证（MULTIPART-SPEC-1）
+
+关联：`docs/ledger/WEB-PRODUCTION-LEDGER.md` WEB-014（P0 / M2）、`docs/spec/MULTIPART-SPEC.md`、
+`docs/spec/HTTP-SERVICE-SPEC.md` §2.8 / §3.5 / §3.4、`docs/spec/BYTES-TYPE-SPEC.md` §6。
+
+## 1. 这条缺口为什么不能靠"再写一个解析器"补
+
+改动前，宿主把 `Content-Length` 读满后调用 `memchr(body, '\0', len)`，命中就整请求 400。
+TLL 的字符串是 NUL 结尾的，所以任何含 `0x00` 的请求体都进不来；而 multipart 的真实用途
+（上传图片、PDF）**第一个字节组里就有 `0x00`**：PNG 前缀 `89504e47 0d0a1a0a 0000000d` 的
+第 8 字节就是 `0x00`。因此这条缺口的分母不是"表单解析写得对不对"，而是
+**请求体能否无损地进到语言层**。这次落地的两半：
+
+| 半 | 位置 | 语义 |
+|---|---|---|
+| 宿主 | `host/c/http_server.c` `hs_build_req_map` | 请求体按 `Content-Length` 原样进 `bodyBytes`；无 NUL 时 `body` 为同一份文本、`bodyIsText=true`，含 NUL 时 `body=""`、`bodyIsText=false`（HTTP-SERVICE-SPEC §3.5） |
+| 语言/库 | `stdlib/httpd.tll` 七个 `httpd_multipart*` 函数 | 在 `bytes.toHex` 的十六进制视图上扫描边界（MULTIPART-SPEC §6），按 §3 给出六键 part |
+
+## 2. 套件与断言（`tests/integration/http-multipart/`，端口 18251）
+
+服务器以 `TLL_HTTP_MAX_BODY_BYTES=131072` 启动，200 帧按 `Content-Length` 读满后按 UTF-8 解码比对。
+
+| 条款 | 断言 | 结果 |
+|---|---|---|
+| §3 | 1 个文件 part（16 字节 PNG 前缀，含 `0x00`/`0x0a`/`0x0d`）+ 2 个文本字段：`parts=3`、`name=avatar`、`filename=a.png`、`contentType=image/png`、`size=16`、`hex` 逐字节等于发出值 | PASS |
+| §3.1 | 两个文本字段取回原文 `title-value`/`tag-value`（不是空串）；`textParts=2` 证明无 `filename` 的 part 不被当成文件 | PASS |
+| §4.1 | `Content-Type: multipart/form-data`（无 `boundary=`）→ `parts=0`，且不产出任何字段（不是 500、不是半份） | PASS |
+| §4.3 | 1001 个 part（68984 字节，仍在 max_body 内，测的是解析器而非宿主）→ `parts=0` | PASS |
+| §2.3 | 结束定界符之后再挂"假 part + epilogue"→ 仍是 `parts=3`，前三个 part 的 `title`/`hex` 不受扰动 | PASS |
+| HTTP §3.4 | 132096 字节体（> max_body）→ `413`，且之后服务器仍能正常解析 2 part 表单 | PASS |
+
+输出末行 `HTTP_MULTIPART_INTEGRATION=PASS`，退出码 0。
+
+## 3. 反向验证（这条套件确实会红）
+
+把 `hs_build_req_map` 里 `bodyBytes` 的长度从 `req->body_len` 退回 `strlen(...)`——即模拟
+"字节仍按 NUL 结尾字符串处理"的旧路径——重建后同一套件：
+
+```
+=== Build Complete ===
+FAIL: expected 3 parts, got 0
+suite exit=1
+```
+
+判读：`strlen` 在 PNG 第 8 字节的 `0x00` 处停下，`bodyBytes` 只剩 8 字节，边界扫描找不到
+结束定界符，按 §4.1 返回空列表。恢复正版实现重建后 7 条断言全 PASS。
+即"含 `0x00` 的体能不能无损到达语言层"这件事被真实测住了，不是只测了一条 happy path。
+
+另有一次误操作记录（保留以便审计）：第一次反例尝试把旧的 `memchr→400` 注入到了
+`hs_build_req_map` 内部而不是请求读取处，编译报 `'return' with no value, in function
+returning non-void`，构建失败、套件仍在旧二进制上跑过——**旧二进制上的通过不算证据**，
+故重做了上面这条可编译的反例。
+
+## 4. 边界与未覆盖
+
+1. `filename*`（RFC 5987）不解码，按普通头保留（§3.2，§7.1）。
+2. 不做 `multipart/mixed` 嵌套、不做 base64（§7.1）。
+3. 解析在内存里做，1 MiB 上限内；上限之外的保护归应用层（§7.3）。
+4. 浏览器真实上传（`<form enctype="multipart/form-data">` 与 `fetch(FormData)`）属**动态待验**，
+   由业主在真实浏览器侧确认；本文件只声明"线缆字节按规范解析正确"。

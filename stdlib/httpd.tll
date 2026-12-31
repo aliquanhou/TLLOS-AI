@@ -746,3 +746,191 @@ fn httpd_listen(router: map, addr: string) -> void {
     httpd_activeRouter = router
     http.serve(addr, httpd_route)
 }
+
+// === multipart/form-data (MULTIPART-SPEC-1, WEB-014) ===
+// Parsing happens in the language, on top of `bodyBytes`. The host contributes
+// nothing here beyond the exact request bytes (HTTP-SERVICE-SPEC 3.5) and the
+// 413 it already returns for a body over max_body (3.4), so there is one limit
+// and one parser rather than two of each.
+
+fn httpd_isMultipart(req: map) -> bool {
+    return strings.startsWith(strings.toLower(httpd_header(req, "Content-Type")), "multipart/form-data")
+}
+
+// boundary 参数；缺省、为空、超过 70 字节都返回 ""（规范 1.2），调用方据此返回空列表。
+fn httpd_multipartBoundary(contentType: string) -> string {
+    if contentType == "" {
+        return ""
+    }
+    let at = strings.indexOf(strings.toLower(contentType), "boundary=")
+    if at < 0 {
+        return ""
+    }
+    let rest = strings.substring(contentType, at + 9, strings.length(contentType))
+    let value = rest
+    if strings.startsWith(rest, "\"") {
+        let inner = strings.substring(rest, 1, strings.length(rest))
+        let close = strings.indexOf(inner, "\"")
+        if close < 0 {
+            return ""
+        }
+        value = strings.substring(inner, 0, close)
+    } else {
+        let semi = strings.indexOf(rest, ";")
+        if semi >= 0 {
+            value = strings.substring(rest, 0, semi)
+        }
+    }
+    value = strings.trim(value)
+    if strings.length(value) == 0 {
+        return ""
+    }
+    if strings.length(value) > 70 {
+        return ""
+    }
+    return value
+}
+
+// 一个 part 的头部块（CRLF 分行、冒号切名值）。同名只留第一条，与 §4 的"不静默少一项"一致。
+fn httpd_multipartHeaders(block: string) -> map {
+    let out: map = {}
+    if block == "" {
+        return out
+    }
+    let lines = strings.split(block, "\r\n")
+    let i = 0
+    while i < arrays.length(lines) {
+        let line = convert.toString(arrays.get(lines, i))
+        let colon = strings.indexOf(line, ":")
+        if colon > 0 {
+            let name = strings.substring(line, 0, colon)
+            let value = strings.substring(line, colon + 1, strings.length(line))
+            value = strings.trimStart(value)
+            if out[name] == null {
+                out[name] = value
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// Content-Disposition 里的 key="value"。
+fn httpd_multipartParam(disposition: string, key: string) -> string {
+    let needle = key + "=\""
+    let at = strings.indexOf(disposition, needle)
+    if at < 0 {
+        return ""
+    }
+    let rest = strings.substring(disposition, at + strings.length(needle), strings.length(disposition))
+    let close = strings.indexOf(rest, "\"")
+    if close < 0 {
+        return ""
+    }
+    return strings.substring(rest, 0, close)
+}
+
+// 全部 part（规范 §3）。结构不成立时返回空列表，绝不返回半份（§4.1）。
+fn httpd_multipartParts(req: map) -> list {
+    let out: list = []
+    let boundary = httpd_multipartBoundary(httpd_header(req, "Content-Type"))
+    if boundary == "" {
+        return out
+    }
+    let body = req["bodyBytes"]
+    if body == null {
+        return out
+    }
+    if bytes.length(body) == 0 {
+        return out
+    }
+    // 扫描在十六进制视图上做（规范 §6.1）：TLL 的文本内建只认字符串，而 hex 是无损投影。
+    let hex = bytes.toHex(body)
+    let delim = "0d0a2d2d" + bytes.toHex(bytes.fromString(boundary))
+    // 正文以 "--boundary" 开头（前面没有 CRLF），补一个 CRLF 让分隔符形式统一（§2.1）。
+    let chunks = strings.split("0d0a" + hex, delim)
+    let count = arrays.length(chunks)
+    if count < 2 {
+        return out
+    }
+    // chunks = preamble + 每个 part + 结束块，故 part 数上限 1000 对应 count 上限 1002（§4.3）。
+    if count > 1002 {
+        return out
+    }
+    let i = 1
+    let closed = false
+    while i < count {
+        let seg = convert.toString(arrays.get(chunks, i))
+        if strings.startsWith(seg, "2d2d") {
+            closed = true
+            i = count
+        } else {
+            if strings.startsWith(seg, "0d0a") {
+                let rest = strings.substring(seg, 4, strings.length(seg))
+                let sep = strings.indexOf(rest, "0d0a0d0a")
+                if sep >= 0 {
+                    let headersHex = strings.substring(rest, 0, sep)
+                    let dataHex = strings.substring(rest, sep + 8, strings.length(rest))
+                    let headers = httpd_multipartHeaders(bytes.toText(bytes.fromHex(headersHex)))
+                    let disposition = convert.toString(headers["Content-Disposition"])
+                    let data = bytes.fromHex(dataHex)
+                    let part: map = {
+                        name: httpd_multipartParam(disposition, "name"),
+                        filename: httpd_multipartParam(disposition, "filename"),
+                        contentType: convert.toString(headers["Content-Type"]),
+                        size: bytes.length(data),
+                        data: data,
+                        headers: headers
+                    }
+                    arrays.push(out, part)
+                } else {
+                    closed = false
+                }
+            }
+            i = i + 1
+        }
+    }
+    if closed == false {
+        return []
+    }
+    return out
+}
+
+// 文本字段的值；字段不存在、或数据不是文本（含 NUL）时返回 ""（§3.1）。
+fn httpd_multipartValue(req: map, name: string) -> string {
+    let parts = httpd_multipartParts(req)
+    let i = 0
+    while i < arrays.length(parts) {
+        let part = arrays.get(parts, i)
+        let p = part
+        if convert.toString(p["name"]) == name {
+            if convert.toString(p["filename"]) == "" {
+                let data = p["data"]
+                if data != null {
+                    if bytes.isText(data) {
+                        return bytes.toText(data)
+                    }
+                }
+                return ""
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// 文件 part；不存在时返回空 map（调用方按 size == 0 或 name == "" 判断，不必 null 检查）。
+fn httpd_multipartFile(req: map, name: string) -> map {
+    let parts = httpd_multipartParts(req)
+    let i = 0
+    while i < arrays.length(parts) {
+        let p = arrays.get(parts, i)
+        if convert.toString(p["name"]) == name {
+            if convert.toString(p["filename"]) != "" {
+                return p
+            }
+        }
+        i = i + 1
+    }
+    return {}
+}

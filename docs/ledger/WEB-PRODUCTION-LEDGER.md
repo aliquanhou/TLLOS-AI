@@ -74,9 +74,9 @@
 
 | id | 能力 | 判据 | 依赖 | 等级 | 阻断 | 里程碑 | 证据 |
 |---|---|---|---|---|---|---|---|
-| WEB-013 | `bytes` 类型（NUL 安全） | 读写含 `0x00` 的字节序列、length 正确、可切分与拼接；与 `string` 显式互转 | — | E1 | P0 | M2 | `BYTES-TYPE-SPEC-1` 全 11 节；`tests/acceptance/19_bytes.tll` 按 §11 表 32 行断言（NUL 长度、-1 哨兵、四次切片裁剪、bytes≠string、空 bytes 为假、JSON 为 null）；`run-tests.bat` 51/51 |
-| WEB-014 | `multipart/form-data` 解析 | 1 文件 + 2 字段的文件名/类型/内容正确；超上限 → 413 | WEB-013 | E0 | P0 | M2 | HTTP-017 |
-| WEB-015 | 二进制响应（动态生成） | 动态生成 PNG/PDF 浏览器可正确接收：`Content-Type` 正确、字节完整、长度一致 | WEB-013 | E1 | P0 | M2 | `HTTP-SERVICE-SPEC` §4.10–§4.13、§6.10；`tests/integration/http-binary/` 六条断言（含 0x00/0x0a/0x0d 的 16 字节 PNG 前缀逐字节一致、裸 bytes 默认 octet-stream、空 bytes 200+CL:0、chunked bytes 定帧、HEAD）；反向验证：体长退回 strlen 时该套件报 FAIL（`docs/study/evidence/http-binary-web015.txt`） |
+| WEB-013 | `bytes` 类型（NUL 安全） | 读写含 `0x00` 的字节序列、length 正确、可切分与拼接；与 `string` 显式互转 | — | E1 | P0 | M2 | `BYTES-TYPE-SPEC-1` 全 11 节；`tests/acceptance/19_bytes.tll` 按 §11 表 32 行断言（NUL 长度、-1 哨兵、四次切片裁剪、bytes≠string、空 bytes 为假、JSON 为 null）；`run-tests.bat` 51/51；CI run `52911457680`（workflow_dispatch, head `7fb95ec`）success，17 步全绿 |
+| WEB-014 | `multipart/form-data` 解析 | 1 文件 + 2 字段的文件名/类型/内容正确；超上限 → 413 | WEB-013 | E1 | P0 | M2 | `MULTIPART-SPEC-1` 全 8 节；`HTTP-SERVICE-SPEC` §2.8/§3.5/§3.4（请求体按 CL 原样进 `bodyBytes`，含 `NUL` 不再 400）；`tests/integration/http-multipart/` 七条断言（16 字节含 `0x00` PNG 前缀逐字节一致、2 个文本字段、无 boundary→parts=0、1001 part→parts=0、epilogue 不扰动、超 max_body→413）；反向验证：`bodyBytes` 退回 `strlen` 时套件报 FAIL（`docs/study/evidence/http-multipart-web014.txt`） |
+| WEB-015 | 二进制响应（动态生成） | 动态生成 PNG/PDF 浏览器可正确接收：`Content-Type` 正确、字节完整、长度一致 | WEB-013 | E1 | P0 | M2 | `HTTP-SERVICE-SPEC` §4.10–§4.13、§6.10；`tests/integration/http-binary/` 六条断言（含 0x00/0x0a/0x0d 的 16 字节 PNG 前缀逐字节一致、裸 bytes 默认 octet-stream、空 bytes 200+CL:0、chunked bytes 定帧、HEAD）；反向验证：体长退回 strlen 时该套件报 FAIL（`docs/study/evidence/http-binary-web015.txt`）；CI run `52911457680` success（Integration suites 含 `http-binary`） |
 
 ### D 并发与稳定（M3，全部 P0）
 

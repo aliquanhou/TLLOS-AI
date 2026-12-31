@@ -91,8 +91,21 @@ try {
     $IncompleteHeader = 'POST / HTTP/1.1' + $CRLF + 'Host: localhost' + $CRLF + 'Content-Length: 5' + $CRLF + $CRLF
     Assert-Status 'truncated request body rejected' (Invoke-RawHttp $IncompleteHeader ([System.Text.Encoding]::ASCII.GetBytes('abc')) $true) 400
 
-    $NulHeader = 'POST / HTTP/1.1' + $CRLF + 'Host: localhost' + $CRLF + 'Content-Length: 3' + $CRLF + $CRLF
-    Assert-Status 'NUL-containing body rejected by text ABI' (Invoke-RawHttp $NulHeader ([byte[]](97,0,98))) 400
+    $NulHeader = 'POST /bytes HTTP/1.1' + $CRLF + 'Host: localhost' + $CRLF + 'Content-Length: 4' + $CRLF + $CRLF
+    $Nul = Invoke-RawHttp $NulHeader ([byte[]](97,0,98,99))
+    Assert-Status 'NUL-containing body carried in bodyBytes' $Nul 200
+    $NulJson = $Nul.Body | ConvertFrom-Json
+    if ($NulJson.hex -ne '61006263') { throw "bodyBytes must preserve every byte including 0x00, got '$($NulJson.hex)'." }
+    if ($NulJson.length -ne 4) { throw "bodyBytes length must be the Content-Length 4, got $($NulJson.length)." }
+    if ($NulJson.isText -notin @($false, 0)) { throw "bodyIsText must be false when the body contains NUL, got '$($NulJson.isText)'." }
+    if ($NulJson.text -ne '') { throw "body must be empty when the bytes are not text, got '$($NulJson.text)'." }
+    Write-Output 'PASS: NUL bytes survive in bodyBytes and bodyIsText=false (spec 3.5)'
+
+    $TextHeader = 'POST /bytes HTTP/1.1' + $CRLF + 'Host: localhost' + $CRLF + 'Content-Length: 3' + $CRLF + $CRLF
+    $TextJson = (Invoke-RawHttp $TextHeader ([System.Text.Encoding]::ASCII.GetBytes('abc'))).Body | ConvertFrom-Json
+    if ($TextJson.isText -notin @($true, 1)) { throw "bodyIsText must be true for a text body, got '$($TextJson.isText)'." }
+    if ($TextJson.text -ne 'abc') { throw "a text body must also be readable as text, got '$($TextJson.text)'." }
+    Write-Output 'PASS: a text body keeps both views (bytes and text) in agreement (spec 3.5)'
 
     $LargeHeader = 'GET / HTTP/1.1' + $CRLF + 'Host: localhost' + $CRLF + 'X-Pad: ' + ('A' * 65550) + $CRLF + $CRLF
     Assert-Status 'request headers over 64 KiB rejected' (Invoke-RawHttp $LargeHeader) 431
