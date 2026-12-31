@@ -1,0 +1,31 @@
+// WEB-028 / WEB-027 fixture: every deployment knob comes from the config file.
+//
+// Start: TLL_HTTP_CONFIG=<file> tllvm main.tllbc
+//
+// The address below is deliberately wrong (port 1). WEB-CONFIG-SPEC-1 4.1 says a
+// configured `bind` wins over the address hard-coded in the app, so if this
+// fixture listens anywhere, it listened where the config said.
+//
+//   GET /config  -> JSON: what the app can see of its own configuration
+//                   (proves the file reached the language side via process.env)
+//   anything     -> "handler" (the business path; a probe must bypass it)
+
+fn handle(req: map) -> any {
+    let path = convert.toString(req["path"])
+    if path == "/config" {
+        let env = process.env
+        let summary: map = {
+            bind: convert.toString(env["TLL_HTTP_BIND"]),
+            staticRoot: convert.toString(env["TLL_HTTP_STATIC_ROOT"]),
+            healthPath: convert.toString(env["TLL_HTTP_HEALTH_PATH"])
+        }
+        return { status: 200, body: json.stringify(summary), contentType: "application/json; charset=utf-8" }
+    }
+    return { status: 200, body: "handler", contentType: "text/plain; charset=utf-8" }
+}
+
+fn main() {
+    http.serve("127.0.0.1:1", handle)
+}
+
+main()

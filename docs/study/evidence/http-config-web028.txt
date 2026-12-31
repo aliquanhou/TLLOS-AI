@@ -1,0 +1,54 @@
+# WEB-028 / WEB-027 取证（WEB-CONFIG-SPEC-1）
+
+关联：`docs/spec/WEB-CONFIG-SPEC.md`（§1–§9）、`docs/ledger/WEB-PRODUCTION-LEDGER.md`
+WEB-028 / WEB-027、`tllweb.conf.example`、`host/c/http_server.c`、`tests/integration/http-config/`。
+
+## 1. 改动前后的差别
+
+| 项 | 改动前 | 改动后 |
+|---|---|---|
+| 端口 | `http.serve("127.0.0.1:8080")` 写死在应用里 | `bind` 配置项覆盖应用地址；部署换端口不改应用、不重编译 |
+| 上限/超时/worker | 环境变量，但只能写在启动脚本里 | 同一批键可写进 `tllweb.conf`；优先级 env > 文件 > 默认 |
+| 访问日志 | 只能 stderr | `log_file` 追加写、逐行 flush；设置后不再重复写 stderr |
+| 静态根 | 目录常量写死在应用 | `static_root` 随配置注入环境，应用读 `process.env["TLL_HTTP_STATIC_ROOT"]` |
+| 存活探针 | 无 | 宿主在业务 handler 之前直接应答 `/healthz`（`GET`/`HEAD` 200，其他 405） |
+
+实现上只有一个读取者：配置文件先解析，再**只注入尚未存在的环境变量**，
+之后所有设置仍由原有的环境变量读取函数取值。这样"env > 文件 > 默认"不是靠两套解析逻辑
+对齐，而是结构上不可能冲突。
+
+## 2. 套件与断言（`tests/integration/http-config/`，ephemeral 端口）
+
+临时配置：`bind`（随机端口）、`max_body=512`、`health_path=/healthz`、`log_file`、
+`static_root`，外加一行未知键和一行没有 `=` 的坏行。
+
+| 条款 | 断言 | 结果 |
+|---|---|---|
+| §4.1 | 应用里写死 `http.serve("127.0.0.1:1", …)`，服务仍在配置端口上应答 | PASS |
+| §3 §7 | `GET /config` 回显的 `TLL_HTTP_BIND` / `TLL_HTTP_STATIC_ROOT` / `TLL_HTTP_HEALTH_PATH` 均等于文件值（证明文件 → 环境 → 应用整条链通） | PASS |
+| §6 | `GET /healthz` → 200 `{"status":"ok"}`，`Content-Type: application/json`，且响应体不是业务 handler 的 `handler` | PASS |
+| §6.2 | `POST /healthz` → 405 | PASS |
+| §4 | `max_body=512` 时 600 字节体 → 413 | PASS |
+| §2.3 | stderr 出现 `unknown key 'bogus_key'` 与 `expected key = value`，服务照常启动 | PASS |
+| §5 | `access.log` 里有 `GET /healthz 200` 与 413 行；stderr 里没有 `[http] GET /healthz` | PASS |
+
+## 3. 过程中真正踩到的两个坑（保留以便审计）
+
+1. **CRLF 没裁掉**：配置文件按 `rb` 读，行尾 `\r` 留在值里，`bind` 变成 `127.0.0.1:PORT\r`，
+   套件直接报 `TLL_HTTP_BIND must come from the file, got '127.0.0.1:18261 '`。
+   修法：`hs_trim` 把 `\r`/`\n` 一并当空白裁掉。这条也说明套件确实在校验值本身，不是只看"能起来"。
+2. **固定端口被旧监听者接管**：最初套件固定用 18261。开发中连续重跑时出现过
+   "响应都对、但日志里只有第一行"的怪现象——`SO_REUSEADDR` 在 Windows 上允许第二个
+   socket 绑定同一端口并接管连接，于是请求落到了上一轮残留的进程上，日志写到旧文件。
+   判读依据：同一配置用 `Invoke-WebRequest` 与原始套接字两种客户端手工复跑均正常，
+   改随机端口后套件稳定通过。修法与 `http-core` 一致：ephemeral 段取端口 +
+   用 `TLL_HTTP_BIND` 回显值反证"应答的确实是本轮这个进程"。
+
+## 4. 边界与未覆盖
+
+1. 不做热重载（§8.1）：改配置需重启，属部署动作。
+2. 不做多文件 include、不做 dev/prod 分层叠加（§8.2）。
+3. TLS 与反代参数不在本规范（归 WEB-024）。
+4. `/healthz` 默认开启；若应用自己要占用该路径，用 `health_path = off` 交还（§6.4）。
+5. 真实编排器（k8s/nginx upstream）对本探针的使用属**动态待验**，由业主在部署侧确认；
+   本文件只声明"宿主在业务代码之外应答且状态码/体固定"。

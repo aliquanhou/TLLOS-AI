@@ -123,6 +123,24 @@ static void hs_close_socket(HS_SOCK fd) {
     hs_close(fd);
 }
 
+/* === access log sink (spec 8, WEB-028) === */
+/* Under WEB-028 the access log is a configured file, not just stderr. The sink
+   is opened once from the config loader so no worker has to guess, and every
+   line is flushed: a crashed server still leaves the lines it wrote. */
+static FILE   *hs_log_fp = NULL;
+static HsMutex hs_log_lock;
+static int     hs_log_lock_ready = 0;
+
+static void hs_log_open(const char *path) {
+    FILE *f = fopen(path, "ab");
+    if (!f) {
+        fprintf(stderr, "tllvm: log file '%s' not writable, keeping stderr\n", path);
+        return;
+    }
+    if (!hs_log_lock_ready) { hs_mutex_init(&hs_log_lock); hs_log_lock_ready = 1; }
+    hs_log_fp = f;
+}
+
 /* === configuration (spec 3.4, 6.1, 7.1) === */
 typedef struct {
     size_t max_body;
@@ -130,6 +148,10 @@ typedef struct {
     const char *shutdown_token;
     int    vm_per_worker;
     int    workers;
+    const char *bind_addr;    /* WEB-028: overrides the address passed to http.serve */
+    const char *log_path;     /* WEB-028: access log file, stderr when unset */
+    const char *health_path;  /* WEB-027: host-level liveness path, "" disables */
+    const char *static_root;  /* WEB-028: exported as TLL_HTTP_STATIC_ROOT */
 } HsConfig;
 
 static int hs_env_int(const char *name, int fallback, int min, int max) {
@@ -167,14 +189,103 @@ static int hs_default_workers(void) {
     return n;
 }
 
+static const char *hs_env_str(const char *name, const char *fallback) {
+    const char *raw = getenv(name);
+    return (raw && *raw) ? raw : fallback;
+}
+
+/* WEB-028: configuration file support. The file primes the environment once, so
+   every setting keeps exactly one reader (the env lookups below) and the
+   precedence rule is one sentence: an environment variable that is already set
+   wins, otherwise the file value is used, otherwise the default. */
+static void hs_set_env_if_absent(const char *name, const char *value) {
+    if (getenv(name) && *getenv(name)) return;
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
+
+static char *hs_trim(char *s) {
+    while (*s == ' ' || *s == '\t') s++;
+    char *end = s + strlen(s);
+    while (end > s && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n')) end--;
+    *end = '\0';
+    return s;
+}
+
+static const char *hs_config_env_name(const char *key) {
+    if (strcmp(key, "bind") == 0) return "TLL_HTTP_BIND";
+    if (strcmp(key, "max_body") == 0) return "TLL_HTTP_MAX_BODY_BYTES";
+    if (strcmp(key, "read_timeout_ms") == 0) return "TLL_HTTP_READ_TIMEOUT_MS";
+    if (strcmp(key, "workers") == 0) return "TLL_HTTP_WORKERS";
+    if (strcmp(key, "vm_per_worker") == 0) return "TLL_HTTP_VM_PER_WORKER";
+    if (strcmp(key, "shutdown_token") == 0) return "TLL_HTTP_SHUTDOWN_TOKEN";
+    if (strcmp(key, "log_file") == 0) return "TLL_HTTP_LOG_FILE";
+    if (strcmp(key, "health_path") == 0) return "TLL_HTTP_HEALTH_PATH";
+    if (strcmp(key, "static_root") == 0) return "TLL_HTTP_STATIC_ROOT";
+    return NULL;
+}
+
+static void hs_load_config_file(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "tllvm: config file '%s' not readable, using environment/defaults\n", path);
+        return;
+    }
+    char line[1024];
+    int lineno = 0;
+    while (fgets(line, (int)sizeof(line), f)) {
+        lineno++;
+        char *hash = strchr(line, '#');
+        if (hash) *hash = '\0';
+        char *s = hs_trim(line);
+        if (!*s) continue;
+        char *eq = strchr(s, '=');
+        if (!eq) {
+            fprintf(stderr, "tllvm: %s:%d ignored (expected key = value)\n", path, lineno);
+            continue;
+        }
+        *eq = '\0';
+        char *key = hs_trim(s);
+        char *value = hs_trim(eq + 1);
+        size_t vlen = strlen(value);
+        if (vlen >= 2 && ((value[0] == '"' && value[vlen - 1] == '"') ||
+                          (value[0] == '\'' && value[vlen - 1] == '\''))) {
+            value[vlen - 1] = '\0';
+            value++;
+        }
+        const char *env = hs_config_env_name(key);
+        if (!env) {
+            fprintf(stderr, "tllvm: %s:%d unknown key '%s' ignored\n", path, lineno, key);
+            continue;
+        }
+        hs_set_env_if_absent(env, value);
+    }
+    fclose(f);
+}
+
 static HsConfig hs_load_config(void) {
+    const char *cfg_path = getenv("TLL_HTTP_CONFIG");
+    if (cfg_path && *cfg_path) {
+        hs_load_config_file(cfg_path);
+    } else {
+        FILE *probe = fopen("tllweb.conf", "rb");
+        if (probe) { fclose(probe); hs_load_config_file("tllweb.conf"); }
+    }
     HsConfig cfg;
     cfg.max_body = hs_env_size("TLL_HTTP_MAX_BODY_BYTES", HS_DEFAULT_BODY, 1, 268435456u);
     cfg.read_timeout_ms = hs_env_int("TLL_HTTP_READ_TIMEOUT_MS", HS_DEFAULT_TIMEOUT, 100, 3600000);
-    cfg.shutdown_token = getenv("TLL_HTTP_SHUTDOWN_TOKEN");
-    if (cfg.shutdown_token && !*cfg.shutdown_token) cfg.shutdown_token = NULL;
+    cfg.shutdown_token = hs_env_str("TLL_HTTP_SHUTDOWN_TOKEN", NULL);
     cfg.vm_per_worker = hs_env_int("TLL_HTTP_VM_PER_WORKER", 0, 0, 1);
     cfg.workers = hs_env_int("TLL_HTTP_WORKERS", hs_default_workers(), 1, 64);
+    cfg.bind_addr = hs_env_str("TLL_HTTP_BIND", NULL);
+    cfg.log_path = hs_env_str("TLL_HTTP_LOG_FILE", NULL);
+    cfg.health_path = hs_env_str("TLL_HTTP_HEALTH_PATH", "/healthz");
+    cfg.static_root = hs_env_str("TLL_HTTP_STATIC_ROOT", NULL);
+    if (strcmp(cfg.health_path, "off") == 0 || strcmp(cfg.health_path, "none") == 0) cfg.health_path = "";
+    if (cfg.log_path) hs_log_open(cfg.log_path);
     return cfg;
 }
 
@@ -587,10 +698,13 @@ static void hs_log(const char *method, const char *path, int status, size_t byte
                    long long started_ms, const char *id) {
     long long took = hs_now_ms() - started_ms;
     if (took < 0) took = 0;
-    fprintf(stderr, "[http] %s %s %d %zu %lldms id=%s\n",
+    FILE *sink = hs_log_fp ? hs_log_fp : stderr;
+    if (hs_log_fp && hs_log_lock_ready) hs_mutex_lock(&hs_log_lock);
+    fprintf(sink, "[http] %s %s %d %zu %lldms id=%s\n",
             (method && *method) ? method : "-", (path && *path) ? path : "-",
             status, bytes, took, (id && *id) ? id : "-");
-    fflush(stderr);
+    fflush(sink);
+    if (hs_log_fp && hs_log_lock_ready) hs_mutex_unlock(&hs_log_lock);
 }
 
 static void hs_request_id(char *out, size_t cap) {
@@ -1141,6 +1255,34 @@ static int hs_handle_shutdown(HsServer *srv, HS_SOCK fd, HsRequest *req, long lo
 }
 
 /* === one connection, zero or more requests (spec 5) === */
+/* === liveness probe (spec 11, WEB-027) === */
+/* The point of a health endpoint is to answer when the business handler cannot:
+   it is served from the host, before the request map exists and before the VM
+   lock is taken, so an app that is stuck or throwing still reports alive. */
+static int hs_handle_health(HsServer *srv, HS_SOCK fd, HsRequest *req, long long started_ms) {
+    const char *hp = srv->cfg.health_path;
+    if (!hp || !*hp) return 0;
+    if (!hs_ascii_case_equal(req->path, hp)) return 0;
+    const char *body = "{\"status\":\"ok\"}";
+    size_t blen = strlen(body);
+    if (!hs_ascii_case_equal(req->method, "GET") && !hs_ascii_case_equal(req->method, "HEAD")) {
+        hs_send_error(fd, 405);
+        hs_log(req->method, req->path, 405, 0, started_ms, NULL);
+        return 1;
+    }
+    char head[256];
+    int n = snprintf(head, sizeof(head),
+                     "HTTP/1.1 200 OK\r\n"
+                     "Content-Type: application/json; charset=utf-8\r\n"
+                     "Content-Length: %zu\r\n"
+                     "Connection: %s\r\n\r\n",
+                     blen, req->keep_alive ? "keep-alive" : "close");
+    if (n > 0) hs_send_all(fd, head, (size_t)n);
+    if (!req->is_head) hs_send_all(fd, body, blen);
+    hs_log(req->method, req->path, 200, req->is_head ? 0 : blen, started_ms, NULL);
+    return 1;
+}
+
 static void hs_handle_conn(HsServer *srv, TLLVM *vm, int serialized, HS_SOCK fd) {
     char *buf = NULL;
     for (;;) {
@@ -1160,6 +1302,10 @@ static void hs_handle_conn(HsServer *srv, TLLVM *vm, int serialized, HS_SOCK fd)
         if (hs_handle_shutdown(srv, fd, &req, started)) {
             free(buf);
             return;
+        }
+        if (hs_handle_health(srv, fd, &req, started)) {
+            if (!req.keep_alive || srv->stopping) { free(buf); return; }
+            continue;
         }
         /* One lock around the whole TLL zone (spec 6.3): building the request
            map, running the handler and writing out the response all allocate on
@@ -1368,8 +1514,12 @@ TLLValue tll_http_serve(TLLVM *vm, TLLValue *args, int argCount) {
         fprintf(stderr, "tllvm: http.serve requires a handler function\n");
         return tll_null();
     }
+    HsConfig early_cfg = hs_load_config();
     const char *addr = (argCount > 0 && args[0].type == TLL_STRING && args[0].as.string)
                        ? args[0].as.string : "0.0.0.0:8080";
+    /* WEB-028: a configured bind wins over the address hard-coded in the app, so
+       a deployment can move the port without touching (or rebuilding) the app. */
+    if (early_cfg.bind_addr && *early_cfg.bind_addr) addr = early_cfg.bind_addr;
     char host[256] = "0.0.0.0";
     int port = 8080;
     {
@@ -1391,7 +1541,7 @@ TLLValue tll_http_serve(TLLVM *vm, TLLValue *args, int argCount) {
     HsServer srv;
     memset(&srv, 0, sizeof(srv));
     srv.listen_fd = HS_INVALID;
-    srv.cfg = hs_load_config();
+    srv.cfg = early_cfg;
     srv.program = vm->program;
     srv.owner_vm = vm;
     srv.handler = args[1];

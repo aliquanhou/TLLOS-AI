@@ -98,8 +98,8 @@
 | WEB-024 | 部署口径（反代 + TLS + 服务单元） | nginx 反代 + TLS 终止示例可复跑；直连明文风险声明；systemd 与 Windows 服务单元示例 | — | E0 | P1 | M4 | HTTP-019 |
 | WEB-025 | gzip 压缩 | `Accept-Encoding: gzip` → `Content-Encoding: gzip`，解压后与原字节一致 | — | E0 | P1 | M4 | HTTP-020 |
 | WEB-026 | 限流（按 IP / token） | 每 IP 每分钟 100 次，超出 429 且带 `Retry-After` | WEB-007 | E0 | P1 | M4 | — |
-| WEB-027 | 健康检查端点 | `/healthz` 返回 200 且不触达业务逻辑；listen 后立即可用 | — | E0 | P1 | M4 | — |
-| WEB-028 | 配置化（端口/上限/日志/静态根） | 以上参数由配置文件或环境变量提供，改配置无需重编译 | — | E0 | P1 | M4 | — |
+| WEB-027 | 健康检查端点 | `/healthz` 返回 200 且不触达业务逻辑；listen 后立即可用 | — | E1 | P1 | M4 | `WEB-CONFIG-SPEC-1` §6：宿主直接应答，早于请求 map / VM 锁 / 业务 handler；`GET`/`HEAD`→200 `{"status":"ok"}`、其他→405、`health_path=off` 关闭、探针行入访问日志。`tests/integration/http-config/` 断言探针不被业务 handler 应答、405、listen 后即可用 |
+| WEB-028 | 配置化（端口/上限/日志/静态根） | 以上参数由配置文件或环境变量提供，改配置无需重编译 | — | E1 | P1 | M4 | `WEB-CONFIG-SPEC-1` 全 9 节 + `tllweb.conf.example`；优先级 env > 文件 > 默认，文件值注入环境后只有一处读取者。`tests/integration/http-config/`：`bind` 覆盖应用写死地址、`max_body=512`（600→413）、`log_file` 落盘且不再写 stderr、`static_root` 经 `process.env` 对应用可见、未知键/坏行告警但照常启动 |
 
 | WEB-029 | 并发断言测服务器并发，不测客户端起线程 | 计时窗内不含客户端进程/线程创建；8 个连接在计时前建好；同一二进制的两种模式墙钟可比 | WEB-016 | E1 | P0 | M3 | `tests/integration/http-core/test.ps1` spec 6.4（两核热身后 224ms vs serialized 1217ms）+ `docs/study/probes/h1_http_concurrency.ps1` |
 | WEB-030 | 每 worker 首个请求的初始化代价可知 | 冷启动一轮并发的墙钟被单独记录，避免把冷启动当成并发缺陷 | WEB-016 | E1 | P1 | M3 | h1 采样（两核）：cold=1647ms(vm-per-worker) / 2055ms(serialized)，热身 16 次后 steady=171-263ms |

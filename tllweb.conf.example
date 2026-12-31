@@ -1,0 +1,32 @@
+# tllweb.conf — example deployment configuration (WEB-CONFIG-SPEC-1)
+#
+# Copy next to the binary (or point TLL_HTTP_CONFIG at it) and restart the server.
+# Precedence: an environment variable that is already set wins over this file.
+# Anything left out falls back to the built-in default, so this file can be as
+# small as one line.
+
+# Where to listen. Overrides the address hard-coded in the app.
+bind = 0.0.0.0:8080
+
+# Largest accepted request body in bytes (1 MiB .. 256 MiB is the useful range).
+max_body = 1048576
+
+# Per-connection read timeout in milliseconds.
+read_timeout_ms = 15000
+
+# Worker threads. Only sizes the pool when vm_per_worker = 1 (spec 6.7).
+workers = 4
+vm_per_worker = 0
+
+# Access log file (append, flushed per line). Empty/absent writes to stderr.
+log_file = logs/access.log
+
+# Liveness probe answered by the host itself, before any business code runs.
+# Use `off` to disable and let the app own that path.
+health_path = /healthz
+
+# Static document root, handed to the app as TLL_HTTP_STATIC_ROOT.
+static_root = public
+
+# Optional: enables POST <token-protected shutdown path> for graceful stop.
+# shutdown_token = change-me

@@ -152,6 +152,8 @@
    `[http] METHOD PATH STATUS BYTES Nms id=ID`。
 2. 被拒绝的请求（4xx/5xx，含 413/414/431）同样记一行，method/path 未知时写 `-`。
 3. `IDLE` 关闭不记行（§2.4）。
+4. 日志去向与其余部署参数由 `WEB-CONFIG-SPEC-1` §5 规定：`log_file` 设置后只写该文件，
+   stderr 不再重复；行格式不变。
 
 ## 9. 不做的事（明确出界）
 
@@ -168,5 +170,7 @@
 `tests/integration/http-binary/` 必须覆盖 §4.10–§4.13：动态生成、含 `0x00` 的二进制体
 （PNG 头）逐字节完整、`Content-Length` 等于字节长度、`Content-Type` 与默认值、
 字符串体仍按文本编码、`stream` 的 `bytes` 块定帧。
+`tests/integration/http-config/` 必须覆盖 `WEB-CONFIG-SPEC-1` §9：配置文件生效（bind 覆盖应用地址）、
+`max_body` 生效、访问日志落盘、静态根经 `process.env` 可见、未知键告警、`/healthz` 由宿主应答。
 `tests/integration/http-core/selftest.ps1` 必须能对一条被故意写错的断言报 FAIL，
 否则 "全过" 只是说法不是测量。

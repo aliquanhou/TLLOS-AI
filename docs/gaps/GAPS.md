@@ -1,20 +1,20 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `7fb95ec`。
+> 源提交 `fb0a16f`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 85 |
-| 未关闭 | 30 |
-| 未关闭·去重后 | 21 |
+| 未关闭 | 28 |
+| 未关闭·去重后 | 19 |
 | P0（挡住对外可用） | 10 |
 | P0·去重后 | 1 |
-| P1（能跑但不够生产） | 18 |
+| P1（能跑但不够生产） | 16 |
 | P2（体验与生态） | 2 |
-| 已关闭（E1） | 55 |
+| 已关闭（E1） | 57 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
@@ -35,7 +35,7 @@
 | HTTP-020 | language | 响应压缩（gzip/deflate） ≈ WEB-025 | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） | ledger:language |
 | HTTP-022 | language | 动态响应体上限 256 MiB ≈ WEB-018 | 动态生成 >256 MiB 直接 500，且大响应全量在内存 | 动态响应改分块写（依赖 HTTP-007 chunked） | ledger:language |
 
-## P1 · 能跑但不够生产 (18)
+## P1 · 能跑但不够生产 (16)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -55,8 +55,6 @@
 | WEB-024 | web | 部署口径（反代 + TLS + 服务单元） | nginx 反代 + TLS 终止示例可复跑；直连明文风险声明；systemd 与 Windows 服务单元示例 | M4 | ledger:web |
 | WEB-025 | web | gzip 压缩 | Accept-Encoding: gzip → Content-Encoding: gzip，解压后与原字节一致 | M4 | ledger:web |
 | WEB-026 | web | 限流（按 IP / token） | 每 IP 每分钟 100 次，超出 429 且带 Retry-After | M4 | ledger:web |
-| WEB-027 | web | 健康检查端点 | /healthz 返回 200 且不触达业务逻辑；listen 后立即可用 | M4 | ledger:web |
-| WEB-028 | web | 配置化（端口/上限/日志/静态根） | 以上参数由配置文件或环境变量提供，改配置无需重编译 | M4 | ledger:web |
 
 ## P2 · 体验与生态 (2)
 
@@ -65,7 +63,7 @@
 | AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
 | TOOL-004 | toolchain | 断点 / 单步 / 栈回溯 | 能在一个 .tll 上断点，异常时打印完整 TLL 栈帧 | 设计最小 CLI 调试器或 DAP | manual |
 
-## 已关闭 · E1（有可失败的门禁） (55)
+## 已关闭 · E1（有可失败的门禁） (57)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -118,6 +116,8 @@
 | WEB-018 | web | 请求体/上传上限可配 | 上限来自 TLL_HTTP_MAX_BODY_BYTES（默认 1 MiB）而非编译常量；超限 → 413 且不读 body | M3 | ledger:web |
 | WEB-019 | web | 优雅关闭 | 关闭令牌 POST /__tll/shutdown：错令牌 403、对令牌 202 draining；在飞请求写完、join 后 serve 返回、退出码 0（Windows 无 … | M3 | ledger:web |
 | WEB-020 | web | 大响应流式写出 | stream 函数按 chunked 分块写出；200 MiB 动态响应不 OOM，进程峰值工作集 < 100 MiB | M3 | ledger:web |
+| WEB-027 | web | 健康检查端点 | /healthz 返回 200 且不触达业务逻辑；listen 后立即可用 | M4 | ledger:web |
+| WEB-028 | web | 配置化（端口/上限/日志/静态根） | 以上参数由配置文件或环境变量提供，改配置无需重编译 | M4 | ledger:web |
 | WEB-029 | web | 并发断言测服务器并发，不测客户端起线程 | 计时窗内不含客户端进程/线程创建；8 个连接在计时前建好；同一二进制的两种模式墙钟可比 | M3 | ledger:web |
 | WEB-030 | web | 每 worker 首个请求的初始化代价可知 | 冷启动一轮并发的墙钟被单独记录，避免把冷启动当成并发缺陷 | M3 | ledger:web |
 | WEB-031 | web | 8 并发下服务器不得静默退出 | 并发请求期间进程消失即失败；stderr 必须留下崩溃或退出痕迹 | M3 | ledger:web |
