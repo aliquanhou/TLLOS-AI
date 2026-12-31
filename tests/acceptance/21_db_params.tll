@@ -1,0 +1,93 @@
+// Acceptance: SQL parameter handling and transactions (DB-SPEC-1, ledger WEB-022).
+//
+// The point is not "the helper functions exist" but "a payload typed by a user
+// cannot change the shape of the query". Every case below feeds something that
+// would break a naive string builder.
+
+from "../../stdlib/db" import db_open, db_close, db_exec, db_query, db_queryOne, db_insert,
+    db_begin, db_commit, db_rollback, db_transaction, db_buildSQL, db_migrate, db_migrationApplied
+
+fn show(label: string, value: string) {
+    io.println(label + " => " + value)
+}
+
+fn count(handle, table: string) -> int {
+    let row = db_queryOne(handle, "SELECT COUNT(*) AS n FROM " + table, null)
+    return convert.toInt(convert.toString(row["n"]))
+}
+
+fn main() {
+    let handle = db_open(":memory:")
+    db_exec(handle, "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, note TEXT)", null)
+
+    // 1. classic injection: the value must stay a value.
+    let payload = "Robert'); DROP TABLE users;--"
+    db_exec(handle, "INSERT INTO users (name, note) VALUES (?, ?)", [payload, "x"])
+    show("payload-inserted", convert.toString(count(handle, "users")))
+    show("table-survives", convert.toString(count(handle, "sqlite_master")))
+    let row = db_queryOne(handle, "SELECT name FROM users WHERE name = ?", [payload])
+    show("payload-roundtrip", convert.toString(row["name"]))
+
+    // 2. tautology payload selected as data returns nothing.
+    let tautology = "' OR 1=1 --"
+    let rows = db_query(handle, "SELECT name FROM users WHERE name = ?", [tautology])
+    show("tautology-rows", convert.toString(arrays.length(rows)))
+
+    // 3. a '?' inside a string literal is data, not a placeholder.
+    show("quoted-question", db_buildSQL("SELECT '?' AS q, ? AS v", ["data"]))
+    show("escaped-quote", db_buildSQL("SELECT 'it''s', ?", ["x"]))
+
+    // 4. counts must agree, and the mismatch must be loud.
+    let tooFew = ""
+    try {
+        db_query(handle, "SELECT ? AS a, ? AS b", ["only-one"])
+        tooFew = "no-throw"
+    } catch e {
+        tooFew = "threw"
+    }
+    show("too-few-params", tooFew)
+    let tooMany = ""
+    try {
+        db_query(handle, "SELECT ? AS a", ["one", "two"])
+        tooMany = "no-throw"
+    } catch e {
+        tooMany = "threw"
+    }
+    show("too-many-params", tooMany)
+
+    // 5. transaction: rollback discards, commit keeps.
+    let before = count(handle, "users")
+    db_begin(handle)
+    db_exec(handle, "INSERT INTO users (name, note) VALUES (?, ?)", ["temp", "n"])
+    show("inside-rollback-tx", convert.toString(count(handle, "users")))
+    db_rollback(handle)
+    show("after-rollback", convert.toString(count(handle, "users")))
+    if count(handle, "users") != before {
+        throw "rollback did not discard the insert"
+    }
+
+    db_begin(handle)
+    db_exec(handle, "INSERT INTO users (name, note) VALUES (?, ?)", ["kept", "n"])
+    db_commit(handle)
+    show("after-commit", convert.toString(count(handle, "users")))
+
+    // 6. the callback form rolls back when the body throws.
+    let caught = ""
+    try {
+        db_transaction(handle, fn(h) {
+            db_exec(h, "INSERT INTO users (name, note) VALUES (?, ?)", ["in-tx", "n"])
+            throw "boom"
+        })
+    } catch e {
+        caught = "threw"
+    }
+    show("callback-throws", caught)
+    show("after-callback-rollback", convert.toString(count(handle, "users")))
+
+    // 7. a migration name is data too (it is written into _migrations).
+    let mig = db_migrate(handle, [{name: "001_o'brien", sql: "CREATE TABLE audit (id INTEGER PRIMARY KEY)"}])
+    show("migration-applied", convert.toString(mig["success"]))
+    show("migration-recorded", convert.toString(db_migrationApplied(handle, "001_o'brien")))
+
+    db_close(handle)
+}

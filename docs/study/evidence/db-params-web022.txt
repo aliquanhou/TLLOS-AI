@@ -1,0 +1,70 @@
+WEB-022 SQL 参数处理与事务 — 取证记录
+=====================================
+
+台账判据：注入载荷 OR 1=1 不生效；commit/rollback 结果可验。
+落点：F:\TLLOS-AI-study，分支 fix/host-single-exit-channel。全部命令在仓库内执行，
+工具链只用仓库内 toolchain\mingw64（gcc 16.2.0），未越界。
+
+一、修订前的三处缺陷（都在 stdlib\db.tll）
+------------------------------------------
+1) db_buildSQL 对引号不敏感：字面量里的 '?' 也被当占位符吃掉参数。
+   实测（旧实现）：db_buildSQL("SELECT '?' AS q, ? AS v", ["data"])
+   输出 SELECT ''data'' AS q, ? AS v
+   —— 字面量被"替换"成另一个字面量，而真正的占位符留在 SQL 里没被替换。
+   这是最危险的一种：SQL 仍能执行，但查询条件凭空少了一个。
+2) 数量失配静默：占位符多于参数时剩下的 ? 原样留在 SQL 里；参数多时多余参数被丢。
+   实测（旧实现）：too-few-params => no-throw、too-many-params => no-throw。
+   结果是把"调用方写错"变成"查询返回空集"，在生产里可以潜伏很久。
+3) db_transaction 没有包 try/catch：回调抛错时异常直接穿过，事务保持开启。
+   实测（旧实现）：after-callback-rollback => 3（应为 2），即回调里那行 INSERT 未回滚，
+   且连接自此进入"任何写入都并入被放弃事务"的状态。
+4) 附带发现：db_applyMigration 把迁移名直接拼进 _migrations 的 INSERT，
+   名字带 ' 就产生语法错误。改为占位符写入。
+
+二、修订内容
+------------
+stdlib\db.tll：
+- db_buildSQL 重写为引号感知 + 数量严格匹配（DB-SPEC-1 §3）：
+  逐字符扫描，' 翻转 inQuote，字面量内成对的 '' 整对跳过；
+  仅字面量外的 ? 替换为 db_escapeValue；占位符多于参数抛
+  "db: placeholder N has no parameter"；收尾 used != count 抛
+  "db: N parameters but M placeholders"；params 非数组按 0 个参数处理。
+- db_transaction 包 try/catch：回调抛错 → 回滚 → 重新抛出（DB-SPEC-1 §5.2）；
+  返回 null 或 {error} 的既有回滚分支保留。
+- db_applyMigration 写 _migrations 改走占位符（DB-SPEC-1 §6.3）。
+- 同步 templates\data-database\vendor\db.tll（G1.vendor-sync）。
+
+新增：
+- docs\spec\DB-SPEC.md（DB-SPEC-1，9 节，含残余风险 §7 与"不做服务端绑定"的定位声明 §1.2、§8.1）
+- tests\acceptance\21_db_params.tll + 21_db_params.tllbc + 21_db_params.expected.txt（15 行）
+
+三、正向验证
+------------
+编译：host\c\tllvm.exe tools\TLLC\tllc.tllbc compile tests\acceptance\21_db_params.tll
+      → [linker] Phase 3.5: Type checking done, errors=0 → Compilation Successful
+运行：payload-inserted => 1 / table-survives => 1 /
+      payload-roundtrip => Robert'); DROP TABLE users;-- / tautology-rows => 0 /
+      quoted-question => SELECT '?' AS q, 'data' AS v / escaped-quote => SELECT 'it''s', 'x' /
+      too-few-params => threw / too-many-params => threw /
+      inside-rollback-tx => 2 / after-rollback => 1 / after-commit => 2 /
+      callback-throws => threw / after-callback-rollback => 2 /
+      migration-applied => true / migration-recorded => true
+门禁：scripts\run-tests.bat → Passed: 53 / Failed: 0 / ALL TESTS PASSED，实测退出码 0
+模板：templates\verify-templates.ps1 → 5/5 PASS（data-database 32/32）
+
+四、反向验证（可失败套件）
+--------------------------
+做法：把 db_buildSQL 换回旧实现（不做引号感知、数量失配静默），**重新编译 21 的 .tllbc**
+      （关键：.tllbc 内联了 stdlib 代码，只替换源码不重编就让套件在旧字节码上跑，
+       会得到假的 PASS —— 本轮第一次就踩了这个坑，见下）。
+结果：scripts\run-tests.bat → FAIL: 21_db_params.tllbc (stdout mismatch)
+      Passed: 52 / Failed: 1 / SOME TESTS FAILED，退出码 1
+恢复：从 %TEMP%\db.tll.good 还原 db.tll，重编 21 的 .tllbc → Passed: 53 / Failed: 0，退出码 0
+
+审计记录（第一次反向验证无效）：先替换源码、直接跑 run-tests，
+得到 PASS: 21_db_params.tllbc / 53 全过。原因是 .tllbc 已包含编译后的 db 模块，
+源码替换对已编译字节码无影响。判为"无效反例"，改为"替换源码 → 重编字节码 → 再跑"。
+
+五、条款 ↔ 断言对应
+------------------
+见 docs\spec\DB-SPEC.md §9 表（逐行标注 §3.3/§3.4/§4.1/§5.1/§5.2/§5.3/§6.3/§6.4）。

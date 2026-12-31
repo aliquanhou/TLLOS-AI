@@ -1,0 +1,15 @@
+payload-inserted => 1
+table-survives => 1
+payload-roundtrip => Robert'); DROP TABLE users;--
+tautology-rows => 0
+quoted-question => SELECT '?' AS q, 'data' AS v
+escaped-quote => SELECT 'it''s', 'x'
+too-few-params => threw
+too-many-params => threw
+inside-rollback-tx => 2
+after-rollback => 1
+after-commit => 2
+callback-throws => threw
+after-callback-rollback => 2
+migration-applied => true
+migration-recorded => true

@@ -1,0 +1,68 @@
+// Acceptance: templates (TEMPLATE-SPEC-1). See docs/spec/TEMPLATE-SPEC.md.
+
+from "../../stdlib/template" import template_render, template_renderWith, template_layout, template_escape
+
+fn show(label: string, value: string) {
+    io.println(label + " => " + value)
+}
+
+fn main() {
+    // 1. interpolation is escaped by default: an XSS payload comes out inert.
+    show("escape", template_escape("<script>alert(\"x&y\")</script>"))
+    show("xss", template_render("<p>{{ comment }}</p>", { comment: "<img src=x onerror=alert(1)>" }))
+    show("amp", template_render("{{v}}", { v: "a & b < c" }))
+
+    // 2. raw output exists, and it is the only way to emit markup.
+    show("raw", template_render("<div>{{{ html }}}</div>", { html: "<b>bold</b>" }))
+
+    // 3. types and missing keys.
+    show("missing", template_render("[{{ nope }}]", { a: 1 }))
+    show("numbers", template_render("{{n}}/{{f}}/{{b}}/{{no}}", { n: 42, f: 1.5, b: true, no: null }))
+    show("map", template_render("[{{ m }}]", { m: { a: 1 } }))
+
+    // 4. dotted paths, array indexes, `.` inside each.
+    let data: map = { user: { name: "Ada", roles: ["admin", "dev"] } }
+    show("path", template_render("{{ user.name }}:{{ user.roles.0 }}", data))
+    show("dot", template_render("{{#each letters}}<{{.}}>{{/each}}", { letters: ["a", "b", "c"] }))
+
+    // 5. conditions, including the else branch and truthiness.
+    let page: map = { loggedIn: true, items: [], empty: "" }
+    show("if", template_render("{{#if loggedIn}}in{{else}}out{{/if}}", page))
+    let anon: map = { loggedIn: false }
+    show("else", template_render("{{#if loggedIn}}in{{else}}out{{/if}}", anon))
+    show("if-list", template_render("{{#if items}}some{{else}}none{{/if}}", page))
+    show("if-empty", template_render("{{#if empty}}some{{else}}none{{/if}}", page))
+
+    // 6. loops: fields of the element, and the block is scanned per element.
+    let posts: map = { posts: [{ title: "one" }, { title: "two" }] }
+    show("each", template_render("{{#each posts}}<li>{{ title }}</li>{{/each}}", posts))
+    show("each-empty", template_render("{{#each posts}}<li>{{ title }}</li>{{/each}}", { posts: [] }))
+
+    // 7. partials.
+    let partials: map = { card: "<b>{{ name }}</b>", foot: "(c)" }
+    show("partial", template_renderWith("[{{> card }}{{> foot }}]", { name: "Ann" }, partials))
+    show("partial-missing", template_renderWith("[{{> nope }}]", { name: "Ann" }, partials))
+
+    // 8. layout inheritance: the child is rendered first, the layout wraps it raw.
+    let layout: string = "<html><title>{{ title }}</title><body>{{{body}}}</body></html>"
+    let child: string = template_render("<h1>{{ title }}</h1>", { title: "Hi <there>" })
+    show("layout", template_layout(layout, child, { title: "Home" }))
+
+    // 9. errors are loud, not a half page (spec 6).
+    let caught = ""
+    try {
+        let broken = template_render("{{#if a}}x", { a: true })
+        caught = "no-throw:" + broken
+    } catch e {
+        caught = "threw"
+    }
+    show("unclosed-if", caught)
+    let caught2 = ""
+    try {
+        let broken2 = template_render("x{{ /each }}", {})
+        caught2 = "no-throw"
+    } catch e {
+        caught2 = "threw"
+    }
+    show("unmatched-close", caught2)
+}

@@ -1,0 +1,20 @@
+escape => &lt;script&gt;alert(&quot;x&amp;y&quot;)&lt;/script&gt;
+xss => <p>&lt;img src=x onerror=alert(1)&gt;</p>
+amp => a &amp; b &lt; c
+raw => <div><b>bold</b></div>
+missing => []
+numbers => 42/1.5/true/
+map => []
+path => Ada:admin
+dot => <a><b><c>
+if => in
+else => out
+if-list => none
+if-empty => none
+each => <li>one</li><li>two</li>
+each-empty => 
+partial => [<b>Ann</b>(c)]
+partial-missing => []
+layout => <html><title>Home</title><body><h1>Hi &lt;there&gt;</h1></body></html>
+unclosed-if => threw
+unmatched-close => threw

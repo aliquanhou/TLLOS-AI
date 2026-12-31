@@ -92,8 +92,8 @@
 
 | id | 能力 | 判据 | 依赖 | 等级 | 阻断 | 里程碑 | 证据 |
 |---|---|---|---|---|---|---|---|
-| WEB-021 | 模板引擎（默认转义 + 布局） | 插值默认转义；XSS 载荷被转义；布局继承与局部视图可用 | — | E0 | P1 | M4 | DATA-003 |
-| WEB-022 | SQL 参数绑定与事务 | 注入载荷 `OR 1=1` 不生效；commit/rollback 结果可验 | — | E0 | P1 | M4 | DATA-001 / DATA-002 |
+| WEB-021 | 模板引擎（默认转义 + 布局） | 插值默认转义；XSS 载荷被转义；布局继承与局部视图可用 | — | E1 | P1 | M4 | `TEMPLATE-SPEC-1` 全 8 节；`stdlib/template.tll`：`{{ }}` 默认转义、`{{{ }}}` 是唯一原文出口、`#if`/`#each`/partial/布局，结构错误抛错不返半页。`tests/acceptance/20_template.tll`（19 行断言，输出固化 expected）：XSS 载荷实体化、容器值输出空串、缺失路径不抛、点路径与数组索引、`#if` 四分支、`#each` 空/非空、partial 缺失、布局包住已渲染子模板、未闭合与多余闭合抛错 |
+| WEB-022 | SQL 参数绑定与事务 | 注入载荷 `OR 1=1` 不生效；commit/rollback 结果可验 | — | E1 | P1 | M4 | ``DB-SPEC-1`` 共 9 节（``docs/spec/DB-SPEC.md``）：定位声明——``sqlite`` 内建无 prepare/bind 原语，本项**不是**服务端参数绑定，而是「引号感知的占位符替换 + 数量严格匹配」（§1.2、§8.1），残余风险单列 §7（SQL 文本本身不可参数化、多语句、方言、NUL、BLOB 走 ``X'..'``）。实现：``stdlib/db.tll`` 的 ``db_buildSQL`` 重写——字面量内 ``?`` 不吞参数、``''`` 整对跳过、占位符多于参数与参数多于占位符均抛错、``params`` 非数组按 0 参数处理；``db_transaction`` 包 try/catch，回调抛错→回滚→重抛（修订前异常穿过使事务悬挂，后续写入悄悄并入被放弃事务）；``db_applyMigration`` 写 ``_migrations`` 改走占位符（修订前迁移名带引号即语法错误）。验收 ``tests/acceptance/21_db_params.tll``（15 行断言，输出固化 expected）：注入载荷插入后表仍在且取回原文逐字符一致、``' OR 1=1 --`` 返 0 行、字面量内 ``?`` 不吞参数、``''`` 不结束字面量、数量双失配抛错、回滚丢弃/提交保留、回调抛错回滚、带引号迁移名可应用。反向验证：换回旧实现并**重编字节码**后 ``run-tests`` 报 ``FAIL: 21_db_params.tllbc (stdout mismatch)``、52/1、退出码 1；恢复后 53/53、退出码 0。取证 ``docs/study/evidence/db-params-web022.txt`` |
 | WEB-023 | `app-web` 模板（登录 + CRUD + 上传） | 生成项目 → 一条命令起服务 → 注册/登录/发帖/上传全流程跑通，模板 G1-G8 全绿 | WEB-009;WEB-010;WEB-011;WEB-013;WEB-021 | E0 | P1 | M4 | EXT-002 |
 | WEB-024 | 部署口径（反代 + TLS + 服务单元） | nginx 反代 + TLS 终止示例可复跑；直连明文风险声明；systemd 与 Windows 服务单元示例 | — | E0 | P1 | M4 | HTTP-019 |
 | WEB-025 | gzip 压缩 | `Accept-Encoding: gzip` → `Content-Encoding: gzip`，解压后与原字节一致 | — | E0 | P1 | M4 | HTTP-020 |
