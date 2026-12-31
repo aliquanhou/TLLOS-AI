@@ -1,0 +1,16 @@
+fn main() -> int {
+    let fns = []
+    for i in [1, 2, 3] {
+        fn grab() -> int {
+            return i
+        }
+        arrays.push(fns, grab)
+    }
+    let a = fns[0]
+    let b = fns[1]
+    let c = fns[2]
+    io.println(a())
+    io.println(b())
+    io.println(c())
+    return 0
+}

@@ -1,0 +1,28 @@
+fn double(x) -> int {
+    return x * 2
+}
+
+fn triple(x) -> int {
+    return x * 3
+}
+
+fn make_adder(base) -> int {
+    fn add(x) -> int {
+        return base + x
+    }
+    return add
+}
+
+let gfn = make_adder(5)
+
+fn apply(f, v) -> int {
+    return f(v)
+}
+
+fn main() -> int {
+    io.println(apply(double, 21))
+    let g = triple
+    io.println(g(4))
+    io.println(gfn(3))
+    return 0
+}

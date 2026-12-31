@@ -1,0 +1,12 @@
+fn apply(f) -> int {
+    return f()
+}
+
+fn main() -> int {
+    let base = 10
+    fn plus_one() -> int {
+        return base + 1
+    }
+    io.println(apply(plus_one))
+    return 0
+}

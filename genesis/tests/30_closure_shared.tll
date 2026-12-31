@@ -1,0 +1,18 @@
+fn pair() -> int {
+    let n = 0
+    fn inc() -> int {
+        n = n + 1
+        return n
+    }
+    fn get() -> int {
+        return n
+    }
+    io.println(get())
+    io.println(inc())
+    io.println(get())
+    return 0
+}
+
+fn main() -> int {
+    return pair()
+}

@@ -26,3 +26,10 @@ case,spec,exit
 25_modules_init_once,R-81 R-85,0
 26_modules_own_calls,R-82,0
 27_modules_path_spelling,R-81,0
+28_closure_counter,R-90 R-92,0
+29_closure_per_iteration,R-93,0
+30_closure_shared,R-92,0
+31_closure_argument,R-90,0
+32_closure_two_levels,R-94,0
+33_closure_call_with_args,R-90 R-94,0
+34_first_class_fn,R-95,0

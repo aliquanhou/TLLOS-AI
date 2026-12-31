@@ -8,10 +8,10 @@
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 52 |
-| 已完成（DONE） | 49 |
+| 已完成（DONE） | 50 |
 | 待做（OPEN） | 0 |
 | 阻塞（BLOCKED） | 0 |
-| 未开工（PLANNED） | 3 |
+| 未开工（PLANNED） | 2 |
 
 状态词只有四个：`DONE` 有可复跑证据、`OPEN` 有判据和下一步、`BLOCKED` 写明谁挡的、`PLANNED` 写明等谁。
 
@@ -19,7 +19,7 @@
 
 | id | 域 | 条目 | 判据 | 证据 |
 |---|---|---|---|---|
-| S-001 | seed | 种子单文件可编译 | gcc -std=c99 -O2 -Wall -Wextra 零错误零警告 | run-genesis.ps1 -> GENESIS: GREEN spec 57 clauses / 27 cases exact / negative 12 rejected；seedc.c sha256 61EA66642D673425（61401 B 单文件 含模块与全局与短路与块作用域） |
+| S-001 | seed | 种子单文件可编译 | gcc -std=c99 -O2 -Wall -Wextra 零错误零警告 | run-genesis.ps1 -> GENESIS: GREEN spec 63 clauses / 34 cases exact / negative 13 rejected；seedc.c sha256 55EDB4F6EDBB4687（78783 B 单文件 含模块与全局与短路与块作用域与闭包） |
 | S-002 | seed | 入口跳板与退出码契约 | return 7 的程序进程退出码为 7 | 差分 test 02_exit7 -> seed[exit=7] ref[exit=7] |
 | S-003 | seed | 常量池去重与 JSON 转义 | 含 制表 引号 反斜杠 空串 的程序常量逐字节等于参考 | 差分 test 10_escapes -> PASS |
 | S-004 | seed | 产物确定性 | 同一源码两次编译的字节码 SHA256 相同 | det_a/det_b -> DA9E21C0 相同 |
@@ -55,7 +55,8 @@
 | L-105 | lang | 字符串内置 | strings.length 与 charAt 与 substring 三例与本语言期望一致 | genesis\run-genesis.ps1 -> 16_strings 21 bytes exact / 17 pass 0 fail / reference agree |
 | L-106 | lang | fs 读写 | 写读回环与缺失路径行为符合期望 | genesis\run-genesis.ps1 -> 17_fs 38 bytes exact / 18 pass 0 fail / reference agree |
 | L-107 | lang | 全局变量与顶层 let | 顶层 let 自增三次后函数内读到 3 | genesis\run-genesis.ps1 -> 18_globals 12 bytes exact / 18 pass 0 fail / reference agree / verify.ps1 -> VERIFY GREEN |
-| L-108 | lang | from/import 多文件 | v1.1 六正四负全绿且设计文档先落地 | genesis/run-genesis.ps1 -> spec 57 clauses / 27 cases exact / negative 12 rejected；tests 21..27 逐字节 PASS；import 四负例各自命中 R-83/R-84/R-82/R-87 另有 import_dup_name 命中 R-82 重名规则 |
+| L-108 | lang | from/import 多文件 | v1.1 六正四负全绿且设计文档先落地 | genesis/run-genesis.ps1 -> spec 63 clauses / 34 cases exact / negative 13 rejected；tests 21..27 逐字节 PASS；import 四负例各自命中 R-83/R-84/R-82/R-87 另有 import_dup_name 命中 R-82 重名规则 |
+| L-109 | lang | 闭包与一等函数 | v1.2 五正两负全绿且设计文档先落地 | genesis/run-genesis.ps1 -> spec 63 clauses / 34 cases exact / negative 13 rejected；tests 28..34 逐字节 PASS（28 计数器各造一个 1 2 1、29 每迭代独立 1 2 3、30 共享 upvalue 0 1 1、31 闭包传参 11、32 跨两层 3、33 带参间接调用 120、34 顶层函数名作值 42/12/8）；负例 closure_undeclared_capture 与 closure_capture_before_declare 命中 R-91；nested_fn 按 RETIRED.md 退役 |
 | L-110 | lang | 块级作用域消偏离 | 块内 let 遮蔽到 } 为止 块外不可见 且负例被拒 | genesis\run-genesis.ps1 -> 20_scope 12 bytes exact / negative block_scope_leak rejected / reference differs 2 2 vs 2 1 |
 | L-111 | lang | && 与 // 短路消偏离 | 右操作数在已决定结果的路径上不求值 结果仍是 bool | genesis\run-genesis.ps1 -> 19_logic 29 bytes exact / reference agree |
 | V-004 | gate | 证据锚点门 | 台账声明的 seedc.c sha256 前缀必须等于磁盘实际哈希 | verify.ps1 -> MATCH S-001 与磁盘一致 |
@@ -82,7 +83,6 @@
 
 | id | 条目 | 判据 | 等待 | 依赖 |
 |---|---|---|---|---|
-| L-109 | 闭包与一等函数 | v1.2 五正两负全绿且设计文档先落地 | 写 TLL0-SPEC v1.2 五条条款与 5 正 2 负手写期望 | M-002 |
 | G-201 | stage1 自举不动点 | seedc 产出的编译器能用自己重编自己 且二次产物字节相同 | 等 M-001 与 M-002 与 L-107 全部完成后立项 | - |
 | G-301 | TLL-2 类型检查可枚举 | 类型检查错误可按条款枚举 且每条有负例 | 待 G-201 完成后立项 | G-201 |
 

@@ -74,3 +74,31 @@ fn main() -> int {
     return 0
 }
 ```
+
+## negative/nested_fn.tll (retired 2026-12-31, L-109)
+
+Reason: nested `fn` inside a block is legal from v1.2 (R-90..R-94), so this
+file is now a valid program (positives `28_closure_counter`,
+`30_closure_shared`, `32_closure_two_levels` cover the same shape). Keeping it
+as a negative would make gate 2 red on a legal program, which is the gate doing
+its job -- not the program being wrong.
+
+Replacement: `negative/closure_undeclared_capture.tll` (capturing a name that
+was never declared) and `negative/closure_capture_before_declare.tll`
+(capturing a name that is only declared *after* the nested `fn`). Both must be
+refused by R-91.
+
+Original file:
+
+```
+fn outer() -> int {
+    fn inner() -> int {
+        return 1
+    }
+    return inner()
+}
+
+fn main() -> int {
+    return outer()
+}
+```

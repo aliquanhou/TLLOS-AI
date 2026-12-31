@@ -1,0 +1,16 @@
+fn outer() -> int {
+    let a = 1
+    fn mid() -> int {
+        let b = 2
+        fn inner() -> int {
+            return a + b
+        }
+        return inner()
+    }
+    return mid()
+}
+
+fn main() -> int {
+    io.println(outer())
+    return 0
+}

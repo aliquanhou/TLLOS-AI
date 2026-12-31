@@ -1,0 +1,17 @@
+fn make_counter() -> int {
+    let n = 0
+    fn bump() -> int {
+        n = n + 1
+        return n
+    }
+    return bump
+}
+
+fn main() -> int {
+    let a = make_counter()
+    let b = make_counter()
+    io.println(a())
+    io.println(a())
+    io.println(b())
+    return 0
+}

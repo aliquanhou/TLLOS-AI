@@ -1,0 +1,11 @@
+fn outer() -> int {
+    fn inner() -> int {
+        return later
+    }
+    let later = 5
+    return inner()
+}
+
+fn main() -> int {
+    return outer()
+}

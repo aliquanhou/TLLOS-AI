@@ -501,6 +501,7 @@ enum {
     OP_MAKE_ARRAY = 25, OP_MAKE_MAP = 26, OP_INDEX_GET = 28, OP_INDEX_SET = 29,
     OP_LOAD_BUILTIN = 36,
     OP_LOAD_GLOBAL = 40, OP_STORE_GLOBAL = 41,
+    OP_CLOSURE = 42, OP_GET_UPVALUE = 43, OP_SET_UPVALUE = 44, OP_BOX_LOCAL = 45,
     OP_HALT = 32
 };
 
@@ -508,7 +509,7 @@ enum {
 
 typedef struct {
     int op;
-    int ops[4];
+    int ops[32];          /* CLOSURE carries up to 13 env slots after a,b,c */
     int n;
 } Instr;
 
@@ -516,6 +517,10 @@ typedef struct {
     char *name;
     int paramCount;
     int localCount;
+    int nup;                 /* upvalues inherited from the enclosing function */
+    int nbox;                /* boxes allocated for this function's own locals  */
+    char *upname[16];
+    int   upslot[16];        /* the enclosing function's env slot for that name */
     Instr *code;
     int len, cap;
 } Fn;
@@ -523,14 +528,53 @@ typedef struct {
 static Fn   *g_fn = NULL;
 static int   g_nfn = 0, g_fncap = 0;
 static int   g_cur = -1;        /* function being generated */
-static int   g_nextreg = 0;     /* monotonic: no register is ever reused     */
+static int   g_nextreg = 0;     /* monotonic: no register is never reused      */
 static int   g_loopseq = 0;     /* synthesised loop locals must not collide  */
 
-typedef struct { char *name; int slot; } Var;
+/* --------------------------------------------------------- function scope
+   Each function owns a name table. A nested function cannot see the enclosing
+   function's locals directly: it sees them as *upvalues*, which the VM stores
+   in a per-frame closure environment (a heap box per captured name).
+
+   kind 0 = local:   slot is the frame local slot.
+   kind 1 = upvalue: slot is this function's env slot index.
+   A captured local keeps its value in a box, so `boxed` means "read and write
+   it through GET_UPVALUE/SET_UPVALUE at env, not through the local slot".
+
+   Env slots are laid out as [inherited upvalues 0..nup-1][boxes nup..], so the
+   CLOSURE instruction's fixed capture count (nup, frozen when the body starts)
+   never collides with a box allocated while the body runs. */
+typedef struct { char *name; int slot; int kind; int boxed; int env; } Var;
+
+typedef struct FnCtx {
+    struct FnCtx *parent;
+    int fnIdx;
+    Var *vars; int nvars, varcap;
+    int nextreg;
+    int nlocs;                   /* local slots handed out; upvalues do NOT use these */
+    int cur;
+    int started;                 /* body parsing began: the upvalue list is frozen */
+    char **caps; int ncaps;      /* names this function must keep in boxes */
+} FnCtx;
+
+static FnCtx *g_ctx = NULL;
 static Var *g_var = NULL;
 static int  g_nvar = 0, g_varcap = 0;
 
+static int fn_new(const char *name, int localCount);   /* defined with the thunks */
+
 static Fn *cur(void) { return &g_fn[g_cur]; }
+
+/* the globals above are the *active* function's table; park/restore them when
+   descending into a nested function and coming back. */
+static void ctx_park(FnCtx *c) {
+    c->vars = g_var; c->nvars = g_nvar; c->varcap = g_varcap;
+    c->nextreg = g_nextreg; c->cur = g_cur;
+}
+static void ctx_restore(FnCtx *c) {
+    g_var = c->vars; g_nvar = c->nvars; g_varcap = c->varcap;
+    g_nextreg = c->nextreg; g_cur = c->cur;
+}
 
 static void fn_push_instr(int op, int a, int b, int c, int n) {
     Fn *f = cur();
@@ -546,25 +590,249 @@ static void fn_push_instr(int op, int a, int b, int c, int n) {
     f->len++;
 }
 
+static void fn_push_ops(int op, const int *ops, int n) {
+    Fn *f = cur();
+    if (f->len == f->cap) {
+        f->cap = f->cap ? f->cap * 2 : 64;
+        f->code = (Instr *)xrealloc(f->code, (size_t)f->cap * sizeof(Instr));
+    }
+    if (n > 32) die("instruction operand overflow");
+    f->code[f->len].op = op;
+    for (int i = 0; i < n; i++) f->code[f->len].ops[i] = ops[i];
+    f->code[f->len].n = n;
+    f->len++;
+}
+
 static int  newreg(void) {
     if (g_nextreg >= 4000) die("register pressure above 4000 in %s", cur()->name);
     return g_nextreg++;
 }
 
-static void add_var(const char *name, int slot) {
+static void add_var_ex(const char *name, int slot, int kind, int boxed, int env) {
     if (g_nvar == g_varcap) {
         g_varcap = g_varcap ? g_varcap * 2 : 16;
         g_var = (Var *)xrealloc(g_var, (size_t)g_varcap * sizeof(Var));
     }
     g_var[g_nvar].name = xstrdup(name);
     g_var[g_nvar].slot = slot;
+    g_var[g_nvar].kind = kind;
+    g_var[g_nvar].boxed = boxed;
+    g_var[g_nvar].env = env;
     g_nvar++;
 }
 
-static int find_var(const char *name) {
+static int find_var_ex(const char *name, Var *out) {
     for (int i = g_nvar - 1; i >= 0; i--)
-        if (strcmp(g_var[i].name, name) == 0) return g_var[i].slot;
+        if (strcmp(g_var[i].name, name) == 0) { if (out) *out = g_var[i]; return 1; }
+    return 0;
+}
+
+/* ------------------------------------------- capture analysis (token level)
+   Which names must live in a heap box? A name declared in this function that is
+   mentioned anywhere inside a nested function body. The scan is deliberately
+   coarse - it takes every identifier inside a nested body, including property
+   names and the nested function's own locals - because over-approximating only
+   costs an unused box, while under-approximating would leave a child reading a
+   slot nobody boxed. */
+
+static int tok_text_is(const Tok *t, const char *s) {
+    return t->kind == T_ID && strcmp(t->text, s) == 0;
+}
+
+static int kw_reserved(const char *s) {
+    static const char *kw[] = {
+        "fn", "let", "if", "else", "while", "for", "in", "return", "from",
+        "import", "true", "false", "int", "string", "bool", "void", "array", "map", NULL
+    };
+    for (int i = 0; kw[i]; i++) if (strcmp(kw[i], s) == 0) return 1;
+    return 0;
+}
+
+static int brace_match(const Tok *t, int from, int ntok) {
+    int d = 0;
+    for (int i = from; i < ntok; i++) {
+        if (t[i].kind != T_PUNCT) continue;
+        if (!strcmp(t[i].text, "{")) d++;
+        else if (!strcmp(t[i].text, "}")) { d--; if (d == 0) return i; }
+    }
     return -1;
+}
+
+/* the '{' that opens the body of the `fn` whose header starts at `from` */
+static int fn_body_open(const Tok *t, int from, int ntok) {
+    int paren = 0;
+    for (int i = from; i < ntok; i++) {
+        if (t[i].kind != T_PUNCT) continue;
+        if (!strcmp(t[i].text, "(")) paren++;
+        else if (!strcmp(t[i].text, ")")) paren--;
+        else if (!strcmp(t[i].text, "{")) return paren == 0 ? i : -1;
+        else if (!strcmp(t[i].text, "}")) return -1;
+    }
+    return -1;
+}
+
+static int name_in(char **list, int n, const char *name) {
+    for (int i = 0; i < n; i++) if (strcmp(list[i], name) == 0) return 1;
+    return 0;
+}
+
+static void name_add(char ***list, int *n, const char *name) {
+    if (name_in(*list, *n, name)) return;
+    *list = (char **)xrealloc(*list, (size_t)(*n + 1) * sizeof(char *));
+    (*list)[(*n)++] = xstrdup(name);
+}
+
+/* declared names in [from,to): `let x`, `for x in`, `fn x` */
+static void collect_declared(int from, int to, char ***out, int *nout) {
+    for (int i = from; i < to; i++) {
+        if (g_tok[i].kind != T_ID) continue;
+        if (!strcmp(g_tok[i].text, "let") || !strcmp(g_tok[i].text, "for") ||
+            !strcmp(g_tok[i].text, "fn")) {
+            if (i + 1 < to && g_tok[i + 1].kind == T_ID) name_add(out, nout, g_tok[i + 1].text);
+        }
+    }
+}
+
+/* every identifier that sits inside a nested function body in [from,to) */
+static void collect_nested_uses(int from, int to, char ***out, int *nout) {
+    for (int i = from; i < to; i++) {
+        if (!tok_text_is(&g_tok[i], "fn")) continue;
+        int b = fn_body_open(g_tok, i + 1, to);
+        if (b < 0) continue;
+        int e = brace_match(g_tok, b, to);
+        if (e < 0) continue;
+        for (int j = b + 1; j < e; j++)
+            if (g_tok[j].kind == T_ID) name_add(out, nout, g_tok[j].text);
+        i = e;                       /* deeper functions are inside this range */
+    }
+}
+
+static int is_captured(const char *name) {
+    return g_ctx && name_in(g_ctx->caps, g_ctx->ncaps, name);
+}
+
+/* lookup in a *parked* (not active) function's name table */
+static int parked_find(FnCtx *c, const char *name, Var *out) {
+    for (int i = c->nvars - 1; i >= 0; i--)
+        if (strcmp(c->vars[i].name, name) == 0) { if (out) *out = c->vars[i]; return 1; }
+    return 0;
+}
+
+/* A nested function sees an enclosing name as an upvalue. Every such name is
+   resolved *before* the body is generated: the CLOSURE instruction's capture
+   count is then fixed, and boxes allocated while the body runs take env slots
+   above it, so the two kinds of env slot can never collide. */
+static void presolve_upvalues(FnCtx *c, int from, int to) {
+    Fn *f = &g_fn[c->fnIdx];
+    char **cand = NULL; int ncand = 0;
+    for (int i = from; i < to; i++) {
+        if (g_tok[i].kind != T_ID || kw_reserved(g_tok[i].text)) continue;
+        if (name_in(cand, ncand, g_tok[i].text)) continue;
+        name_add(&cand, &ncand, g_tok[i].text);
+
+        if (!c->parent) continue;                  /* top level has no enclosing scope */
+        Var v;
+        if (!parked_find(c->parent, g_tok[i].text, &v)) continue;
+        int operand;
+        if (v.kind == 1) {
+            operand = v.slot;                      /* the parent's own env slot */
+        } else if (v.boxed) {
+            operand = v.env;
+        } else {
+            die("capture of '%s': the enclosing scope did not keep it in a box "
+                "(internal: pre-analysis disagreed with the body)", g_tok[i].text);
+            operand = 0;
+        }
+        if (f->nup >= 16) die("too many captured names in '%s' (limit 16)", f->name);
+        f->upname[f->nup] = xstrdup(g_tok[i].text);
+        f->upslot[f->nup] = operand;
+        add_var_ex(g_tok[i].text, f->nup, 1, 0, f->nup);
+        f->nup++;
+    }
+    for (int i = 0; i < ncand; i++) free(cand[i]);
+    free(cand);
+}
+
+/* Descend into a function body: park the enclosing table, start a fresh one,
+   then fix the capture set and the upvalue list before a single instruction of
+   the body is emitted. */
+static FnCtx *ctx_enter(int fnIdx, int bodyOpen) {
+    int close = brace_match(g_tok, bodyOpen, g_ntok);
+    if (close < 0) die("unterminated function body");
+
+    FnCtx *c = (FnCtx *)xmalloc(sizeof(FnCtx));
+    memset(c, 0, sizeof(*c));
+    c->parent = g_ctx;
+    c->fnIdx = fnIdx;
+    if (g_ctx) ctx_park(g_ctx);
+    g_ctx = c;
+    g_var = NULL; g_nvar = 0; g_varcap = 0;
+    g_nextreg = 0; g_cur = fnIdx;
+    g_fn[fnIdx].nup = 0;
+    g_fn[fnIdx].nbox = 0;
+
+    {
+        char **decl = NULL; int nd = 0;
+        char **used = NULL; int nu = 0;
+        collect_declared(bodyOpen + 1, close, &decl, &nd);
+        /* parameters are declarations too: a captured parameter needs a box */
+        {
+            int p = bodyOpen - 1;
+            while (p > 0 && !(g_tok[p].kind == T_PUNCT && !strcmp(g_tok[p].text, "("))) p--;
+            int expect_name = 1;
+            for (int i = p + 1; i < bodyOpen; i++) {
+                if (g_tok[i].kind == T_PUNCT && !strcmp(g_tok[i].text, ",")) { expect_name = 1; continue; }
+                if (g_tok[i].kind == T_PUNCT && !strcmp(g_tok[i].text, ")")) break;
+                if (expect_name && g_tok[i].kind == T_ID) { name_add(&decl, &nd, g_tok[i].text); expect_name = 0; }
+            }
+        }
+        collect_nested_uses(bodyOpen + 1, close, &used, &nu);
+        for (int i = 0; i < nd; i++)
+            if (name_in(used, nu, decl[i])) name_add(&c->caps, &c->ncaps, decl[i]);
+        for (int i = 0; i < nd; i++) free(decl[i]);
+        free(decl);
+        for (int i = 0; i < nu; i++) free(used[i]);
+        free(used);
+    }
+    presolve_upvalues(c, bodyOpen + 1, close);
+    c->started = 1;
+    return c;
+}
+
+static void ctx_leave(void) {
+    FnCtx *c = g_ctx;
+    if (!c) return;
+    for (int i = 0; i < g_nvar; i++) free(g_var[i].name);
+    free(g_var);
+    g_var = NULL; g_nvar = 0; g_varcap = 0;
+    for (int i = 0; i < c->ncaps; i++) free(c->caps[i]);
+    free(c->caps);
+    g_ctx = c->parent;
+    if (g_ctx) ctx_restore(g_ctx);
+    free(c);
+}
+
+/* declare a local; a name the capture analysis flagged gets a box, and every
+   later access to it in this function goes through the box instead of the slot */
+static int declare_local(const char *name) {
+    /* slot numbering counts LOCALS only: the upvalue entries that
+       presolve_upvalues already put in this table carry kind 1 and their own
+       env slot, so letting them advance the local counter would push every
+       parameter and `let` one slot too far (the VM fills locals[0..] with the
+       arguments, so a parameter must live exactly at its ordinal). */
+    int slot = g_ctx->nlocs++;
+    if (is_captured(name)) {
+        Fn *f = &g_fn[g_cur];
+        int env = f->nup + f->nbox++;
+        add_var_ex(name, slot, 0, 1, env);
+    } else {
+        add_var_ex(name, slot, 0, 0, -1);
+    }
+    return slot;
+}
+
+static void emit_box_local(int slot, int env) {
+    fn_push_instr(OP_BOX_LOCAL, slot, env, 0, 2);
 }
 
 /* ------------------------------------------------------------ global table */
@@ -677,6 +945,66 @@ static int resolve_global(const char *name) {
     int idx = lookup_global_in(g_curmod, name);
     if (idx >= 0) return idx;
     return bind_lookup(g_curmod, name, 1);
+}
+
+/* Read a name into a fresh register. Locals that were boxed, and upvalues, go
+   through the closure environment; everything else keeps the old slot paths. */
+static int emit_read_name(const char *name) {
+    Var v;
+    int r = newreg();
+    if (find_var_ex(name, &v)) {
+        if (v.kind == 1) fn_push_instr(OP_GET_UPVALUE, r, v.slot, 0, 2);
+        else if (v.boxed) fn_push_instr(OP_GET_UPVALUE, r, v.env, 0, 2);
+        else fn_push_instr(OP_LOAD_VAR, r, v.slot, 0, 2);
+        return r;
+    }
+    int gi = resolve_global(name);
+    if (gi >= 0) { fn_push_instr(OP_LOAD_GLOBAL, r, gi, 0, 2); return r; }
+    if (g_ctx && g_ctx->parent)
+        die("capture of undeclared name '%s': a nested function can only close over "
+            "names its enclosing scope has already declared", name);
+    die("undefined variable '%s' (no local and no top-level let of that name)", name);
+    return 0;
+}
+
+static void emit_write_name(const char *name, int reg) {
+    Var v;
+    if (find_var_ex(name, &v)) {
+        if (v.kind == 1) fn_push_instr(OP_SET_UPVALUE, v.slot, reg, 0, 2);
+        else if (v.boxed) fn_push_instr(OP_SET_UPVALUE, v.env, reg, 0, 2);
+        else fn_push_instr(OP_STORE_VAR, v.slot, reg, 0, 2);
+        return;
+    }
+    int gi = resolve_global(name);
+    if (gi >= 0) { fn_push_instr(OP_STORE_GLOBAL, gi, reg, 0, 2); return; }
+    die("assignment to undefined variable '%s'", name);
+}
+
+/* Is this name a value this function can call through a register? Locals,
+   upvalues and globals always are (a global may hold a closure just as well as
+   a local can); a module function is called directly instead. */
+static int name_is_value(const char *name) {
+    Var v;
+    if (find_var_ex(name, &v)) return 1;
+    return resolve_global(name) >= 0;
+}
+
+static int gen_indirect_call(int calleeReg) {
+    int argc = 0;
+    expect_punct("(");
+    if (!is_punct(")")) {
+        for (;;) {
+            int r = parse_expr();
+            fn_push_instr(OP_PUSH, r, 0, 0, 1);
+            argc++;
+            if (is_punct(",")) { advance(); continue; }
+            break;
+        }
+    }
+    expect_punct(")");
+    int dst = newreg();
+    fn_push_instr(OP_CALL, dst, calleeReg + 100000, argc, 3);
+    return dst;
 }
 
 static void skip_type_annotation(void) {
@@ -905,26 +1233,34 @@ static int parse_primary(void) {
         }
 
         if (is_punct("(")) {
+            if (name_is_value(name)) return gen_indirect_call(emit_read_name(name));
             int idx = resolve_fn(name);
             if (idx < 0) die("call to undefined function '%s'", name);
             return gen_call_args_and_emit(idx);
         }
 
-        int slot = find_var(name);
-        if (slot >= 0) {
-            int r = newreg();
-            fn_push_instr(OP_LOAD_VAR, r, slot, 0, 2);
-            return r;
+        /* a top-level function name used as a value: materialise it with a
+           CLOSURE of zero captures (the VM builds a TLL_FUNCTION with a null
+           env), so `let f = double` and `apply(double, 21)` behave like the
+           nested-function case. A module-level function has no upvalues, so the
+           capture count is always 0 here. */
+        {
+            Var dummy;
+            if (!find_var_ex(name, &dummy)) {
+                int idx = resolve_fn(name);
+                if (idx >= 0) {
+                    int ops[3];
+                    int d = newreg();
+                    ops[0] = d;
+                    ops[1] = idx;
+                    ops[2] = 0;
+                    fn_push_ops(OP_CLOSURE, ops, 3);
+                    return d;
+                }
+            }
         }
-        /* R-61: no local of that name -> try the globals this module owns or
-           imported before giving up. */
-        int gi = resolve_global(name);
-        if (gi >= 0) {
-            int r = newreg();
-            fn_push_instr(OP_LOAD_GLOBAL, r, gi, 0, 2);   /* LOAD_GLOBAL a=dst b=index */
-            return r;
-        }
-        die("undefined variable '%s' (no local and no top-level let of that name)", name);
+
+        return emit_read_name(name);
     }
     die("unexpected %s in expression", tok_desc(t));
     return 0;
@@ -1094,9 +1430,16 @@ static void parse_stmt(void) {
         skip_type_annotation();
         expect_punct("=");
         int r = parse_expr();
-        int slot = g_nvar;          /* locals are numbered in declaration order */
-        add_var(name, slot);
+        int slot = declare_local(name);   /* boxed iff a nested function closes over it */
         fn_push_instr(OP_STORE_VAR, slot, r, 0, 2);
+        {
+            Var v;
+            find_var_ex(name, &v);
+            /* box at the declaration site, not at the closure: a declaration
+               inside a loop then re-boxes once per iteration (D-C5), while one
+               outside the loop stays a single shared cell (D-C2). */
+            if (v.kind == 0 && v.boxed) emit_box_local(slot, v.env);
+        }
         if (is_punct(";")) advance();
         return;
     }
@@ -1166,12 +1509,14 @@ static void parse_stmt(void) {
         int arrReg = parse_expr();
 
         int savedVars = g_nvar;          /* R-72: the loop variable is block-local */
-        int elemSlot = g_nvar;
-        add_var(var, elemSlot);
+        int savedLocs = g_ctx->nlocs;
+        int elemSlot = declare_local(var);
+        Var ev0;
+        find_var_ex(var, &ev0);
         char ctr[64];
         snprintf(ctr, sizeof(ctr), "$for%d", g_loopseq++);
-        int ctrSlot = g_nvar;
-        add_var(ctr, ctrSlot);
+        int ctrSlot = g_ctx->nlocs++;
+        add_var_ex(ctr, ctrSlot, 0, 0, -1);
 
         int z = newreg();
         int zi = const_add(C_INT, 0, NULL);
@@ -1192,6 +1537,9 @@ static void parse_stmt(void) {
         int ev = newreg();
         fn_push_instr(OP_INDEX_GET, ev, arrReg, i2, 3);
         fn_push_instr(OP_STORE_VAR, elemSlot, ev, 0, 2);
+        /* a captured loop variable gets a fresh box every iteration (D-C5), so
+           closures made in different iterations never share one cell */
+        if (ev0.kind == 0 && ev0.boxed) emit_box_local(elemSlot, ev0.env);
 
         parse_block();
 
@@ -1206,9 +1554,81 @@ static void parse_stmt(void) {
         fn_push_instr(OP_JMP, start, 0, 0, 1);
         cur()->code[jf].ops[1] = cur()->len;
         g_nvar = savedVars;
+        g_ctx->nlocs = savedLocs;
         return;
     }
-    if (is_id("fn")) die("nested functions are outside TLL-1 (they arrive with closures, L-109)");
+    /* nested function: `fn inner(x) -> int { ... }` declares a local that holds
+       a closure. The slot is registered before the body is parsed so the body can
+       call itself (recursion closes over the box the parent creates below). */
+    if (is_id("fn")) {
+        advance();
+        char nname[128];
+        expect_id(nname, sizeof(nname));
+        int bodyOpen = fn_body_open(g_tok, g_pos, g_ntok);
+        if (bodyOpen < 0) die("expected '{' to open the body of nested function '%s'", nname);
+
+        int slot = declare_local(nname);           /* boxed iff something closes over it */
+        Var nv;
+        find_var_ex(nname, &nv);
+
+        char internal[256];
+        snprintf(internal, sizeof(internal), "%s__%s", cur()->name, nname);
+        int fi = fn_new(internal, 0);
+
+        ctx_enter(fi, bodyOpen);
+        expect_punct("(");
+        int params = 0;
+        if (!is_punct(")")) {
+            for (;;) {
+                char pname[128];
+                expect_id(pname, sizeof(pname));
+                skip_type_annotation();
+                declare_local(pname);
+                params++;
+                if (is_punct(",")) { advance(); continue; }
+                break;
+            }
+        }
+        expect_punct(")");
+        g_fn[fi].paramCount = params;
+        if (is_punct("->")) {
+            advance();
+            if (peek()->kind != T_ID) die("expected a return type after '->'");
+            advance();
+        }
+        for (int i = 0; i < g_nvar; i++)
+            if (g_var[i].kind == 0 && g_var[i].boxed) emit_box_local(g_var[i].slot, g_var[i].env);
+        parse_block();
+        {
+            Fn *nf = &g_fn[fi];
+            if (nf->len == 0 || nf->code[nf->len - 1].op != OP_RET) {
+                int idx = const_add(C_NULL, 0, NULL);
+                int r = newreg();
+                fn_push_instr(OP_LOAD_CONST, r, idx, 0, 2);
+                fn_push_instr(OP_RET, r, 0, 0, 1);
+            }
+            nf->localCount = g_ctx->nlocs;
+        }
+        ctx_leave();
+
+        /* the closure itself: box first (empty), then CLOSURE captures that box,
+           then the box is filled - so a self-reference inside the body reads the
+           function value instead of null (D-C4). */
+        if (nv.boxed) emit_box_local(slot, nv.env);
+        {
+            int ops[32];
+            int d = newreg();
+            ops[0] = d;
+            ops[1] = fi;
+            ops[2] = g_fn[fi].nup;
+            for (int k = 0; k < g_fn[fi].nup; k++) ops[3 + k] = g_fn[fi].upslot[k];
+            fn_push_ops(OP_CLOSURE, ops, 3 + g_fn[fi].nup);
+            if (nv.boxed) fn_push_instr(OP_SET_UPVALUE, nv.env, d, 0, 2);
+            else fn_push_instr(OP_STORE_VAR, slot, d, 0, 2);
+        }
+        if (is_punct(";")) advance();
+        return;
+    }
     if (is_id("from") || is_id("import")) die("imports are only allowed at the top level of a module");
 
     /* indexed assignment:  name[i] = value */
@@ -1216,32 +1636,32 @@ static void parse_stmt(void) {
         !strcmp(peek_at(1)->text, "[") && index_assign_ahead()) {
         char name[128];
         snprintf(name, sizeof(name), "%s", peek()->text);
-        int slot = find_var(name);
-        if (slot < 0) die("assignment to undefined variable '%s'", name);
         advance();                                  /* name */
         advance();                                  /* [    */
         int idxr = parse_expr();
         expect_punct("]");
         expect_punct("=");
         int val = parse_expr();
-        int obj = newreg();
-        fn_push_instr(OP_LOAD_VAR, obj, slot, 0, 2);
+        Var v;
+        if (!find_var_ex(name, &v)) die("assignment to undefined variable '%s'", name);
+        int obj = emit_read_name(name);
         fn_push_instr(OP_INDEX_SET, obj, idxr, val, 3);   /* INDEX_SET a=obj b=idx c=value */
         if (is_punct(";")) advance();
         return;
     }
 
-    /* assignment to an existing local:  name = expr */
+    /* assignment to an existing local or upvalue:  name = expr */
     if (peek()->kind == T_ID && peek_at(1)->kind == T_PUNCT && !strcmp(peek_at(1)->text, "=")) {
         char name[128];
         snprintf(name, sizeof(name), "%s", peek()->text);
-        int slot = find_var(name);
-        int gi = (slot < 0) ? resolve_global(name) : -1;
-        if (slot < 0 && gi < 0) die("assignment to undefined variable '%s'", name);
+        Var v;
+        int known = find_var_ex(name, &v);
+        int gi = known ? -1 : resolve_global(name);
+        if (!known && gi < 0) die("assignment to undefined variable '%s'", name);
         advance(); advance();
         int r = parse_expr();
-        if (slot >= 0) fn_push_instr(OP_STORE_VAR, slot, r, 0, 2);
-        else fn_push_instr(OP_STORE_GLOBAL, gi, r, 0, 2);  /* STORE_GLOBAL a=index b=src */
+        (void)v;
+        emit_write_name(name, r);
         if (is_punct(";")) advance();
         return;
     }
@@ -1256,6 +1676,7 @@ static void parse_stmt(void) {
    outer binding is visible again. */
 static void parse_block(void) {
     int savedVars = g_nvar;
+    int savedLocs = g_ctx ? g_ctx->nlocs : 0;
     expect_punct("{");
     while (!is_punct("}")) {
         if (peek()->kind == T_EOF) die("unterminated block");
@@ -1264,15 +1685,16 @@ static void parse_block(void) {
     }
     expect_punct("}");
     g_nvar = savedVars;
+    if (g_ctx) g_ctx->nlocs = savedLocs;
 }
 
 static void parse_function_body(int fnIdx) {
-    g_cur = fnIdx;
-    g_nextreg = 0;
-    g_nvar = 0;
-
     char name[128];
     expect_id(name, sizeof(name));
+
+    int bodyOpen = fn_body_open(g_tok, g_pos, g_ntok);
+    if (bodyOpen < 0) die("expected '{' to open the body of '%s'", name);
+    ctx_enter(fnIdx, bodyOpen);
 
     expect_punct("(");
     int params = 0;
@@ -1281,7 +1703,7 @@ static void parse_function_body(int fnIdx) {
             char pname[128];
             expect_id(pname, sizeof(pname));
             skip_type_annotation();
-            add_var(pname, params);
+            declare_local(pname);            /* slot == params, in order */
             g_fn[fnIdx].paramCount = ++params;
             if (is_punct(",")) { advance(); continue; }
             break;
@@ -1294,6 +1716,11 @@ static void parse_function_body(int fnIdx) {
         if (peek()->kind != T_ID) die("expected a return type after '->'");
         advance();
     }
+    /* a captured parameter must be boxed before the body runs, otherwise the
+       first nested closure would capture a slot that is still the plain local */
+    for (int i = 0; i < g_nvar; i++)
+        if (g_var[i].kind == 0 && g_var[i].boxed) emit_box_local(g_var[i].slot, g_var[i].env);
+
     parse_block();
 
     /* a function that falls off the end returns null, never garbage */
@@ -1304,8 +1731,8 @@ static void parse_function_body(int fnIdx) {
         fn_push_instr(OP_LOAD_CONST, r, idx, 0, 2);
         fn_push_instr(OP_RET, r, 0, 0, 1);
     }
-    /* localCount must cover every local slot actually used */
-    f->paramCount = f->paramCount;   /* recorded above */
+    f->localCount = g_ctx->nlocs;      /* the final scan in main() may raise it further */
+    ctx_leave();
 }
 
 /* --------------------------------------------------------------- top level */
@@ -1688,8 +2115,10 @@ int main(int argc, char **argv) {
             Fn *fn = &g_fn[f];
             if (f == g_entryIdx) continue;      /* the entry thunk owns its slot */
             int maxslot = fn->paramCount;
+            if (fn->localCount > maxslot) maxslot = fn->localCount;
             for (int i = 0; i < fn->len; i++)
-                if (fn->code[i].op == OP_STORE_VAR && fn->code[i].ops[0] + 1 > maxslot)
+                if ((fn->code[i].op == OP_STORE_VAR || fn->code[i].op == OP_BOX_LOCAL) &&
+                    fn->code[i].ops[0] + 1 > maxslot)
                     maxslot = fn->code[i].ops[0] + 1;
             fn->localCount = maxslot;
         }
