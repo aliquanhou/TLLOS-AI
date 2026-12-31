@@ -1,0 +1,89 @@
+TYPE-CHECK-GATE-1 / CORE-005 — evidence (local, 2027-01-01)
+================================================================
+Machine: Windows 10, mingw gcc 16.2.0 (repo-local toolchain/mingw64)
+Repo   : F:\TLLOS-AI-study  branch fix/host-single-exit-channel
+Every command below was run in this working tree; outputs are copied verbatim
+(the `errors=`/`site(s)` lines included) rather than retyped.
+
+1. The defect this spec exists for (before/after the lookup-key fix)
+--------------------------------------------------------------------
+Before: `builtinReturnTypeName(obj["name"], callee["name"])`. Member AST nodes
+carry the method under `property`, so `name` was empty for every builtin call
+and every lookup missed. Measured consequence on the same input:
+
+  tllc self-compile before tc_propName() :  [TypeChecker] 1120 site(s) ...
+  tllc self-compile after  tc_propName() :  [TypeChecker] 219 site(s) ...
+
+  => ~80% of "uninferable" was a wrong table key, not an absent type.
+
+Reason distribution after the fix (tools/TLLC/main.tll):
+
+  sites 219
+  builtin-return:arrays.get   191
+  builtin-return:json.parse    24
+  builtin-return:arrays.pop     3
+  op-add                        1
+
+Per file:
+  compiler/codegen.tll 123, compiler/linker.tll 60, compiler/typechecker.tll 18,
+  tools/TLLC/cli.tll 7, compiler/parser.tll 4, tools/TLLC/compiler_driver.tll 4,
+  tools/TLLC/main.tll 2, tools/TLLC/formatter.tll 1
+
+2. Report file (TLL_TYPE_REPORT)
+--------------------------------
+$ $env:TLL_TYPE_REPORT = "$env:TEMP\tg3.txt"
+$ host\c\tllvm.exe tools\TLLC\tllc.tllbc compile tests\compiler\typegate\unproven-sites.tll -o $env:TEMP\tg.tllbc
+[TypeChecker] 3 site(s) with an uninferable type (not errors, not checked)
+
+$ Get-Content $env:TEMP\tg3.txt
+sites 3
+tests/compiler/typegate/unproven-sites.tll:12	builtin-return:arrays.get
+tests/compiler/typegate/unproven-sites.tll:14	op-add
+tests/compiler/typegate/unproven-sites.tll:15	op-arith
+
+The fixture still compiles and runs, because unproven is not an error:
+$ host\c\tllvm.exe $env:TEMP\tg.tllbc
+2/2
+3
+
+3. Gate script (7 assertions, including the counter-examples)
+------------------------------------------------------------
+$ pwsh -NoProfile -File scripts/verify-typecheck-gate.ps1
+  ok  default: compiles, exit 0, summary line unchanged
+  ok  report: 3 sites, path:line<TAB>reason, deterministic
+  ok  strict without allowlist: refuses, error: type-unproven
+  ok  strict with exact allowlist: passes, blocked=0
+  ok  strict with unrelated allowlist: still refuses
+  ok  strict with prefix allowlist: passes
+  ok  strict self-compile honoured docs/quality/typecheck-allow.txt (blocked=0)
+
+TYPE-CHECK GATE: PASSED (7 assertions)
+
+Assertion 5 is the one that matters: an allowlist listing a *different* file
+still fails, so the list cannot decay into "present = allowed".
+
+4. Self-host determinism (CORE-003 stays green with the new code)
+----------------------------------------------------------------
+$ scripts\bootstrap-tllc.bat   (twice)
+[TypeChecker] 219 site(s) with an uninferable type (not errors, not checked)
+tllc.tllbc generated: 1160978 bytes
+hash 1 = 1E9FD03FF6BE05165ED6F121D02D5CE16D0FF30826D24AE5B0A86B7A014484C6
+hash 2 = 1E9FD03FF6BE05165ED6F121D02D5CE16D0FF30826D24AE5B0A86B7A014484C6
+deterministic = True
+
+5. Regression in this tree
+--------------------------
+$ scripts\build.bat                === Build Complete ===
+$ scripts\compile-tests.bat        (all suites compiled)
+$ scripts\run-tests.bat            Passed: 55  Failed: 0  ALL TESTS PASSED
+$ scripts\run-integration.ps1      16 suites, result recorded in the commit message
+$ verify-builtin-spec-conformance  exit 0  BUILTIN_SPEC_CONFORMANCE=PASS
+$ verify-ledger                    exit 0  LEDGER GATE PASSED
+$ verify-web-production-ledger     exit 0  WEB-PRODUCTION LEDGER GATE PASSED
+$ verify-build-parity              exit 0  BUILD LIST PARITY OK
+$ verify-production-readiness      exit 0  VERDICT: READY (P0 all E1)
+$ build-gaps + verify-gaps         exit 0  GAP REGISTER OK: 87 登记，20 条未关闭
+
+Scope note: this closes "unproven sites are enumerable / freezable / refusable".
+It does NOT add type inference: the 219 sites above stay unproven until list
+element types and a nominal type for json.parse exist (spec §10).

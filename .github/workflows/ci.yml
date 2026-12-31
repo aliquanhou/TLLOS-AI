@@ -76,6 +76,14 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-web-production-ledger.ps1
 
+      # TYPE-CHECK-GATE-1 (CORE-005): the checker's blind spots must be
+      # enumerable, freezable by file, and refusable. Before this step the only
+      # output was a count in the log, so a new blind spot and a fixed one looked
+      # identical. Assertions are docs/spec/TYPE-CHECK-GATE-SPEC.md §9.
+      - name: Type check gate (unproven sites / allowlist / strict)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-typecheck-gate.ps1
+
       # The unified gap register is a generated file; this step fails if it
       # disagrees with the two source ledgers (docs/gaps/GAPS.md + register.csv).
       - name: Gap register consistency (generated from the ledgers)

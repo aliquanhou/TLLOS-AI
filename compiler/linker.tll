@@ -3,7 +3,7 @@
 
 from "./lexer" import tokenize
 from "./parser" import parseTokens
-from "./typechecker" import check, checkUnproven
+from "./typechecker" import check, checkUnproven, unprovenSites
 from "./codegen" import compile, unresolvedCount, unresolvedList
 
 // ============ Path Resolution ============
@@ -1227,6 +1227,16 @@ export fn linkAndCompile(entryFile: string) -> map {
     if checkUnproven() > 0 {
         io.println("[TypeChecker] " + convert.toString(checkUnproven()) + " site(s) with an uninferable type (not errors, not checked)")
     }
+    // TYPE-CHECK-GATE-1: a count nobody can open is not a gate. Enumerate the
+    // sites, let a project freeze the set it accepts by file, and only then
+    // optionally refuse to compile anything that falls outside it.
+    let gateBlocked = typeGate()
+    if gateBlocked > 0 {
+        let errMap = json.parse("{}")
+        errMap["hasError"] = true
+        errMap["error"] = convert.toString(gateBlocked) + " unproven type site(s) outside the allowlist"
+        return errMap
+    }
 
     // Phase 4: Compile merged AST
     let bytecode = compile(mergedProgram)
@@ -1251,3 +1261,119 @@ export fn linkAndCompile(entryFile: string) -> map {
     return bytecode
 }
 
+
+// ============ TYPE-CHECK-GATE-1 ============
+// Enumeration + allowlist + optional refusal. Kept in the linker because this is
+// the only place that sees every module at once and decides whether a build
+// continues.
+
+fn typeGateEnv(name: string) -> string {
+    let env = process.env
+    if env == null { return "" }
+    let raw = env[name]
+    if raw == null { return "" }
+    return strings.trim(convert.toString(raw))
+}
+
+fn typeGateOn(value: string) -> bool {
+    return value == "1" || value == "true" || value == "yes" || value == "on"
+}
+
+fn typeGateAllowEntries() -> list {
+    let entries: list = []
+    let path = typeGateEnv("TLL_TYPE_ALLOW")
+    if path == "" { return entries }
+    if fs.exists(path) == false {
+        io.eprintln("[TypeChecker] allowlist '" + path + "' does not exist; nothing is allowed")
+        return entries
+    }
+    let lines = strings.split(fs.readFile(path), "\n")
+    let i = 0
+    while i < arrays.length(lines) {
+        let line = strings.trim(convert.toString(arrays.get(lines, i)))
+        if line != "" {
+            if strings.startsWith(line, "#") == false {
+                arrays.push(entries, line)
+            }
+        }
+        i = i + 1
+    }
+    return entries
+}
+
+// An entry is either an exact source path or a prefix ending in '*'. Only file
+// granularity is supported on purpose: per-line waivers rot as soon as a file is
+// reformatted, and they hide the fact that the whole file is unproven.
+fn typeGateAllowed(src: string, entries: list) -> bool {
+    let i = 0
+    while i < arrays.length(entries) {
+        let entry = convert.toString(arrays.get(entries, i))
+        if strings.endsWith(entry, "*") {
+            let cut = strings.length(entry) - 1
+            if cut > 0 {
+                if strings.startsWith(src, strings.substring(entry, 0, cut)) { return true }
+            } else {
+                return true
+            }
+        } else {
+            if entry == src { return true }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+fn typeGateSiteText(site: map) -> string {
+    let src = "<unknown>"
+    let raw = site["src"]
+    if raw != null {
+        let s = convert.toString(raw)
+        if s != "" { src = s }
+    }
+    return src + ":" + convert.toString(site["line"]) + "\t" + convert.toString(site["reason"])
+}
+
+fn typeGateReport(path: string, sites: list) -> void {
+    let out = "sites " + convert.toString(arrays.length(sites)) + "\n"
+    let i = 0
+    while i < arrays.length(sites) {
+        out = out + typeGateSiteText(arrays.get(sites, i)) + "\n"
+        i = i + 1
+    }
+    fs.writeFile(path, out)
+    io.println("[TypeChecker] report written to " + path + " (" + convert.toString(arrays.length(sites)) + " site(s))")
+}
+
+// Returns the number of sites outside the allowlist. Zero means the gate passes.
+fn typeGate() -> int {
+    let sites = unprovenSites()
+    let allowPath = typeGateEnv("TLL_TYPE_ALLOW")
+    let reportPath = typeGateEnv("TLL_TYPE_REPORT")
+    let strict = typeGateOn(typeGateEnv("TLL_STRICT_TYPES"))
+    if reportPath != "" { typeGateReport(reportPath, sites) }
+    let entries = typeGateAllowEntries()
+    let allowed = 0
+    let blocked = 0
+    let i = 0
+    while i < arrays.length(sites) {
+        let site = arrays.get(sites, i)
+        let src = ""
+        if site["src"] != null { src = convert.toString(site["src"]) }
+        if typeGateAllowed(src, entries) {
+            allowed = allowed + 1
+        } else {
+            blocked = blocked + 1
+            if strict {
+                io.eprintln("error: type-unproven " + typeGateSiteText(site))
+            }
+        }
+        i = i + 1
+    }
+    if allowPath != "" {
+        io.println("[TypeChecker] " + convert.toString(allowed) + " site(s) allowed by " + allowPath + ", blocked=" + convert.toString(blocked))
+    }
+    if strict {
+        return blocked
+    }
+    return 0
+}

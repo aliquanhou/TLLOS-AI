@@ -1,0 +1,20 @@
+// TYPE-CHECK-GATE-1 fixture: a file with exactly the kind of silent blind spots
+// the gate has to enumerate.
+//
+// Nothing here is a type error. Each value simply cannot be proven, so before
+// this spec the checker skipped it, printed a count, and compiled. The point of
+// the fixture is that the count can be opened, attributed to this file, and
+// refused when the project has not accepted it.
+
+fn main() {
+    // A list read has no declared element type: `v` is unproven.
+    let items: list = [1, 2, 3]
+    let v = arrays.get(items, 0)
+    // Arithmetic on an unproven operand: skipped, not an error.
+    let total = v + 1
+    let scaled = v * 2
+    // A call whose return type is not declared in the builtin table: unproven.
+    let sorted = arrays.sort(items)
+    io.println(convert.toString(total) + "/" + convert.toString(scaled))
+    io.println(convert.toString(arrays.length(sorted)))
+}

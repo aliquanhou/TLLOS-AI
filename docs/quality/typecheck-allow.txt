@@ -1,0 +1,25 @@
+# TYPE-CHECK-GATE-1 allowlist — files whose unproven type sites are accepted.
+#
+# Unit: one source path per line, file granularity on purpose (a per-line waiver
+# rots the moment a file is reformatted and hides the fact that the whole file is
+# unprovable today). A trailing '*' matches by prefix.
+#
+# Frozen baseline (tllc compiling tools/TLLC/main.tll, 2026-12-31):
+#   219 sites total — compiler/codegen.tll 123, compiler/linker.tll 60,
+#   compiler/typechecker.tll 18, tools/TLLC/cli.tll 7, compiler/parser.tll 4,
+#   tools/TLLC/compiler_driver.tll 4, tools/TLLC/main.tll 2,
+#   tools/TLLC/formatter.tll 1.
+# Reasons: arrays.get 191, json.parse 24, arrays.pop 3, op-add 1 — i.e. dynamic
+# container reads, which cannot be proven without element types.
+#
+# Removing a line here makes that file's sites fail under TLL_STRICT_TYPES=1, which
+# is the intended way to burn the list down.
+
+compiler/codegen.tll
+compiler/linker.tll
+compiler/typechecker.tll
+compiler/parser.tll
+tools/TLLC/cli.tll
+tools/TLLC/compiler_driver.tll
+tools/TLLC/main.tll
+tools/TLLC/formatter.tll

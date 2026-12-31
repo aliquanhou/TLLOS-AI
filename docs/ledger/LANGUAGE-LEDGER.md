@@ -41,7 +41,7 @@
 | CORE-002 | 保留字体系（`match` 等不可作标识符） | E1 | `tests/acceptance/*` + 编译期 E002 | 错误信息只给行列与 token | 错误信息补"这里是保留字" |
 | CORE-003 | 自举确定性（编译器编译自身同哈希） | E1 | `bootstrap-tllc.bat` | 只 windows/linux 双跑过 | 把自举哈希写进 CI 日志断言 |
 | CORE-004 | 内置函数三向一致性（spec ↔ 编译器 ↔ 宿主） | E1 | `verify-builtin-spec-conformance.ps1`（191/191/191，22 条 deferred） | deferred 项只登记不校验 | deferred 清单逐条落地或降级为 E0 |
-| CORE-005 | 类型检查器 | **E0** | 打印 `[TypeChecker] N site(s) with an uninferable type (not errors, not checked)` 后静默继续 | 数量随编译单元变化（自举自编译 1075 处、单个 HTTP fixture 69 处），全部不推断即跳过，等于没有类型系统 | 未推断站点必须可枚举、可按文件白名单豁免 |
+| CORE-005 | 类型检查器 | **E1** | 未证明站点可枚举（`TLL_TYPE_REPORT` 写 `sites N` + `path:line<TAB>reason`）、可按文件冻结（`TLL_TYPE_ALLOW`，`docs/quality/typecheck-allow.txt` 覆盖 8 文件/219 站点）、可拒绝编译（`TLL_STRICT_TYPES=1` 时清单外站点使编译失败）；`scripts/verify-typecheck-gate.ps1` 7 条断言全过（docs/spec/TYPE-CHECK-GATE-SPEC.md §9） | 仍**不做类型推断**：`arrays.get`(191)、`json.parse`(24)、`arrays.pop`(3)、`op-add`(1) 在无元素类型前永远未证明；豁免只到文件粒度，文件内站点数增长不会报警 | 修 Member 方法名查表键（`callee["name"]`→`property`，自编译站点 1120→219）已做；下一步给 list 元素类型消掉 `arrays.get` 站点，再把站点数基线写进 CI 做"只减不增"断言 |
 | CORE-006 | 字节/字符双口径已定名并落文档 | E1 | `tests/acceptance/18_string_length_units`（ASCII/CJK/emoji 双向断言）+ `docs/language/string-semantics.md` | `strings.length` 仍是字节数（兼容保留）；`string_len` 同为字节口径，属历史名 | 新代码一律用 `string_byteLength` / `string_charLength`；`string_len` 待弃用 |
 | CORE-007 | 错误路径唯一退出通道（不再从 C 层 `exit()`，错误前输出不丢） | E1 | `docs/study/probes/x1_print_then_throw.tll`（stdout 重定向后仍保留 38 字节输出、`exit=1`）+ `run-tests.bat` 50/50 | `TLL_NO_EXIT_ON_UNCAUGHT` 保留为兼容位但不再改变退出通道；`TLL_TRACE_EXIT=1` 时退出打 phase+code 到 stderr | 崩溃取证补 minidump（目前只有异常码与地址一行） |
 | CORE-008 | 三平台构建源清单一致（`http_server.c` 与 POSIX `pthread.h` 已补齐，Linux 可编译） | E1 | `scripts/verify-build-parity.ps1`（bat/sh 直接编译清单 14 项逐项一致、`-lpthread` 在场、host/c 无未编入 `.c`）+ Windows 侧 `scripts/build.bat` SUCCESS、`run-tests` 50/50 | `http_server.c` 此前只进 `build.bat`、`vm.c` 帧池锁在 POSIX 侧缺 `pthread.h`，故 templates/linux-x64 在 `2e5cbf8` 红在 Build the VM；本机只跑 Windows 看不见 | POSIX 真编译由 templates 作业每轮证明；清单再变时该门禁先红 |
@@ -133,7 +133,7 @@
 ## 9. 下一批（按依赖排序，不做无证据的"计划中"）
 
 1. **HTTP-004 收口**：query 解码下沉到 `stdlib/httpd.tll`，C 侧只切分；口径统一后 `http-target` 扩到非法转义透传。
-2. **CORE-005 收口**：未推断类型站点必须可枚举（`--print-uninferred`），按文件白名单，避免"静默跳过"继续掩盖错误。
+2. **CORE-005 遗留**：未证明站点已可枚举/可冻结/可拒绝（TYPE-CHECK-GATE-1），剩下的是真推断——给 list 元素类型、给 `json.parse` 名义类型，把 219 个站点按文件烧掉。
 3. **CORE-006**：明确 string 的字节语义并在 spec 落字，配套 `byteLength`/`charLength`。
 4. **DATA-001**：参数绑定 + sqlite 集成套件（当前转义拼串不能作为"数据库能力"对外声称）。
 5. **HTTP-007/008**：chunked 与读超时，二者都是"能不能上生产"的门槛。

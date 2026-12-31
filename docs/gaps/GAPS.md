@@ -1,30 +1,29 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `ed1224f`。
+> 源提交 `11c5d51`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 87 |
-| 未关闭 | 21 |
-| 未关闭·去重后 | 14 |
-| P0（挡住对外可用） | 8 |
-| P0·去重后 | 1 |
+| 未关闭 | 20 |
+| 未关闭·去重后 | 13 |
+| P0（挡住对外可用） | 7 |
+| P0·去重后 | 0 |
 | P1（能跑但不够生产） | 11 |
 | P2（体验与生态） | 2 |
-| 已关闭（E1） | 66 |
+| 已关闭（E1） | 67 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
 去重规则：同一件事在语言台账与 web 台账各记一次时，`docs/gaps/aliases.csv` 指定唯一主条目；带 `≈` 的行是被主条目覆盖的重复登记，只用于追溯，不计入"去重后"。
 
-## P0 · 挡住"能对外用" (8)
+## P0 · 挡住"能对外用" (7)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
-| CORE-005 | language | 类型检查器 | 数量随编译单元变化（自举自编译 1075 处、单个 HTTP fixture 69 处），全部不推断即跳过，等于没有类型系统 | 未推断站点必须可枚举、可按文件白名单豁免 | ledger:language |
 | HTTP-008 | language | 连接超时 / 每连接生命周期控制 ≈ WEB-017 | 慢连接会占线程 | 先加读超时 | ledger:language |
 | HTTP-010 | language | handler 并发执行 ≈ WEB-016 | `WORKER_POOL_SIZE = 8`，但每次 `tll_vm_invoke` 都包在全局 `g_vm_lock`，有效并发度 = 1；一个慢 handler 阻塞全部请求 | 分区锁（读写分离/按会话）或每 worker 独立 VM | ledger:language |
 | HTTP-015 | language | 二进制安全 body（NUL 字节） ≈ WEB-013 | multipart 上传、图片/PDF/zip 动态生成、二进制下载全部做不了（静态文件例外，走 `file_path`） | 引入 bytes 类型（长度+指针）或 base64 通道由宿主解码 | ledger:language |
@@ -56,7 +55,7 @@
 | AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
 | TOOL-004 | toolchain | 断点 / 单步 / 栈回溯 | 能在一个 .tll 上断点，异常时打印完整 TLL 栈帧 | 设计最小 CLI 调试器或 DAP | manual |
 
-## 已关闭 · E1（有可失败的门禁） (66)
+## 已关闭 · E1（有可失败的门禁） (67)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -64,6 +63,7 @@
 | CORE-002 | language | 保留字体系（`match` 等不可作标识符） | 错误信息只给行列与 token | 错误信息补"这里是保留字" | ledger:language |
 | CORE-003 | language | 自举确定性（编译器编译自身同哈希） | 只 windows/linux 双跑过 | 把自举哈希写进 CI 日志断言 | ledger:language |
 | CORE-004 | language | 内置函数三向一致性（spec ↔ 编译器 ↔ 宿主） | deferred 项只登记不校验 | deferred 清单逐条落地或降级为 E0 | ledger:language |
+| CORE-005 | language | 类型检查器 | 仍不做类型推断：arrays.get(191)、json.parse(24)、arrays.pop(3)、op-add(1) 在无元素类型前永远未证明；豁免只到文件粒度，文件内站点… | 修 Member 方法名查表键（callee[name] to property，自编译站点 1120 to 219）已做；下一步给 list 元素类型消掉 arrays.get 站点，再把站点数基线写进 CI 做只减不增断言 | ledger:language |
 | CORE-006 | language | 字节/字符双口径已定名并落文档 | `strings.length` 仍是字节数（兼容保留）；`string_len` 同为字节口径，属历史名 | 新代码一律用 `string_byteLength` / `string_charLength`；`string_len` 待弃用 | ledger:language |
 | CORE-007 | language | 错误路径唯一退出通道（不再从 C 层 `exit()`，错误前输出不丢） | `TLL_NO_EXIT_ON_UNCAUGHT` 保留为兼容位但不再改变退出通道；`TLL_TRACE_EXIT=1` 时退出打 phase+code 到 stderr | 崩溃取证补 minidump（目前只有异常码与地址一行） | ledger:language |
 | CORE-008 | language | 三平台构建源清单一致（`http_server.c` 与 POSIX `pthread.h` 已补齐，Linux 可编译） | `http_server.c` 此前只进 `build.bat`、`vm.c` 帧池锁在 POSIX 侧缺 `pthread.h`，故 templates/linux-x64 在 … | POSIX 真编译由 templates 作业每轮证明；清单再变时该门禁先红 | ledger:language |

@@ -16,6 +16,11 @@ let tc_symbols: list = []   // all symbols: {name, type, mutable, kind, scope}
 let tc_types: list = []     // all types: {name, type, scope}
 let tc_scopeLevel = 0
 let tc_unproven = 0         // sites where a type could not be inferred (not errors)
+// TYPE-CHECK-GATE-1: the counter above is not enough to act on. Every unproven
+// site is also recorded with the file it came from and why it was skipped, so a
+// build can enumerate them and a project can freeze the set it accepts.
+let tc_unprovenSites: list = []
+let tc_src = ""             // source file of the statement being checked
 
 // ============ TypeInfo helpers ============
 
@@ -177,6 +182,8 @@ export fn check(program: map) -> list {
     tc_types = []
     tc_scopeLevel = 0
     tc_unproven = 0
+    tc_unprovenSites = []
+    tc_src = ""
     tc_pushScope()
     tc_registerBuiltins()
 
@@ -217,6 +224,12 @@ export fn check(program: map) -> list {
     i = 0
     while i < arrays.length(stmts) {
         let stmt = arrays.get(stmts, i)
+        // Statements carry the normalized source file the linker attached; nested
+        // functions inherit it, so a site inside a function body is attributed to
+        // the file that function was defined in.
+        if stmt["src"] != null {
+            tc_src = convert.toString(stmt["src"])
+        }
         tc_checkStatement(stmt)
         i = i + 1
     }
@@ -224,11 +237,50 @@ export fn check(program: map) -> list {
     return tc_errors
 }
 
+// Record one unproven site: count it and keep (file, line, reason) for the gate.
+fn tc_unprovenSite(line: int, reason: string) -> void {
+    tc_unproven = tc_unproven + 1
+    arrays.push(tc_unprovenSites, { src: tc_src, line: line, reason: reason })
+}
+
+// Method name of a Member callee. The parser stores it under `property`; `name`
+// is only a fallback for older nodes. Reading `name` alone made every builtin
+// lookup miss, which is why the uninferable count used to be dominated by calls
+// whose return type was in the table all along.
+fn tc_propName(callee: map) -> string {
+    if callee == null { return "" }
+    if callee["property"] != null {
+        let p = convert.toString(callee["property"])
+        if p != "" { return p }
+    }
+    if callee["name"] != null { return convert.toString(callee["name"]) }
+    return ""
+}
+
+// "module.fn" for a builtin call, without guessing: the member AST keeps the
+// method name under `property`, and older nodes may still carry `name`.
+fn tc_callName(obj: map, callee: map) -> string {
+    let modName = ""
+    if obj != null {
+        if obj["name"] != null {
+            modName = convert.toString(obj["name"])
+        }
+    }
+    return modName + "." + tc_propName(callee)
+}
+
 // Number of sites where the checker could not infer a type and therefore
 // deliberately stayed silent, from the last check() run. Reported separately so
 // the gaps stay visible instead of being mistaken for clean code.
 export fn checkUnproven() -> int {
     return tc_unproven
+}
+
+// The unproven sites of the last check() run, each {src, line, reason}. The list
+// is what makes the blind spot auditable: counts alone cannot be reviewed, gated
+// or frozen, and they silently change when a file is added.
+export fn unprovenSites() -> list {
+    return tc_unprovenSites
 }
 
 // ============ Statement checking ============
@@ -438,7 +490,7 @@ fn tc_checkExpression(expr: map) -> map {
                 tc_error(expr["line"], "arithmetic operator '+' requires numeric or string operands")
                 return left
             }
-            tc_unproven = tc_unproven + 1
+            tc_unprovenSite(expr["line"], "op-add")
             return typeAuto()
         }
         if op == "-" || op == "*" || op == "/" || op == "%" || op == "**" {
@@ -456,7 +508,7 @@ fn tc_checkExpression(expr: map) -> map {
                 tc_error(expr["line"], "arithmetic operator '" + op + "' requires numeric operands")
                 return left
             }
-            tc_unproven = tc_unproven + 1
+            tc_unprovenSite(expr["line"], "op-arith")
             return typeAuto()
         }
         if op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=" {
@@ -492,9 +544,9 @@ fn tc_checkExpression(expr: map) -> map {
                         tc_checkExpression(arrays.get(args0, ai0))
                         ai0 = ai0 + 1
                     }
-                    let rtName = builtinReturnTypeName(obj["name"], callee["name"])
+                    let rtName = builtinReturnTypeName(obj["name"], tc_propName(callee))
                     if rtName == "" {
-                        tc_unproven = tc_unproven + 1
+                        tc_unprovenSite(expr["line"], "builtin-return:" + tc_callName(obj, callee))
                         return typeAuto()
                     }
                     return tc_typeFromName(rtName)
