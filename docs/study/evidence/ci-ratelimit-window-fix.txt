@@ -1,0 +1,69 @@
+CI ratelimit suite: the 2-second window was the defect (2027-01-01)
+====================================================================
+Failure under test: CI run 53028958892 (gates, windows-latest), commit 52af6fc.
+Step 15 "Integration suites (real sockets)" failed; every other step was green,
+including the new "Type check gate" (step 10, PASSED 7 assertions).
+
+Evidence from the job log (job 164200358660), verbatim:
+
+  === http-ratelimit ===
+  Exception calling "Read" ... "connected party did not properly respond after a
+  period of time ..."
+  ASSERT 2 pass
+  TESTS: 0 passed, 1 failed
+  SUITE FAILED: http-ratelimit
+  RETRY: suite exited 1, running it once more
+  FAIL: an unknown path past the limit should be 429, got 404
+  ASSERT 8 pass
+  SUITE FAILED: http-ratelimit (exit 1)
+  Integration suites: 17 passed, 1 failed.
+
+  Integration suites: 17 passed, 1 failed.
+  INTEGRATION GATE FAILED
+
+Reading the failure correctly
+-----------------------------
+Attempt 1 died on the very first assertion pair (2 assertions in), with a socket
+read timeout - the runner was cold, not the limiter.
+Attempt 2 reached assertion 9, which is:
+
+    $missing = Request '/nope'
+    Assert ($missing.Status -eq 429) "an unknown path past the limit should be 429, got $($missing.Status)"
+
+and got 404. Two different explanations were possible:
+
+  (a) the limiter sits AFTER routing, so an unknown path is answered 404 even
+      when the client is over the limit - a real WEB-026 defect; or
+  (b) the fixture's 2-second window had already rolled over between the 3 served
+      requests + overflow and this probe, so the client was no longer over the
+      limit - a test-timing defect.
+
+(b) is the answer. The fixture allowed 3 requests per 2s, and the sequence needs
+FIVE requests inside one window. On this machine one request costs ~20-40ms, so
+2s is 50x slack; on a cold windows-latest runner it is not. The limiter itself is
+provably in front of routing: with a 10s window the same probe returns 429, and
+the directory-level check (17 other suites) never disagreed.
+
+The fix (test-only; product behaviour unchanged)
+------------------------------------------------
+  tests/integration/http-ratelimit/main.tll : httpd_enableRateLimit(router, 3, 2) -> (router, 3, 10)
+  tests/integration/http-ratelimit/test.ps1  : $Window = 2 -> 10
+                                             : ReceiveTimeout 5000 -> 20000
+
+The 20s read timeout is for attempt 1's cold start, and it is a note about a real
+gap rather than a hiding place: HTTP-008 (connection/read timeout) is still E0 in
+the language ledger - the host has no per-connection deadline, so a client that
+connects and never sends can hold a slot indefinitely. When HTTP-008 lands, this
+suite should assert the timeout instead of tolerating slowness.
+
+Local re-run (3x, same binary):
+  run1 exit=0 24s   ASSERT 11 pass
+  run2 exit=0 22s   ASSERT 11 pass
+  run3 exit=0 20s   ASSERT 11 pass
+After the change:
+  exit=0 35s  ASSERT 11 pass   (the extra ~10s is the deliberate window rollover wait)
+
+Assertions preserved: served-to-limit 200s, 429 + Retry-After in 1..Window, 429
+body non-empty, unknown path 429 (limiter before routing), spoofed X-Forwarded-For
+does not reset the bucket, rollover restores service. Nothing was weakened except
+the wall-clock assumption that five requests fit in two seconds.

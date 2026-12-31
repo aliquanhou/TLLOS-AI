@@ -20,9 +20,13 @@ $Output = Join-Path $PSScriptRoot 'main.tllbc'
 $Stdout = Join-Path $env:TEMP 'tllos-http-ratelimit.stdout.log'
 $Stderr = Join-Path $env:TEMP 'tllos-http-ratelimit.stderr.log'
 
-# The fixture allows 3 requests per 2-second window.
+# The fixture allows 3 requests per 10-second window. The window is generous on
+# purpose: the three served requests, the overflow, the unknown-path probe and the
+# spoofed-header probe must all land inside ONE window. With a 2-second window a
+# slow CI runner split them, and `/nope` answered 404 because the window had rolled
+# over - not because the limiter sits after routing (CI run 53028958892).
 $Limit = 3
-$Window = 2
+$Window = 10
 
 if (-not (Test-Path $Vm)) { throw "TLL VM not found: $Vm" }
 if (-not (Test-Path $Driver)) { throw "TLL compiler driver not found: $Driver" }
@@ -39,7 +43,8 @@ $Process = Start-Process -FilePath $Vm -ArgumentList @($Output, "127.0.0.1:$Port
 function Connect {
     $c = [Net.Sockets.TcpClient]::new()
     $c.Connect('127.0.0.1', $Port)
-    $c.ReceiveTimeout = 5000
+    # Generous: a cold CI runner once left a first request unanswered for >5s.
+    $c.ReceiveTimeout = 20000
     return $c
 }
 
