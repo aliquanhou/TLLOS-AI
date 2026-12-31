@@ -1,0 +1,34 @@
+// Integration fixture for chunked request bodies (HTTP-SERVICE-SPEC 3.3, WEB-035).
+//
+// `/` echoes the decoded body as text and reports its byte length, so a framing
+// bug shows up as a wrong length rather than a plausible-looking string.
+// `/bytes` reports the bytes view: a chunked body must arrive exactly as the
+// Content-Length path delivers it, NUL bytes included.
+fn echoChunked(req: map) -> map {
+    let path = convert.toString(req["path"])
+    if path == "/bytes" {
+        let data = req["bodyBytes"]
+        let hex = ""
+        let length = 0
+        if data != null {
+            hex = bytes.toHex(data)
+            length = bytes.length(data)
+        }
+        let summary: map = {
+            hex: hex,
+            length: length,
+            isText: req["bodyIsText"]
+        }
+        return { status: 200, body: json.stringify(summary), contentType: "application/json; charset=utf-8" }
+    }
+    let text = convert.toString(req["body"])
+    return {
+        status: 200,
+        body: json.stringify({ length: strings.length(text), text: text }),
+        contentType: "application/json; charset=utf-8"
+    }
+}
+
+fn main() {
+    http.serve("127.0.0.1:18194", echoChunked)
+}

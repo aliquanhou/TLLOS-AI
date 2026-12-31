@@ -83,8 +83,12 @@ try {
     $OversizedHeader = 'POST / HTTP/1.1' + $CRLF + 'Host: localhost' + $CRLF + 'Content-Length: 1048577' + $CRLF + $CRLF
     Assert-Status 'request body over 1 MiB rejected' (Invoke-RawHttp $OversizedHeader) 413
 
-    $TransferHeader = 'POST / HTTP/1.1' + $CRLF + 'Host: localhost' + $CRLF + 'Transfer-Encoding: chunked' + $CRLF + $CRLF
+    $TransferHeader = 'POST / HTTP/1.1' + $CRLF + 'Host: localhost' + $CRLF + 'Transfer-Encoding: gzip' + $CRLF + $CRLF
     Assert-Status 'unsupported Transfer-Encoding rejected' (Invoke-RawHttp $TransferHeader) 501
+    $TransferUploadHeader = 'POST / HTTP/1.1' + $CRLF + 'Host: localhost' + $CRLF + 'Transfer-Encoding: gzip, chunked' + $CRLF + $CRLF
+    Assert-Status 'Transfer-Encoding with an unknown coding rejected' (Invoke-RawHttp $TransferUploadHeader) 501
+    $TransferDuplicate = 'POST / HTTP/1.1' + $CRLF + 'Host: localhost' + $CRLF + 'Transfer-Encoding: chunked' + $CRLF + 'Transfer-Encoding: chunked' + $CRLF + $CRLF
+    Assert-Status 'duplicate Transfer-Encoding rejected' (Invoke-RawHttp $TransferDuplicate) 400
 
     $ConflictingHeader = 'POST / HTTP/1.1' + $CRLF + 'Host: localhost' + $CRLF + 'Content-Length: 0' + $CRLF + 'Transfer-Encoding: chunked' + $CRLF + $CRLF
     Assert-Status 'Content-Length plus Transfer-Encoding rejected' (Invoke-RawHttp $ConflictingHeader) 400

@@ -736,7 +736,12 @@ static void hs_send_error(HS_SOCK fd, int status) {
 /* === request read + parse (spec 2, 3, 5) === */
 enum { HS_READ_OK = 0, HS_READ_IDLE = 1, HS_READ_ERROR = 2 };
 
-static size_t hs_content_length_of(char *header_start, char *header_end, int *has_te, int *status) {
+/* WEB-035: `Transfer-Encoding` is accepted only when its sole coding is
+   `chunked`. Anything else (gzip/deflate/...) stays 501 - we can decode the
+   framing, but re-decoding an unknown content coding is a separate feature and
+   pretending otherwise would ship a silent corruption path. */
+static size_t hs_content_length_of(char *header_start, char *header_end, int *has_te,
+                                   int *te_chunked, int *status) {
     size_t content_length = 0;
     int has_cl = 0;
     char *line = header_start;
@@ -767,7 +772,14 @@ static size_t hs_content_length_of(char *header_start, char *header_end, int *ha
                 content_length = parsed;
             }
         } else if (hs_ascii_case_equal(line, "Transfer-Encoding")) {
-            *has_te = 1;
+            if (*has_te) {
+                *status = 400;   /* duplicate header: no second chance to guess */
+            } else {
+                *has_te = 1;
+                /* the value is already NUL-terminated at value_end and restored
+                   by the shared epilogue below, so trimming is just a walk */
+                *te_chunked = hs_ascii_case_equal(value, "chunked");
+            }
         }
         *value_end = saved_end;
         *colon = saved_colon;
@@ -776,7 +788,7 @@ static size_t hs_content_length_of(char *header_start, char *header_end, int *ha
         line = next + 2;
     }
     if (*has_te && has_cl) { *status = 400; return 0; }
-    if (*has_te) { *status = 501; return 0; }
+    if (*has_te && !*te_chunked) { *status = 501; return 0; }
     return content_length;
 }
 
@@ -790,6 +802,124 @@ static int hs_recv_timed_out(void) {
 #endif
 }
 
+/* === chunked request bodies (spec 3.3, WEB-035) ===
+   Two rules make the in-place decode safe:
+   1. the write cursor never overtakes the read cursor, so decoding can happen in
+      the same buffer the wire bytes arrived in;
+   2. recv() is asked for exactly the bytes still needed, so a client that
+      pipelines the next request does not lose it to our over-read - and bytes
+      that do arrive past the terminating chunk are refused rather than dropped
+      silently (same stance as the Content-Length path, spec 2.2). */
+static int hs_find_crlf(char *buf, size_t total, size_t from, size_t *pos) {
+    for (size_t i = from; i + 1 < total; i++) {
+        if (buf[i] == '\r' && buf[i + 1] == '\n') { *pos = i; return 1; }
+    }
+    return 0;
+}
+
+static int hs_fill(HS_SOCK fd, char *buf, size_t *total, size_t capacity, size_t want,
+                   int *status) {
+    if (want > capacity - 1u) { *status = 413; return 0; }
+    while (*total < want) {
+        if (*total >= capacity - 1u) { *status = 413; return 0; }
+        size_t need = want - *total;
+        size_t space = capacity - 1u - *total;
+        if (need > space) need = space;
+        if (need > 1048576u) need = 1048576u;
+        int n = recv(fd, buf + *total, (int)need, 0);
+        if (n <= 0) {
+#ifndef _WIN32
+            if (n < 0 && errno == EINTR) continue;
+#endif
+            *status = (n < 0 && hs_recv_timed_out()) ? 408 : 400;
+            return 0;
+        }
+        *total += (size_t)n;
+        buf[*total] = '\0';
+    }
+    return 1;
+}
+
+/* Wait for the CRLF that ends the line starting at `from`. Every attempt asks
+   for at least one byte more than is held, so progress is guaranteed; a line
+   that grows past `max_line` without a CRLF is refused rather than retried
+   forever (a full buffer whose tail holds no CRLF is exactly that case). */
+static int hs_line_at(HS_SOCK fd, char *buf, size_t *total, size_t capacity, size_t from,
+                      size_t max_line, size_t *line_end, int *status) {
+    for (;;) {
+        size_t pos = 0;
+        if (hs_find_crlf(buf, *total, from, &pos)) {
+            if (pos - from > max_line) { *status = 400; return 0; }
+            *line_end = pos;
+            return 1;
+        }
+        if (*total - from > max_line) { *status = 400; return 0; }
+        if (!hs_fill(fd, buf, total, capacity, *total + 1, status)) return 0;
+    }
+}
+
+/* Decode the chunked framing that starts at body_off into the same buffer.
+   `*total` is the number of wire bytes held; on success it is rewritten to the
+   end of the terminating chunk (and the decoded length is returned). */
+static int hs_decode_chunked(HS_SOCK fd, char *buf, size_t *total, size_t capacity,
+                             size_t body_off, size_t max_body, size_t *body_len,
+                             int *status) {
+    size_t wire = body_off;   /* cursor over the wire bytes */
+    size_t out = body_off;    /* cursor for the decoded body */
+    for (;;) {
+        size_t pos = 0;
+        /* a chunk size line is hex plus an optional extension; 256 bytes is
+           already far past anything a real client sends */
+        if (!hs_line_at(fd, buf, total, capacity, wire, 256, &pos, status)) return 0;
+        size_t digits = 0;
+        size_t size = 0;
+        size_t i = wire;
+        for (; i < pos; i++) {
+            char c = buf[i];
+            size_t d;
+            if (c >= '0' && c <= '9') d = (size_t)(c - '0');
+            else if (c >= 'a' && c <= 'f') d = (size_t)(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') d = (size_t)(c - 'A' + 10);
+            else break;
+            if (size > (max_body >> 4)) { *status = 413; return 0; }
+            size = (size << 4) | d;
+            digits++;
+        }
+        if (digits == 0 || (i < pos && buf[i] != ';')) { *status = 400; return 0; }
+        wire = pos + 2;
+        if (size == 0) {
+            /* trailer section: header lines up to the empty one */
+            for (;;) {
+                size_t tpos = 0;
+                if (!hs_line_at(fd, buf, total, capacity, wire, 256, &tpos, status)) return 0;
+                int empty = (tpos == wire);
+                wire = tpos + 2;
+                if (empty) break;
+            }
+            if (*total > wire) { *status = 400; return 0; }
+            *body_len = out - body_off;
+            *total = wire;
+            buf[*total] = '\0';
+            return 1;
+        }
+        if (size > max_body || (out - body_off) > max_body - size) { *status = 413; return 0; }
+        if (!hs_fill(fd, buf, total, capacity, wire + size + 2, status)) return 0;
+        if (buf[wire + size] != '\r' || buf[wire + size + 1] != '\n') { *status = 400; return 0; }
+        memmove(buf + out, buf + wire, size);
+        out += size;
+        wire += size + 2;
+        if (wire > out) {
+            /* push the unread tail down onto the write cursor so a body made of
+               many tiny chunks cannot exhaust the buffer reserved in spec 2.1 */
+            size_t tail = *total - wire;
+            memmove(buf + out, buf + wire, tail);
+            *total = out + tail;
+            buf[*total] = '\0';
+            wire = out;
+        }
+    }
+}
+
 static int hs_read_request(HsServer *srv, HS_SOCK fd, char **buf_io, HsRequest *req,
                            int *status_out) {
     size_t capacity = (size_t)HS_HEADER_MAX + srv->cfg.max_body + 1u;
@@ -800,9 +930,10 @@ static int hs_read_request(HsServer *srv, HS_SOCK fd, char **buf_io, HsRequest *
     char *header_end = NULL;
     size_t header_bytes = 0;
     size_t content_length = 0;
+    int te_chunked = 0;
 
     for (;;) {
-        if (header_end && total >= header_bytes + content_length) break;
+        if (header_end && (te_chunked || total >= header_bytes + content_length)) break;
         if (total >= capacity - 1u) { free(buf); *status_out = 413; return HS_READ_ERROR; }
         size_t space = capacity - 1u - total;
         int want = space > 1048576u ? 1048576 : (int)space;
@@ -833,11 +964,24 @@ static int hs_read_request(HsServer *srv, HS_SOCK fd, char **buf_io, HsRequest *
             int status = 0;
             char *req_line_end = strstr(buf, "\r\n");
             size_t header_start_off = req_line_end ? (size_t)(req_line_end - buf) + 2u : 2u;
-            content_length = hs_content_length_of(buf + header_start_off, marker, &has_te, &status);
+            content_length = hs_content_length_of(buf + header_start_off, marker, &has_te,
+                                                  &te_chunked, &status);
             if (status) { free(buf); *status_out = status; return HS_READ_ERROR; }
-            if (content_length > srv->cfg.max_body) { free(buf); *status_out = 413; return HS_READ_ERROR; }
+            if (!te_chunked && content_length > srv->cfg.max_body) { free(buf); *status_out = 413; return HS_READ_ERROR; }
         }
-        if (total > header_bytes + content_length) { free(buf); *status_out = 400; return HS_READ_ERROR; }
+        if (!te_chunked && total > header_bytes + content_length) { free(buf); *status_out = 400; return HS_READ_ERROR; }
+    }
+
+    /* spec 3.3: a chunked body is framed on the wire, so its length is only
+       known after decoding; the decoded bytes land where the wire bytes were. */
+    if (te_chunked) {
+        size_t body_len = 0;
+        if (!hs_decode_chunked(fd, buf, &total, capacity, header_bytes, srv->cfg.max_body,
+                               &body_len, status_out)) {
+            free(buf);
+            return HS_READ_ERROR;
+        }
+        content_length = body_len;
     }
 
     /* request line */

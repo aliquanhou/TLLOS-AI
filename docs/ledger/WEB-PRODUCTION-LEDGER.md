@@ -3,7 +3,7 @@
 **这份台账只回答一个问题**：把 TLL 写的站点放到真实公网上，当生产站跑，还缺什么。
 它不评价语言写了多少函数，只逐条给出**可执行的验收判据**；判据没跑过，就按未支持处理。
 
-机读镜像：`docs/ledger/data/web_production_ledger.csv`（28 条，双写同步，漂移即门禁失败）。
+机读镜像：`docs/ledger/data/web_production_ledger.csv`（35 条，双写同步，漂移即门禁失败）。
 裁决命令：
 
     pwsh -NoProfile -File scripts/verify-production-readiness.ps1
@@ -107,7 +107,8 @@
 | WEB-032 | 一个 VM 只被一个线程触碰（串行模式单工作线程；无共用 VM 回退） | 串行模式启动行报 workers=1；`TLL_HTTP_VM_PER_WORKER=1` 下建不出自用 VM 的 worker 拒绝服务而非借用创建者 VM | WEB-016 | E1 | P0 | M3 | `host/c/http_server.c`（worker_count 只在 vm-per-worker 用 TLL_HTTP_WORKERS、hs_worker_run 失败即早退）+ 规范 §6.7；两核压力 6 次×5 轮 bad=0、http-core 33/33 |
 
 | WEB-033 | vm-per-worker 8 并发下整进程因堆损坏消失 | 8 路并发首轮与持续轮次均无连接被掐断；进程退出码不得为 0xC0000374/0xC0000005 | WEB-031 | E1 | P0 | M3 | gdb（`map_get` 收到非法 map 指针）+ 自建 malloc 追踪器（`docs/study/probes/heap_probe`）定位三处根因：① `tll_vm_invoke` 未为 closureEnv 增加引用而 `free_frame` 无条件 decref，每次 invoke 白扣一次引用；② program 常量池字符串被多 VM 共享而 refCount 非原子（改 `TLL_RC_INC/DEC` 原子宏，value.c 9 处 + vm.c 5 处）；③ 帧/VM/寄存器 calloc 失败未检查，失败路径写穿 NULL。修复后两核 8 客户端连跑 1070 轮 × 8 客户端（150×3 + 120 + 200×2 + 100）无死亡无空响应，集成 11/11、http-core 33/33 |
-| WEB-034 | 请求级对象在处理结束后归还 | 同一进程连续处理 N 个请求后 req map 与 resp map 引用归零，不依赖进程重启回收 | WEB-033 | E1 | P1 | M3 | `host/c/http_server.c` `hs_handle_conn`：`tll_vm_invoke` 的返回值是调用方额外持有的一份引用，旧代码既不释放 resp 也不释放 req_map，每请求泄漏一张请求 map（含 headers 数组与全部字符串）与整个响应 map；现改为 respond 之后 `tll_value_free(resp)` + `tll_value_free(req_map)`，集成 11/11、http-core 33/33、2×200 轮 8 并发无死亡 |
+| WEB-034 | 请求级对象在处理结束后归还 | 同一进程连续处理 N 个请求后 req map 与 resp map 引用归零，不依赖进程重启回收 | WEB-033 | E1 | P1 | M3 | `host/c/http_server.c` `hs_handle_conn`：`tll_vm_invoke` 的返回值是调用方额外持有的一份引用，旧代码既不释放 resp 也不释放 req_map，每请求泄漏一张请求 map（含 headers 数组与全部字符串）与整个响应 map；现改为 respond 之后 `tll_value_free(resp)` + `tll_value_free(req_map)`，集成 11/11、http-core 33/33、2×200 轮 8 并发无死亡 |
+| WEB-035 | chunked 请求体 | 两块拼接、块扩展/大写十六进制、trailer 丢弃、2000 与 30000 个 1 字节块、NUL 体、400/413/501 各拒法、同连接后续请求照常 | WEB-015 | E1 | P0 | M0 | `HTTP-SERVICE-SPEC` §3.7 + `hs_decode_chunked`/`hs_line_at` 就地解码与尾部压缩 + `tests/integration/http-chunked` 22 条断言 + `curl -T -` 互通 + 反向验证 2 条 + 探针记录一次真实挂死与修法（`docs/study/evidence/chunked-web035.txt`） |
 ## 4. 依赖图
 
     WEB-002 ──► WEB-004 ──► WEB-005

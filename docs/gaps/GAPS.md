@@ -1,31 +1,30 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `31f0387`。
+> 源提交 `ed1224f`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 86 |
-| 未关闭 | 22 |
+| 登记总数 | 87 |
+| 未关闭 | 21 |
 | 未关闭·去重后 | 14 |
-| P0（挡住对外可用） | 9 |
+| P0（挡住对外可用） | 8 |
 | P0·去重后 | 1 |
 | P1（能跑但不够生产） | 11 |
 | P2（体验与生态） | 2 |
-| 已关闭（E1） | 64 |
+| 已关闭（E1） | 66 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
 去重规则：同一件事在语言台账与 web 台账各记一次时，`docs/gaps/aliases.csv` 指定唯一主条目；带 `≈` 的行是被主条目覆盖的重复登记，只用于追溯，不计入"去重后"。
 
-## P0 · 挡住"能对外用" (9)
+## P0 · 挡住"能对外用" (8)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
 | CORE-005 | language | 类型检查器 | 数量随编译单元变化（自举自编译 1075 处、单个 HTTP fixture 69 处），全部不推断即跳过，等于没有类型系统 | 未推断站点必须可枚举、可按文件白名单豁免 | ledger:language |
-| HTTP-007 | language | chunked 传输编码 ≈ WEB-020 | 无 chunked 即无法接大流量代理 | 实现或明确不支持 | ledger:language |
 | HTTP-008 | language | 连接超时 / 每连接生命周期控制 ≈ WEB-017 | 慢连接会占线程 | 先加读超时 | ledger:language |
 | HTTP-010 | language | handler 并发执行 ≈ WEB-016 | `WORKER_POOL_SIZE = 8`，但每次 `tll_vm_invoke` 都包在全局 `g_vm_lock`，有效并发度 = 1；一个慢 handler 阻塞全部请求 | 分区锁（读写分离/按会话）或每 worker 独立 VM | ledger:language |
 | HTTP-015 | language | 二进制安全 body（NUL 字节） ≈ WEB-013 | multipart 上传、图片/PDF/zip 动态生成、二进制下载全部做不了（静态文件例外，走 `file_path`） | 引入 bytes 类型（长度+指针）或 base64 通道由宿主解码 | ledger:language |
@@ -57,7 +56,7 @@
 | AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
 | TOOL-004 | toolchain | 断点 / 单步 / 栈回溯 | 能在一个 .tll 上断点，异常时打印完整 TLL 栈帧 | 设计最小 CLI 调试器或 DAP | manual |
 
-## 已关闭 · E1（有可失败的门禁） (64)
+## 已关闭 · E1（有可失败的门禁） (66)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -75,6 +74,7 @@
 | HTTP-004 | language | query 解码归属唯一：宿主只切分，解码在 `stdlib/httpd.tll` 用 `string_pctDecode` | 切分为字节级：值里的裸 `&` 会被切断（符合表单编码规范）；上限仍受 8 KiB 请求目标限制 | 已收口；后续只在 `stdlib` 加解码能力 | ledger:language |
 | HTTP-005 | language | `req` 映射字段（`method`/`path`/`rawPath`/`query`/`queryKeys`/`queryValues`/`headers`/`body`） | `queryMap` 已移除（解码下沉），字段未进正式 ABI 页 | 写 `docs/language/host-abi.md` | ledger:language |
 | HTTP-006 | language | 集成套件**挂在 CI 上** | 套件依赖本地端口 18191/18193/18195/18197/18199 | 端口从环境变量取，便于并行 | ledger:language |
+| HTTP-007 | language | chunked 传输编码 ≈ WEB-020 | 块数据后 CRLF 的检查是纵深防御（删掉它仍会因下一行解析失败被拒，无独立用例）；未知内容编码仍 501；trailer 不并入请求头 | 未知内容编码（gzip/deflate）若要做，另立条目 | ledger:language |
 | HTTP-009 | language | ETag / HEAD 响应体抑制 / 缓存头 ≈ WEB-004 | 静态响应带校验器与 Cache-Control | — | ledger:language |
 | HTTP-011 | language | `HEAD` 语义 | HEAD 与 GET 共用 handler，无独立 HEAD handler | — | ledger:language |
 | HTTP-012 | language | keep-alive / 连接复用 | 无读超时（见 HTTP-008）；不支持 pipelining | 读超时归 HTTP-017（WEB-017） | ledger:language |
@@ -125,6 +125,7 @@
 | WEB-032 | web | 一个 VM 只被一个线程触碰（串行模式单工作线程；无共用 VM 回退） | 串行模式启动行报 workers=1；`TLL_HTTP_VM_PER_WORKER=1` 下建不出自用 VM 的 worker 拒绝服务而非借用创建者 VM | M3 | ledger:web |
 | WEB-033 | web | vm-per-worker 8 并发下整进程因堆损坏消失 | 8 路并发首轮与持续轮次均无连接被掐断；进程退出码不得为 0xC0000374/0xC0000005 | M3 | ledger:web |
 | WEB-034 | web | 请求级对象在处理结束后归还 | 同一进程连续处理 N 个请求后 req map 与 resp map 引用归零，不依赖进程重启回收 | M3 | ledger:web |
+| WEB-035 | web | chunked 请求体（Transfer-Encoding: chunked） | 两个块拼出 hello world 且长度为解码后长度；块扩展不进 body；trailer 不进 body；2000 与 30000 个 1 字节块均 200（线上字节多于缓冲容… | M0 | ledger:web |
 
 ## 怎么关掉一条
 

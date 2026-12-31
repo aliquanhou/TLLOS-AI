@@ -70,7 +70,7 @@
 | HTTP-004 | query 解码归属唯一：宿主只切分，解码在 `stdlib/httpd.tll` 用 `string_pctDecode` | E1 | `http-target` 13 条断言（1500/8183 字节不截断、编码键名、重复键、`+`、空值、非法转义透传）+ 模板 live 7/7 | 切分为字节级：值里的裸 `&` 会被切断（符合表单编码规范）；上限仍受 8 KiB 请求目标限制 | 已收口；后续只在 `stdlib` 加解码能力 |
 | HTTP-005 | `req` 映射字段（`method`/`path`/`rawPath`/`query`/`queryKeys`/`queryValues`/`headers`/`body`） | E1 | `http-target` 读 `path`/`query`/`rawPath`；`httpd_queryParam` 读 `queryKeys`/`queryValues` | `queryMap` 已移除（解码下沉），字段未进正式 ABI 页 | 写 `docs/language/host-abi.md` |
 | HTTP-006 | 集成套件**挂在 CI 上** | E1 | `scripts/run-integration.ps1` + `ci.yml` 新步骤；注入 `exit 1` 探针实测 `INTEGRATION GATE FAILED` / 退出 1 | 套件依赖本地端口 18191/18193/18195/18197/18199 | 端口从环境变量取，便于并行 |
-| HTTP-007 | chunked 传输编码 | **E0** | 501 Not Implemented（`http-request` 断言） | 无 chunked 即无法接大流量代理 | 实现或明确不支持 |
+| HTTP-007 | chunked 传输编码 | **E1** | `tests/integration/http-chunked` 22 条断言（拼接、块扩展、大写十六进制、trailer、空体、2000/30000 个 1 字节块、NUL 体、400/413/501 各拒法、同连接后续请求）+ `curl -T -` 互通；`HTTP-SERVICE-SPEC` §3.7；反向验证 2 条 | 未知内容编码仍 501；trailer 不并入请求头；块数据 CRLF 检查属纵深防御（无用例） | 若要支持 gzip 编码另立条目 |
 | HTTP-008 | 连接超时 / 每连接生命周期控制 | **E0** | 无实现，无测试 | 慢连接会占线程 | 先加读超时 |
 | HTTP-009 | `ETag` / `HEAD` 响应体抑制 / 缓存头 | **E1** | `tests/integration/http-protocol`（HEAD 抑制、CL=GET）+ `tests/integration/http-cache`（`ETag`/`Last-Modified`） | 静态响应带校验器与 `Cache-Control` | — |
 | HTTP-010 | handler 并发执行 | **E0** | `scripts/diagnose-http-semantics.ps1`：8 并发 × 每 handler `time.sleep(100)` → 总计 **1120 ms**（单请求 108 ms），完全串行 | `WORKER_POOL_SIZE = 8`，但每次 `tll_vm_invoke` 都包在全局 `g_vm_lock`，**有效并发度 = 1**；一个慢 handler 阻塞全部请求 | 分区锁（读写分离/按会话）或每 worker 独立 VM |

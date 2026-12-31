@@ -195,8 +195,8 @@ try {
     # spec 3.2/3.3: malformed framing.
     $r = Invoke-Raw ("POST /echo HTTP/1.1" + $CRLF + "Host: h" + $CRLF + "Content-Length: 1" + $CRLF + "Content-Length: 2" + $CRLF + $CRLF + "x")
     Check 'spec 3.2 duplicate Content-Length answers 400' ($r.Status -eq 400)
-    $r = Invoke-Raw ("POST /echo HTTP/1.1" + $CRLF + "Host: h" + $CRLF + "Transfer-Encoding: chunked" + $CRLF + $CRLF)
-    Check 'spec 3.3 Transfer-Encoding answers 501' ($r.Status -eq 501)
+    $r = Invoke-Raw ("POST /echo HTTP/1.1" + $CRLF + "Host: h" + $CRLF + "Transfer-Encoding: gzip" + $CRLF + $CRLF)
+    Check 'spec 3.3 unknown Transfer-Encoding answers 501' ($r.Status -eq 501)
 
     # spec 2.6: target bound.
     $r = Get-Req ('/echo?a=' + ('9' * 9000))

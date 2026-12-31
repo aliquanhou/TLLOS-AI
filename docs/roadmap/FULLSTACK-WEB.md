@@ -33,7 +33,7 @@ Existing building blocks:
 - `app-web` remains PLANNED in `spec/templates/TEMPLATE_REGISTRY.json`; the registry says the official web application template is not implemented.
 
 Important gaps and risks to prove:
-1. The HTTP parser remains intentionally limited: chunked transfer is unsupported; path percent-decoding, header normalization, Host handling, receive timeouts and broader HTTP conformance remain unproven.
+1. The HTTP parser covers chunked **request** bodies since WEB-035 (`Transfer-Encoding: chunked` is decoded in place, `HTTP-SERVICE-SPEC` §3.7), while unknown content codings still answer `501`; path percent-decoding, header normalization, Host handling and broader HTTP conformance went to WEB-001…028.
 2. Initial adversarial request tests now cover duplicate/malformed Content-Length, size limits, truncated bodies, NUL bodies and malformed request lines; broader fuzzing and protocol edge cases remain.
 3. A worker queue exists, but VM handler execution is serialized by a VM lock; this is not evidence of parallel application execution.
 4. The router has simple method/path matching but no proven middleware lifecycle, route groups, robust parameter decoding, or central error boundary.
@@ -167,7 +167,7 @@ Remaining W1 work:
 - Static asset delivery with canonical-path containment, MIME types and cache controls.
 - Receive timeouts on all supported platforms, graceful overload handling and concurrency tests.
 - Further response tests for status/body combinations, header-size bounds and client disconnects.
-- Chunked transfer coding remains explicitly unsupported; it must not be advertised as implemented.
+- Chunked **request** bodies are decoded since WEB-035 (`tests/integration/http-chunked`, spec §3.7); what stays explicitly unsupported is re-decoding an unknown content coding (`Transfer-Encoding: gzip`) and merging trailer fields into the request headers.
 
 
 ## Progress log — 2026-12-29: query decoding
@@ -254,8 +254,9 @@ Evidence:
 
 Still open in W1 before `app-web` can be called READY: no request/response
 timeouts, no concurrency test, no HEAD-specific body suppression, no ETag or
-conditional requests, no TLS. Chunked transfer coding remains unsupported and
-must stay undescribed as implemented.
+conditional requests, no TLS. Chunked request decoding landed with WEB-035
+(`HTTP-SERVICE-SPEC` §3.7), so the remaining protocol gap is not chunked itself
+but the absent `agent.*`/`workflow.*` runtime and the type checker.
 
 ## Progress log — 2026-12-29: persistent CRUD over HTTP, and a JSON parser that cannot be crashed
 
@@ -449,7 +450,8 @@ CI and fails on md/csv drift (probe: flipping one row from E0 to E1 produced
 `LEDGER GATE FAILED (1 violation(s))`, exit 1). Current split: 16 E1, 0 E2,
 9 E0 - the E0 list is the honest queue (type checker silently skipping 95 sites,
 string byte semantics undocumented, `db.tll` escaping instead of binding,
-chunked/timeout/ETag absent, `agent.*`/`workflow.*` compiling but failing at
+chunked/timeout/ETag since landed (WEB-035, WEB-017, WEB-004); what is left is
+`agent.*`/`workflow.*` compiling but failing at
 runtime, `tool.tll` importing a missing module).
 
 ## Progress log — 2026-12-29: query decoding moved into the language
