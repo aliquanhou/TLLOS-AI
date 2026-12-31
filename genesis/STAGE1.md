@@ -127,4 +127,72 @@ CI 里由 `.github/workflows/genesis.yml` 的 "Stage-1 self-hosting gates" 一�
 
 **拦截实测**：把 `ast_expr.stdout` 里一个 `binary *` 改成 `binary /` → `STAGE1: RED (1 finding)`；把登记表里 `ast_stmt,parse` 写成 `parze` → `RED (2 findings)`（未知 suite + 该期望无登记）。两次恢复后 `STAGE1: GREEN`。
 
+## 9. 代码生成契约（G-204：AST → 可执行 `.tllbc`）
+
+**先钉一个事实**：`.tllbc` 不是二进制，是 JSON 文本——由 `genesis/seedc.c` 的 `write_bytecode`（@2005）写出、由 `host/c/vm.c` 的加载器读入。因此 TLL-1 用现有内置（`fs.readFile` / 字符串拼接 / `convert.toString` / `fs.writeFile`）就能产出 tllvm 直接执行的文件：**不需要 chr、不需要二进制写入、不需要任何 C glue**。这是 G-201（自举）在 I/O 上闭合的前提，也是 G-204 能完全由 stage1 自己承担的前提。
+
+### 9.1 产物形状（照 seedc 的字段与顺序，不自创字段）
+
+```
+{"bytecodeVersion":"1.2","globalCount":N,"mainFunctionIndex":M,
+ "constants":[...],
+ "functions":[{"name":"...","paramCount":n,"localCount":m,
+   "instructions":[{"op":O,"operands":[...]},...]},...]}
+```
+
+文件以 `}` + 一个换行结束（`fputs("]}\n")`）。字符串常量按 `json_string`（@1988）转义：`"` → `\"`、`\` → `\\`、换行/回车/制表 → `\n`/`\r`/`\t`，其余 `<0x20` 走 `\uXXXX`。
+
+### 9.2 从 `vm.c` / `seedc.c` 读出、必须照做的结构性事实
+
+1. **入口包装**：模块 0 的入口不是用户 `main`，而是名为 `__mod_0__main` 的 thunk，`mainFunctionIndex` 指向它；它做「降序 `CALL __mod_0__init` → `CALL __mod_0__main` → `HALT`」，`localCount=1`。
+2. **退出码**：`OP_HALT`（`vm.c` @1896-1922）只在程序里存在 `__mod_*__main` 名字时，才把当前帧 `registers[0]` 的整数搬到 `tll_exit_code`。所以 entry thunk 的 `CALL main` 必须把 `dst` 定在寄存器 0。
+3. **帧自然结束**：`vm.c` @1280 在 `pc >= instructionCount` 时自动弹帧并给 `returnReg` 写 null，因此**空 code 的 init thunk 合法**，不必补 `RET`。
+4. **实参传递**：`OP_CALL` 的 `a=dst`、`b=callee`（`<100000` 直接函数索引；`>=100000` 是「寄存器号 + 100000」的间接调用）、`c=argc`；实参**从左到右 `PUSH`**，`do_call`（@1127）逆序填入 `newFrame->locals[0..argc-1]`。所以形参就是 `locals[0..paramCount-1]`。
+5. **局部槽与寄存器是两个独立空间**：`create_frame`（@827）里 `frame->registers` 来自 4096 固定的池，`frame->locals` 按 `localCount` 分配。因此局部槽编号与寄存器编号互不影响，两边都可以从 0 起。
+
+### 9.3 本片（G-204）的实现范围
+
+- 顶层：`fn`、全局 `let`。
+- 语句：`let`、名字赋值（局部/全局）、`return`、表达式语句、`builtin io print/println`。
+- 表达式：`int`/`str` 字面量、名字读取、一元 `-`/`!`、二元 `+ - * / %` 与 `== != < > <= >=`、直接函数调用。
+- **不在本片**（各留一行台账，不在实现里假装支持）：控制流（`if`/`while`/`for` 与 `&&`/`||` 短路）、内置函数表、数组/map 字面量与索引、`from … import` 多模块、闭包与一等函数。遇到时**报错退出并打印行号**，不静默生成半成品。
+
+### 9.4 生成策略（可核对，不追求最优）
+
+- 寄存器单调递增、不复用；`localCount` 取 `max(槽数, 已用寄存器数, 1)`，沿用 seedc 的 `max` 口径，便于自举期与参考实现逐字节对照时先看结构再看差异。
+- 常量池线性去重：整数按原始文本比、字符串按内容比；先入先出，索引稳定。
+- 函数表先扫一遍顶层 `fn` 全量注册（支持前向调用），再追加 `__mod_0__init` 与 `__mod_0__main`，最后逐函数生成指令。
+- 判据不靠"看起来对"：生成物必须被 `host/c/tllvm.exe` 执行，stdout 与手写期望**逐字节**一致；参考编译器只作观察，永不判绿判红。
+
+### 9.5 落地记录（G-204，DONE）
+
+交付物：`genesis/stage1/codegen.tll`（库模块，导出 `compile_to_file` / `compile_text` / `gen` / `emit`）；三个 exec 用例（`exec_hello` 直接编 `genesis/tests/01_hello.tll`、`exec_arith`、`exec_cmp`）+ 两份输入样本；三份**先手写**的期望；`stage1/expect/register.csv` 加三行 `suite=exec`；`stage1.ps1` 从三门扩到四门（gate 2 认 `exec` 套件、gate 3 分派「driver 产出 `.tllbc` → 该产物上 `tllvm` → 比 stdout」、gate 4 钉住 ledger 判据）。
+
+`exec_hello` 生成的字节码原文（这就是 G-204 判据的全部内容，可直接肉眼核对）：
+
+```
+{"bytecodeVersion":"1.2","globalCount":0,"mainFunctionIndex":2,"constants":["Hello, TLL OS!",0],"functions":[
+ {"name":"main","paramCount":0,"localCount":2,"instructions":[{"op":0,"operands":[0,0]},{"op":24,"operands":[0]},{"op":0,"operands":[1,1]},{"op":22,"operands":[1]}]},
+ {"name":"__mod_0__init","paramCount":0,"localCount":1,"instructions":[]},
+ {"name":"__mod_0__main","paramCount":0,"localCount":1,"instructions":[{"op":21,"operands":[0,1,0]},{"op":21,"operands":[0,0,0]},{"op":32,"operands":[]}]}]}
+```
+
+读法：`main` 里 `LOAD_CONST 0`（"Hello, TLL OS!"）→ `PRINTLN 0` → `LOAD_CONST 1`（0）→ `RET 1`；init thunk 空 code（§9.2 第 3 条允许）；entry thunk 先 `CALL init`、再 `CALL main` 到寄存器 0，最后 `HALT`——`registers[0]` 即退出码，实际跑出来 exit 0、stdout 一行 `Hello, TLL OS!`。
+
+**拦截实测**（三次都先改坏、再恢复，恢复后必须回到 GREEN）：
+
+1. 手改 `exec_cmp.stdout` 一个 `true` → `RED (1 finding)`：`exec_cmp` 输出与手写期望不符。
+2. 把 `codegen.tll` 里 `io.println` 的降级从 `op_println` 改成 `op_print` → `RED (3 findings)`：三个 exec 用例全红。这条同时证明「生成物真的在跑」而不是「文件长得像」。
+3. 手改 `exec_hello.stdout` 去掉一个 `!` → `RED (2 findings)`：gate 3 报输出不符、gate 4 报期望与主期望漂移。
+
+**顺手补强的一条**：gate 3 原来把 stdout 做 `TrimEnd("\n")` 再比，`println` 被降成 `print` 时（第三种拦截的第一版）`exec_hello` 竟然还是绿的——因为尾部换行被裁掉了，而 R-30 明确要求 `io.println` 追加换行。改成「只把 CRLF 归一成 LF、不再裁尾部」后，三份 lex 期望暴露为缺末尾 LF（行内容一字未改，只补了结尾换行），补完后 9 用例全 exact，且同一条 `println→print` 拦截从 `RED (2)` 变成 `RED (3)`——`exec_hello` 也被抓住了。这才是 R-30 想要的门。
+
+### 9.6 本片记下的观察项（不属 G-204，不得悄悄消化）
+
+1. **`/` 与宿主不一致**：`vm.c` 的 `OP_DIV` 返回浮点——`100 / 4` 打 `25.0`、`100 / 7` 打 `14.2857`，与 R-10「`/` 与 `%` 向零截断」不符。本片仍按 `seedc.c` 的同一选择发 `OP_DIV`（不自行改宿主语义，也不为绕过它而发明指令），因此 **`exec_arith` 只覆盖 R-10 的 `+ - * %`**，`/` 不纳入用例；`25.0` / `14.2857` 这两个实测值记在这里，作为后续「宿主与规范对齐」立项时的证据，而不是把用例改成浮点期望来「通过」。
+2. **产物末尾没有换行**：`seedc` 写 `]}\n`；TLL-1 造不出换行字面量（R-03 的转义只有 `\t`/`\"`/`\\`），所以本片产物以 `}` 结束。`vm.c` 的加载器不依赖尾部换行，执行结果一致；自举期的 `stage2 == stage3` 比对是两个 stage1 产物互比，不受影响。
+3. **`strings.replace` 只换第一处**（`builtin.c` case 36），所以 `json_esc` 不用 `replace` 链，而用 `strings.length` + `strings.charAt` 逐字符扫描，只转义 `"`、`\`、`\t` 三种——源码里的 `STR` 令牌本身不含换行与回车（词法器遇行尾即截断），这条边界写在 §9.1。
+
+下一片：`G-206`（`if`/`else`、`while`、`for`、`&&`/`||` 短路降低到 `JMP`/`JMP_IF_FALSE`），判据 `05_loop` / `19_logic` / `20_scope` 的主期望。
+
 

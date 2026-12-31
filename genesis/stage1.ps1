@@ -10,12 +10,20 @@
 #   1. library discipline: every genesis/stage1/*.tll must stay a library
 #      module, i.e. it declares no `main` (R-87: `main` is for the entry module).
 #   2. case wiring: every row of genesis/stage1/expect/register.csv must name a
-#      known suite (lex / parse), a driver, an input sample and an expectation at
-#      stage1/expect/<suite>/<case>.stdout; stale rows and unlisted expectations
-#      turn the gate red.
+#      known suite (lex / parse / exec), a driver and an expectation at
+#      stage1/expect/<suite>/<case>.stdout. For lex/parse the input sample is
+#      stage1/tests/<case>_input.tll; for exec the input is whatever the driver
+#      passes to compile_to_file(), and that path must exist. Stale rows and
+#      unlisted expectations turn the gate red.
 #   3. execution: each driver is compiled by the C seed and run on the real
-#      launcher from the repository root, and its stdout must equal the
-#      expectation byte for byte (CRLF normalised to LF).
+#      launcher from the repository root. For lex/parse the driver's own stdout
+#      is compared; for exec the driver emits a .tllbc, that artifact is run on
+#      the same launcher, and its stdout is compared. Either way the comparison
+#      is byte for byte (CRLF normalised to LF).
+#   4. ledger binding: G-204's criterion is "the generated 01_hello runs and
+#      matches the main expectation", so stage1/expect/exec/exec_hello.stdout
+#      must stay byte-identical to genesis/tests/expect/01_hello.stdout. A copy
+#      that drifts is a red gate, not a quiet difference.
 #
 # Exit: 0 green, 1 a gate failed, 2 toolchain missing.
 #
@@ -37,7 +45,8 @@ $ExpectCsv = Join-Path $Expect 'register.csv'
 $Work = Join-Path $Repo '.build/stage1'
 $Vm = Join-Path $Repo 'host/c/tllvm.exe'
 $Seedc = Join-Path $GenesisDir 'seedc.exe'
-$Suites = @('lex', 'parse')
+$Suites = @('lex', 'parse', 'exec')
+$CallRe = 'compile_to_file\("([^"]+)",\s*"([^"]+)"\)'
 
 if ($PSVersionTable.PSVersion.Major -lt 7) { Write-Host 'needs PowerShell 7+'; exit 2 }
 if (-not (Test-Path $Vm)) { Write-Host "ERROR: launcher missing at $Vm"; exit 2 }
@@ -78,9 +87,41 @@ function Invoke-Artifact([string]$bytecode, [string]$tag) {
 }
 
 function Read-Normalised([string]$path) {
+    # Only line endings are normalised. The trailing newline is part of the
+    # contract (R-30: io.println appends one), so it is compared, not trimmed --
+    # otherwise a println lowered to print would still pass byte comparison.
     $text = [IO.File]::ReadAllText($path)
-    $text = $text.Replace("`r`n", "`n")
-    return $text.TrimEnd("`n")
+    return $text.Replace("`r`n", "`n")
+}
+
+function Show-Diff([string]$wantFile, [string]$gotFile) {
+    $wantText = Read-Normalised $wantFile
+    $gotText = Read-Normalised $gotFile
+    $a = $wantText -split "`n"
+    $b = $gotText -split "`n"
+    $shown = 0
+    for ($i = 0; $i -lt [Math]::Max($a.Count, $b.Count) -and $shown -lt 5; $i++) {
+        $x = if ($i -lt $a.Count) { $a[$i] } else { '<no line>' }
+        $y = if ($i -lt $b.Count) { $b[$i] } else { '<no line>' }
+        if ($x -cne $y) {
+            Write-Host ("        line {0}" -f ($i + 1))
+            Write-Host ("          want: " + ($x -replace "`t", '<TAB>'))
+            Write-Host ("          got : " + ($y -replace "`t", '<TAB>'))
+            $shown++
+        }
+    }
+}
+
+# Returns the two compile_to_file arguments of an exec driver, or $null.
+function Get-ExecPaths([string]$driver) {
+    if (-not (Test-Path $driver)) { return $null }
+    $text = [IO.File]::ReadAllText($driver)
+    $m = [regex]::Match($text, $CallRe)
+    if (-not $m.Success) { return $null }
+    return [pscustomobject]@{
+        Src = $m.Groups[1].Value
+        Out = $m.Groups[2].Value
+    }
 }
 
 # ------------------------------------------------- gate 1: library discipline
@@ -119,11 +160,22 @@ foreach ($r in $rows) {
         continue
     }
     $driver = Join-Path $Tests ($r.case + '.tll')
-    $input = Join-Path $Tests ($r.case + '_input.tll')
     $want = Join-Path (Join-Path $Expect $r.suite) ($r.case + '.stdout')
     if (-not (Test-Path $driver)) { Write-Host ("  RED   {0}: driver missing (stage1/tests/{0}.tll)" -f $r.case); $red++ }
-    if (-not (Test-Path $input)) { Write-Host ("  RED   {0}: input sample missing (stage1/tests/{0}_input.tll)" -f $r.case); $red++ }
     if (-not (Test-Path $want)) { Write-Host ("  RED   {0}: expectation missing (stage1/expect/{1}/{0}.stdout)" -f $r.case, $r.suite); $red++ }
+    if ($r.suite -eq 'exec') {
+        $paths = Get-ExecPaths $driver
+        if ($null -eq $paths) {
+            Write-Host ("  RED   {0}: exec driver has no compile_to_file(src, out) call" -f $r.case)
+            $red++
+        } elseif (-not (Test-Path (Join-Path $Repo $paths.Src))) {
+            Write-Host ("  RED   {0}: driver input missing ({1})" -f $r.case, $paths.Src)
+            $red++
+        }
+    } else {
+        $input = Join-Path $Tests ($r.case + '_input.tll')
+        if (-not (Test-Path $input)) { Write-Host ("  RED   {0}: input sample missing (stage1/tests/{0}_input.tll)" -f $r.case); $red++ }
+    }
 }
 foreach ($e in $expectFiles) {
     if (-not ($rows | Where-Object { $_.case -eq $e.Case -and $_.suite -eq $e.Suite })) {
@@ -153,35 +205,80 @@ try {
         $run = Invoke-Artifact $bc $r.case
         if ($run.Exit -ne 0) {
             Write-Host ("  RED   {0}: launcher exit {1}" -f $r.case, $run.Exit)
+            $errText = Read-Normalised $run.OutFile
+            if ($errText) { $errText -split "`n" | Select-Object -First 5 | ForEach-Object { Write-Host ("        " + $_) } }
             if ($run.StdErr) { Write-Host ("        " + $run.StdErr.Trim()) }
             $red++
             continue
         }
-        $wantText = Read-Normalised $want
-        $gotText = Read-Normalised $run.OutFile
-        if ($gotText -ceq $wantText) {
-            $n = ($wantText -split "`n").Count
-            Write-Host ("  ok    {0} [{1}]: {2} lines exact  [{3}]" -f $r.case, $r.suite, $n, $r.spec)
-        } else {
-            Write-Host ("  RED   {0} [{1}]: output differs from the hand-written expectation  [{2}]" -f $r.case, $r.suite, $r.spec)
-            $a = $wantText -split "`n"
-            $b = $gotText -split "`n"
-            $shown = 0
-            for ($i = 0; $i -lt [Math]::Max($a.Count, $b.Count) -and $shown -lt 5; $i++) {
-                $x = if ($i -lt $a.Count) { $a[$i] } else { '<no line>' }
-                $y = if ($i -lt $b.Count) { $b[$i] } else { '<no line>' }
-                if ($x -cne $y) {
-                    Write-Host ("        line {0}" -f ($i + 1))
-                    Write-Host ("          want: " + ($x -replace "`t", '<TAB>'))
-                    Write-Host ("          got : " + ($y -replace "`t", '<TAB>'))
-                    $shown++
-                }
+        if ($r.suite -ne 'exec') {
+            if ((Read-Normalised $run.OutFile) -ceq (Read-Normalised $want)) {
+                $n = ((Read-Normalised $want) -split "`n").Count
+                Write-Host ("  ok    {0} [{1}]: {2} lines exact  [{3}]" -f $r.case, $r.suite, $n, $r.spec)
+            } else {
+                Write-Host ("  RED   {0} [{1}]: output differs from the hand-written expectation  [{2}]" -f $r.case, $r.suite, $r.spec)
+                Show-Diff $want $run.OutFile
+                $red++
             }
+            continue
+        }
+        # exec: the driver only emits a .tllbc; that artifact is what gets judged.
+        $paths = Get-ExecPaths $driver
+        $genAbs = Join-Path $Repo $paths.Out
+        if (Test-Path $genAbs) { Remove-Item -LiteralPath $genAbs -Force }
+        $drun = Invoke-Artifact $bc ($r.case + '_gen')
+        $driverSaid = Read-Normalised $drun.OutFile
+        if ($driverSaid) {
+            Write-Host ("  RED   {0}: the codegen driver printed diagnostics" -f $r.case)
+            $driverSaid -split "`n" | Select-Object -First 5 | ForEach-Object { Write-Host ("        " + $_) }
+            $red++
+            continue
+        }
+        if (-not (Test-Path $genAbs)) {
+            Write-Host ("  RED   {0}: driver wrote no bytecode at {1}" -f $r.case, $paths.Out)
+            $red++
+            continue
+        }
+        $erun = Invoke-Artifact $genAbs ($r.case + '_exec')
+        if ($erun.Exit -ne 0) {
+            Write-Host ("  RED   {0}: generated bytecode exited {1}" -f $r.case, $erun.Exit)
+            if ($erun.StdErr) { Write-Host ("        " + $erun.StdErr.Trim()) }
+            $red++
+            continue
+        }
+        if ((Read-Normalised $erun.OutFile) -ceq (Read-Normalised $want)) {
+            $n = ((Read-Normalised $want) -split "`n").Count
+            Write-Host ("  ok    {0} [{1}]: generated bytecode ran, {2} lines exact  [{3}]" -f $r.case, $r.suite, $n, $r.spec)
+        } else {
+            Write-Host ("  RED   {0} [{1}]: generated bytecode output differs  [{2}]" -f $r.case, $r.suite, $r.spec)
+            Show-Diff $want $erun.OutFile
             $red++
         }
     }
 } finally {
     Pop-Location
+}
+
+# ------------------------------------------------------ gate 4: ledger binding
+Write-Host '=== gate 4: G-204 binds 01_hello to the main expectation ==='
+$mainExpect = Join-Path $GenesisDir 'tests/expect/01_hello.stdout'
+$stgExpect = Join-Path $Expect 'exec/exec_hello.stdout'
+if (-not (Test-Path $mainExpect)) {
+    Write-Host '  RED   genesis/tests/expect/01_hello.stdout is missing'
+    $red++
+} elseif (-not (Test-Path $stgExpect)) {
+    Write-Host '  RED   stage1/expect/exec/exec_hello.stdout is missing'
+    $red++
+} else {
+    $a = Read-Normalised $mainExpect
+    $b = Read-Normalised $stgExpect
+    if ($a -ceq $b) {
+        Write-Host '  ok    exec_hello expectation equals the main 01_hello expectation'
+    } else {
+        Write-Host '  RED   exec_hello expectation drifted from the main 01_hello expectation'
+        Show-Diff $mainExpect $stgExpect
+        $red++
+    }
 }
 
 Write-Host ''

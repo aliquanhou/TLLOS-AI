@@ -1,0 +1,6 @@
+// stage1 driver: comparisons, unary operators, precedence (R-13, R-14, R-32).
+from "../codegen.tll" import compile_to_file
+
+fn main() -> int {
+    return compile_to_file("genesis/stage1/tests/exec_cmp_input.tll", ".build/stage1/exec_cmp.gen.tllbc")
+}

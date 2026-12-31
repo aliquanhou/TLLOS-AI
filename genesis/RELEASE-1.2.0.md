@@ -2,7 +2,7 @@
 
 > 本文件由 `genesis/release.ps1` 生成，**不要手改**；要改就重跑脚本。
 
-生成时间：2026-12-31 19:33:22 +08:00
+生成时间：2026-12-31 23:30:36 +08:00
 
 | 项 | 值 |
 |---|---|
@@ -10,7 +10,7 @@
 | 判据结论 | GREEN |
 | 规范条款 | 63 |
 | 正例 / 负例 | 34 / 13 |
-| 台账 | 52 DONE / 0 OPEN / 0 BLOCKED / 4 PLANNED |
+| 台账 | 53 DONE / 0 OPEN / 0 BLOCKED / 7 PLANNED |
 | seedc.c sha256 | 55EDB4F6EDBB4687FBDEE0667F1C11E613014256A4A7B3CDA414D9D7E2967F86 |
 | TLL0-SPEC.md sha256 | 43E240199FC08040D072E2F656350C51839108CF0313EBD6D322D82BAEE069D2 |
 | seedc.exe | 103005 bytes |
@@ -56,9 +56,12 @@
 
 ## 未进本版本的两项（有设计依据，不是遗忘）
 
-- **G-201**（PLANNED）stage1 自举不动点 — 等待：按 G-202 到 G-205 顺序推进 当前 G-202 词法器与 G-203 解析器已 DONE 下一步 G-204 代码生成（OPEN 态会被 release R4 拦下 故整体完成前保持 PLANNED）；依据：`genesis/LADDER.md §5`
-- **G-204**（PLANNED）stage1 代码生成（四片之一） — 等待：G-203 已 DONE 写 genesis/stage1/codegen.tll 按 §8 AST 生成 tllbc；依据：`genesis/STAGE1.md §3`
-- **G-205**（PLANNED）stage1 自吸收（四片之四） — 等待：G-204 完成后接自吸收链；依据：`genesis/STAGE1.md §1`
+- **G-201**（PLANNED）stage1 自举不动点 — 等待：按 G-202 到 G-205 顺序推进 当前 G-202 词法器与 G-203 解析器与 G-204 代码生成已 DONE 下一步 G-206 控制流（OPEN 态会被 release R4 拦下 故整体完成前保持 PLANNED）；依据：`genesis/LADDER.md §5`
+- **G-205**（PLANNED）stage1 自吸收（四片之四） — 等待：等 G-206 到 G-209 的 codegen 覆盖补齐后接自吸收链；依据：`genesis/STAGE1.md §1`
+- **G-206**（PLANNED）stage1 控制流与短路（codegen 增量片） — 等待：接 G-204 在 codegen.tll 加 19 20 跳转降低与控制流语句；依据：`genesis/STAGE1.md §9`
+- **G-207**（PLANNED）stage1 内置表与容器（codegen 增量片） — 等待：接 G-206 补 100000 加寄存器号的间接调用与 25 26 28 29；依据：`genesis/STAGE1.md §9`
+- **G-208**（PLANNED）stage1 多模块与全局分段（codegen 增量片） — 等待：接 G-207 按 seedc 的 __mod_N__ 命名与降序 CALL init 生成；依据：`genesis/STAGE1.md §9`
+- **G-209**（PLANNED）stage1 闭包与一等函数（codegen 增量片） — 等待：接 G-208 补 CLOSURE 与 upvalue 与 BOX_LOCAL；依据：`genesis/STAGE1.md §9`
 - **G-301**（PLANNED）TLL-2 类型检查可枚举 — 等待：待 G-201 完成后立项；依据：`genesis/LADDER.md §5`
 
 ## 怎么复验

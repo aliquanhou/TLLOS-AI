@@ -1,0 +1,564 @@
+// genesis/stage1/codegen.tll -- AST -> .tllbc code generator (ledger G-204).
+// Library module: no `main` (R-87). Emits the same JSON bytecode shape that
+// genesis/seedc.c writes and host/c/vm.c loads. Contract: STAGE1.md section 9.
+//
+// Slice scope (G-204): literals, locals, globals, functions with direct calls,
+// io.print/io.println, return, unary -/!, binary arithmetic and comparison.
+// Out of slice -- and reported as errors, never half-emitted: control flow with
+// short-circuit && / || (G-206), the builtin table (G-207), arrays/maps (G-207),
+// multi-module from/import (G-208), closures and first-class functions (G-209).
+
+from "./parser.tll" import parse
+
+// --------------------------------------------------------------- opcodes
+// Must equal the enum in genesis/seedc.c. Kept as integers here on purpose:
+// the numbers are the contract with host/c/vm.c, not names we may renumber.
+fn op_load_const() -> int { return 0 }
+fn op_load_var() -> int { return 1 }
+fn op_store_var() -> int { return 2 }
+fn op_call() -> int { return 21 }
+fn op_ret() -> int { return 22 }
+fn op_print() -> int { return 23 }
+fn op_println() -> int { return 24 }
+fn op_halt() -> int { return 32 }
+fn op_push() -> int { return 34 }
+fn op_concat() -> int { return 35 }
+fn op_load_global() -> int { return 40 }
+fn op_store_global() -> int { return 41 }
+
+fn binop(op) -> int {
+    if op == "+" { return 3 }
+    if op == "-" { return 4 }
+    if op == "*" { return 5 }
+    if op == "/" { return 6 }
+    if op == "%" { return 7 }
+    if op == "==" { return 9 }
+    if op == "!=" { return 10 }
+    if op == "<" { return 11 }
+    if op == ">" { return 12 }
+    if op == "<=" { return 13 }
+    if op == ">=" { return 14 }
+    return -1
+}
+
+fn unop(op) -> int {
+    if op == "!" { return 17 }
+    if op == "-" { return 18 }
+    return -1
+}
+
+// ------------------------------------------------------------------ state
+fn new_ctx() -> map {
+    return { err: 0, kvals: [], kkinds: [], fns: [], gnames: [], gcount: 0, mainIdx: 0 }
+}
+
+fn fail_cg(ctx, msg) -> int {
+    if ctx["err"] == 0 {
+        ctx["err"] = 1
+        io.println("codegen error: " + msg)
+    }
+    return 0
+}
+
+fn new_fn(name, params) -> map {
+    let f = { name: name, params: params, slots: [], nlocal: 0,
+              nextreg: 0, code: [], nparam: 0 }
+    f["nparam"] = arrays.length(params)
+    for p in params {
+        arrays.push(f["slots"], p)
+    }
+    return f
+}
+
+fn alloc_reg(f) -> int {
+    let r = f["nextreg"]
+    f["nextreg"] = r + 1
+    return r
+}
+
+fn add_slot(f, name) -> int {
+    let s = arrays.length(f["slots"])
+    arrays.push(f["slots"], name)
+    return s
+}
+
+fn find_slot(f, name) -> int {
+    let i = 0
+    let n = arrays.length(f["slots"])
+    while i < n {
+        if f["slots"][i] == name {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+fn find_global(ctx, name) -> int {
+    let i = 0
+    let n = arrays.length(ctx["gnames"])
+    while i < n {
+        if ctx["gnames"][i] == name {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+fn find_fn(ctx, name) -> int {
+    let i = 0
+    let n = arrays.length(ctx["fns"])
+    while i < n {
+        if ctx["fns"][i]["name"] == name {
+            return i
+        }
+        i = i + 1
+    }
+    return -1
+}
+
+fn const_int(ctx, text) -> int {
+    let i = 0
+    let n = arrays.length(ctx["kvals"])
+    while i < n {
+        if ctx["kkinds"][i] == "int" && ctx["kvals"][i] == text {
+            return i
+        }
+        i = i + 1
+    }
+    arrays.push(ctx["kvals"], text)
+    arrays.push(ctx["kkinds"], "int")
+    return arrays.length(ctx["kvals"]) - 1
+}
+
+fn const_str(ctx, text) -> int {
+    let i = 0
+    let n = arrays.length(ctx["kvals"])
+    while i < n {
+        if ctx["kkinds"][i] == "str" && ctx["kvals"][i] == text {
+            return i
+        }
+        i = i + 1
+    }
+    arrays.push(ctx["kvals"], text)
+    arrays.push(ctx["kkinds"], "str")
+    return arrays.length(ctx["kvals"]) - 1
+}
+
+// ------------------------------------------------------------- instruction
+fn ins0(f, op) -> int {
+    arrays.push(f["code"], { op: op, ops: [] })
+    return 0
+}
+
+fn ins1(f, op, a) -> int {
+    arrays.push(f["code"], { op: op, ops: [a] })
+    return 0
+}
+
+fn ins2(f, op, a, b) -> int {
+    arrays.push(f["code"], { op: op, ops: [a, b] })
+    return 0
+}
+
+fn ins3(f, op, a, b, c) -> int {
+    arrays.push(f["code"], { op: op, ops: [a, b, c] })
+    return 0
+}
+
+// --------------------------------------------------------------- exprs
+fn gen_expr(ctx, f, n) -> int {
+    let k = n["kind"]
+    if k == "int" {
+        let ci = const_int(ctx, n["text"])
+        let r = alloc_reg(f)
+        ins2(f, op_load_const(), r, ci)
+        return r
+    }
+    if k == "str" {
+        let cs = const_str(ctx, n["text"])
+        let rs = alloc_reg(f)
+        ins2(f, op_load_const(), rs, cs)
+        return rs
+    }
+    if k == "var" {
+        let rv = alloc_reg(f)
+        let s = find_slot(f, n["name"])
+        if s >= 0 {
+            ins2(f, op_load_var(), rv, s)
+            return rv
+        }
+        let g = find_global(ctx, n["name"])
+        if g >= 0 {
+            ins2(f, op_load_global(), rv, g)
+            return rv
+        }
+        fail_cg(ctx, "unknown name \"" + n["name"] + "\"")
+        return rv
+    }
+    if k == "binary" {
+        let op = n["op"]
+        if op == "&&" || op == "||" {
+            fail_cg(ctx, "\"" + op + "\" short-circuit is not in this slice (G-206)")
+            return alloc_reg(f)
+        }
+        let kids = n["kids"]
+        let l = gen_expr(ctx, f, kids[0])
+        let rr = gen_expr(ctx, f, kids[1])
+        let dst = alloc_reg(f)
+        if op == "+" && (kids[0]["kind"] == "str" || kids[1]["kind"] == "str") {
+            ins3(f, op_concat(), dst, l, rr)
+            return dst
+        }
+        let code = binop(op)
+        if code < 0 {
+            fail_cg(ctx, "operator \"" + op + "\" is not in this slice")
+            return dst
+        }
+        ins3(f, code, dst, l, rr)
+        return dst
+    }
+    if k == "unary" {
+        let uop = unop(n["op"])
+        if uop < 0 {
+            fail_cg(ctx, "unary operator \"" + n["op"] + "\" is not in this slice")
+            return alloc_reg(f)
+        }
+        let v = gen_expr(ctx, f, n["kids"][0])
+        let ud = alloc_reg(f)
+        ins2(f, uop, ud, v)
+        return ud
+    }
+    if k == "call" {
+        let args = n["kids"]
+        let argc = arrays.length(args)
+        let i = 0
+        while i < argc {
+            let ar = gen_expr(ctx, f, args[i])
+            ins1(f, op_push(), ar)
+            i = i + 1
+        }
+        let dstc = alloc_reg(f)
+        let fi = find_fn(ctx, n["name"])
+        if fi < 0 {
+            fail_cg(ctx, "unknown function \"" + n["name"] + "\"")
+            return dstc
+        }
+        ins3(f, op_call(), dstc, fi, argc)
+        return dstc
+    }
+    if k == "builtin" {
+        let bn = n["bmod"] + "." + n["bfn"]
+        let bargs = n["kids"]
+        if n["bmod"] == "io" && (n["bfn"] == "print" || n["bfn"] == "println") && arrays.length(bargs) == 1 {
+            let v = gen_expr(ctx, f, bargs[0])
+            if n["bfn"] == "println" {
+                ins1(f, op_println(), v)
+            } else {
+                ins1(f, op_print(), v)
+            }
+            return v
+        }
+        fail_cg(ctx, "builtin \"" + bn + "\" is not in this slice (G-207)")
+        return alloc_reg(f)
+    }
+    fail_cg(ctx, "expression \"" + k + "\" is not in this slice")
+    return alloc_reg(f)
+}
+
+// --------------------------------------------------------------- statements
+fn gen_stmt(ctx, f, n) -> int {
+    let k = n["kind"]
+    if k == "let" {
+        let kids = n["kids"]
+        let v = alloc_reg(f)
+        if arrays.length(kids) > 0 {
+            v = gen_expr(ctx, f, kids[0])
+        }
+        let s = add_slot(f, n["name"])
+        ins2(f, op_store_var(), s, v)
+        return 0
+    }
+    if k == "assign" {
+        let v = gen_expr(ctx, f, n["kids"][0])
+        let s = find_slot(f, n["name"])
+        if s >= 0 {
+            ins2(f, op_store_var(), s, v)
+            return 0
+        }
+        let g = find_global(ctx, n["name"])
+        if g >= 0 {
+            ins2(f, op_store_global(), g, v)
+            return 0
+        }
+        fail_cg(ctx, "assignment to unknown name \"" + n["name"] + "\"")
+        return 0
+    }
+    if k == "return" {
+        let v = gen_expr(ctx, f, n["kids"][0])
+        ins1(f, op_ret(), v)
+        return 0
+    }
+    fail_cg(ctx, "statement \"" + k + "\" is not in this slice")
+    return 0
+}
+
+// A statement-position expression stays the expression node itself: the parser
+// does not wrap it, so these kinds are routed to gen_expr and their value is
+// simply discarded.
+fn is_expr_kind(k) -> int {
+    if k == "int" || k == "str" || k == "var" || k == "binary" || k == "unary" || k == "call" || k == "builtin" {
+        return 1
+    }
+    return 0
+}
+
+fn gen_stmt_dispatch(ctx, f, n) -> int {
+    if is_expr_kind(n["kind"]) == 1 {
+        gen_expr(ctx, f, n)
+        return 0
+    }
+    return gen_stmt(ctx, f, n)
+}
+
+fn finish_fn(f) -> int {
+    let m = arrays.length(f["slots"])
+    if f["nextreg"] > m {
+        m = f["nextreg"]
+    }
+    if m < 1 {
+        m = 1
+    }
+    f["nlocal"] = m
+    return 0
+}
+
+fn ends_with_ret(f) -> int {
+    let code = f["code"]
+    let n = arrays.length(code)
+    if n == 0 {
+        return 0
+    }
+    if code[n - 1]["op"] == op_ret() {
+        return 1
+    }
+    return 0
+}
+
+// -------------------------------------------------------------------- gen
+fn gen(ast) -> map {
+    let ctx = new_ctx()
+    if ast["name"] == "failed" {
+        fail_cg(ctx, "cannot generate code from a failed parse")
+        return ctx
+    }
+    let kids = ast["kids"]
+    let total = arrays.length(kids)
+
+    // pass 1: globals, in source order
+    let i = 0
+    while i < total {
+        if kids[i]["kind"] == "global" {
+            if find_global(ctx, kids[i]["name"]) >= 0 {
+                fail_cg(ctx, "duplicate global \"" + kids[i]["name"] + "\"")
+            } else {
+                arrays.push(ctx["gnames"], kids[i]["name"])
+                ctx["gcount"] = ctx["gcount"] + 1
+            }
+        }
+        i = i + 1
+    }
+
+    // pass 2: user functions, registered before any body so calls can go forward
+    i = 0
+    while i < total {
+        if kids[i]["kind"] == "fn" {
+            if find_fn(ctx, kids[i]["name"]) >= 0 {
+                fail_cg(ctx, "duplicate function \"" + kids[i]["name"] + "\"")
+            } else {
+                arrays.push(ctx["fns"], new_fn(kids[i]["name"], kids[i]["params"]))
+            }
+        }
+        i = i + 1
+    }
+
+    // module 0 init thunk, then the entry wrapper named __mod_0__main
+    let init_idx = arrays.length(ctx["fns"])
+    arrays.push(ctx["fns"], new_fn("__mod_0__init", []))
+    let entry_idx = arrays.length(ctx["fns"])
+    arrays.push(ctx["fns"], new_fn("__mod_0__main", []))
+    ctx["mainIdx"] = entry_idx
+
+    if find_fn(ctx, "main") < 0 {
+        fail_cg(ctx, "program has no \"main\" function (R-88)")
+        return ctx
+    }
+
+    // pass 3: bodies
+    i = 0
+    while i < total {
+        if kids[i]["kind"] == "fn" {
+            let fi = find_fn(ctx, kids[i]["name"])
+            if fi >= 0 {
+                let f = ctx["fns"][fi]
+                gen_block_body(ctx, f, kids[i])
+            }
+        }
+        i = i + 1
+    }
+
+    // pass 4: global initialisers run inside the init thunk, in source order
+    let fi2 = ctx["fns"][init_idx]
+    i = 0
+    while i < total {
+        if kids[i]["kind"] == "global" {
+            let g = find_global(ctx, kids[i]["name"])
+            let v = alloc_reg(fi2)
+            if arrays.length(kids[i]["kids"]) > 0 {
+                v = gen_expr(ctx, fi2, kids[i]["kids"][0])
+            }
+            ins2(fi2, op_store_global(), g, v)
+        }
+        i = i + 1
+    }
+    finish_fn(fi2)
+
+    // entry wrapper: CALL init into reg 0, CALL main into reg 0, HALT.
+    // Reg 0 is what OP_HALT copies into the process exit code.
+    let fe = ctx["fns"][entry_idx]
+    ins3(fe, op_call(), 0, init_idx, 0)
+    ins3(fe, op_call(), 0, find_fn(ctx, "main"), 0)
+    ins0(fe, op_halt())
+    finish_fn(fe)
+    return ctx
+}
+
+fn gen_block_body(ctx, f, fnode) -> int {
+    let body = fnode["kids"]
+    if arrays.length(body) > 0 {
+        let b = body[0]
+        let stmts = b["kids"]
+        let i = 0
+        let n = arrays.length(stmts)
+        while i < n {
+            gen_stmt_dispatch(ctx, f, stmts[i])
+            i = i + 1
+        }
+    }
+    if ends_with_ret(f) == 0 {
+        ins1(f, op_ret(), alloc_reg(f))
+    }
+    finish_fn(f)
+    return 0
+}
+
+// ------------------------------------------------------------------ emit
+fn json_esc(s) -> string {
+    let out = ""
+    let n = strings.length(s)
+    let i = 0
+    while i < n {
+        let c = strings.charAt(s, i)
+        if c == "\"" {
+            out = out + "\\\""
+        } else if c == "\\" {
+            out = out + "\\\\"
+        } else if c == "\t" {
+            out = out + "\\t"
+        } else {
+            out = out + c
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn emit_ops(ops) -> string {
+    let s = ""
+    let i = 0
+    let n = arrays.length(ops)
+    while i < n {
+        if i > 0 {
+            s = s + ","
+        }
+        s = s + convert.toString(ops[i])
+        i = i + 1
+    }
+    return s
+}
+
+fn emit_fn(f) -> string {
+    let s = "{\"name\":\"" + json_esc(f["name"]) + "\""
+    s = s + ",\"paramCount\":" + convert.toString(f["nparam"])
+    s = s + ",\"localCount\":" + convert.toString(f["nlocal"])
+    s = s + ",\"instructions\":["
+    let code = f["code"]
+    let i = 0
+    let n = arrays.length(code)
+    while i < n {
+        if i > 0 {
+            s = s + ","
+        }
+        s = s + "{\"op\":" + convert.toString(code[i]["op"])
+        s = s + ",\"operands\":[" + emit_ops(code[i]["ops"]) + "]}"
+        i = i + 1
+    }
+    s = s + "]}"
+    return s
+}
+
+fn emit(ctx) -> string {
+    let s = "{\"bytecodeVersion\":\"1.2\""
+    s = s + ",\"globalCount\":" + convert.toString(ctx["gcount"])
+    s = s + ",\"mainFunctionIndex\":" + convert.toString(ctx["mainIdx"])
+    s = s + ",\"constants\":["
+    let kv = ctx["kvals"]
+    let kk = ctx["kkinds"]
+    let i = 0
+    let n = arrays.length(kv)
+    while i < n {
+        if i > 0 {
+            s = s + ","
+        }
+        if kk[i] == "int" {
+            s = s + kv[i]
+        } else {
+            s = s + "\"" + json_esc(kv[i]) + "\""
+        }
+        i = i + 1
+    }
+    s = s + "],\"functions\":["
+    let j = 0
+    let m = arrays.length(ctx["fns"])
+    while j < m {
+        if j > 0 {
+            s = s + ","
+        }
+        s = s + emit_fn(ctx["fns"][j])
+        j = j + 1
+    }
+    s = s + "]}"
+    return s
+}
+
+// ------------------------------------------------------------------ entry
+fn compile_text(src) -> string {
+    let ast = parse(src)
+    let ctx = gen(ast)
+    if ctx["err"] == 1 {
+        return ""
+    }
+    return emit(ctx)
+}
+
+fn compile_to_file(src_path, out_path) -> int {
+    let src = fs.readFile(src_path)
+    let ast = parse(src)
+    let ctx = gen(ast)
+    if ctx["err"] == 1 {
+        return 1
+    }
+    fs.writeFile(out_path, emit(ctx))
+    return 0
+}

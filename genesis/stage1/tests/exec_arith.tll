@@ -1,0 +1,6 @@
+// stage1 driver: arithmetic, locals, a two-parameter function, a global, strings.
+from "../codegen.tll" import compile_to_file
+
+fn main() -> int {
+    return compile_to_file("genesis/stage1/tests/exec_arith_input.tll", ".build/stage1/exec_arith.gen.tllbc")
+}

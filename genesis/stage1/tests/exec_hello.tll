@@ -1,0 +1,7 @@
+// stage1 driver: compile genesis/tests/01_hello.tll through stage1 codegen (G-204).
+// The gate runs the produced .tllbc on tllvm and compares stdout byte for byte.
+from "../codegen.tll" import compile_to_file
+
+fn main() -> int {
+    return compile_to_file("genesis/tests/01_hello.tll", ".build/stage1/exec_hello.gen.tllbc")
+}

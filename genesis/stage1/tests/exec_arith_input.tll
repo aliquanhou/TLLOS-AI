@@ -1,0 +1,18 @@
+let base = 10
+
+fn add(a, b) -> int {
+    return a + b
+}
+
+fn main() -> int {
+    let x = 3
+    let y = 4
+    io.println(add(x, y) * base)
+    io.println(add(1, 2) + 5 * 5)
+    io.println("sum=" + "ok")
+    let t = 40 - 26
+    io.println(t)
+    io.println(100 % 7)
+    io.println(-x + 10)
+    return 0
+}
