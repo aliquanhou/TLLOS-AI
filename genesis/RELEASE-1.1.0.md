@@ -2,17 +2,17 @@
 
 > 本文件由 `genesis/release.ps1` 生成，**不要手改**；要改就重跑脚本。
 
-生成时间：2026-12-31 13:17:43 +08:00
+生成时间：2026-12-31 13:35:12 +08:00
 
 | 项 | 值 |
 |---|---|
 | 版本 | 1.1.0 |
 | 判据结论 | GREEN |
 | 规范条款 | 57 |
-| 正例 / 负例 | 26 / 11 |
+| 正例 / 负例 | 27 / 12 |
 | 台账 | 49 DONE / 0 OPEN / 0 BLOCKED / 3 PLANNED |
 | seedc.c sha256 | 61EA66642D673425B7BA60DDF36280C96CDBDCC218CC079F0FBD7531C9AB0CBF |
-| TLL0-SPEC.md sha256 | C68CF13BDEEDC4D0DC2CB9369CA0DBCC2342BB6CD508CB98EF91A299762FDB87 |
+| TLL0-SPEC.md sha256 | 3A546117FF14046F4713A14D74E5AA50960679062193A3C53F3F86F4E3AF328D |
 | seedc.exe | 95783 bytes |
 
 ## 逐例字节码哈希（两跑一致）
@@ -45,6 +45,7 @@
 | 24_modules_shared_dep | 2F79C5FEBDA54BDC | yes |
 | 25_modules_init_once | DCAE41068ABF366C | yes |
 | 26_modules_own_calls | E05E9641768D46FD | yes |
+| 27_modules_path_spelling | 2161AE0CA70C43F8 | yes |
 
 ## 未进本版本的两项（有设计依据，不是遗忘）
 

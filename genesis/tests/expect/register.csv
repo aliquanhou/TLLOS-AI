@@ -25,3 +25,4 @@ case,spec,exit
 24_modules_shared_dep,R-80 R-82,0
 25_modules_init_once,R-81 R-85,0
 26_modules_own_calls,R-82,0
+27_modules_path_spelling,R-81,0

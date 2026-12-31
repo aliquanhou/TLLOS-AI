@@ -1,6 +1,6 @@
 # TLL 语言规范（本仓库权威）
 
-> 版本 1.1.0 · 条款 57 条 · 用例 26 正 / 11 负
+> 版本 1.1.0 · 条款 57 条 · 用例 27 正 / 12 负
 
 **这份文件是判据。** 本仓库的通过与否，只由「本规范条款 + 手写期望输出」决定。
 
@@ -79,8 +79,8 @@ TLL 是刻意做小的子集。**子集之外的语法必须被拒绝**，不是
 | R-71 | `||` 从左到右求值，左操作数为真时**不再求值**右操作数；结果恒为 `bool` | 第二个 `if` 之后 `calls` 仍为 0 | 19_logic |
 | R-72 | 块（`{}`、`if` 分支、`while`/`for` 体）拥有自己声明的局部：块内 `let x` 遮蔽外层 `x`，`}` 之后外层 `x` 重新可见；块内声明在块外不可见 | 20_scope 打印 2 后打印 1；负例 block_scope_leak 被拒 | 20_scope / negative/block_scope_leak |
 | R-80 | 模块编号：入口文件是模块 0，依赖按深度优先**首次遇到**的顺序编号 1..N；编号只由 import 关系决定，与文件名、目录枚举顺序无关。依赖模块的顶层名字在链接后带 `__mod_<n>__` 前缀，入口模块保持原名 | 三个模块各有一个 `render`，各自调用到自己那份（21、26） | 21_modules_namespaces 26_modules_own_calls |
-| R-81 | 路径与身份：`from` 只接受相对路径（`./`、`../`）；无 `.tll` 后缀自动补；路径按"统一分隔符、消 `.`、逐段消 `..`"做**文本**规范化，键做大小写折叠。规范化后同一文件只算一个模块，只编译一次、只初始化一次 | 同一个第三方模块被两个模块 import，两次调用看到同一个计数器 1→2（25） | 25_modules_init_once 22_modules_chain |
-| R-82 | 可见性：一个模块只看得见自己声明的名字和 `from ... import` 列进来的名字；未导入的名字不可见。导入的名字必须真实存在于目标模块，否则编译错误；同一名字导入两次也是编译错误 | 依赖模块内部调用自己的 `render`，不被入口同名函数劫持（26）；负例 import_unknown_name 被拒 | 21_modules_namespaces 24_modules_shared_dep 26_modules_own_calls / negative/import_unknown_name |
+| R-81 | 路径与身份：`from` 只接受相对路径（`./`、`../`）；无 `.tll` 后缀自动补；路径按"统一分隔符、消 `.`、逐段消 `..`"做**文本**规范化，键做大小写折叠。规范化后同一文件只算一个模块，只编译一次、只初始化一次 | 同一个第三方模块被两个模块 import，两次调用看到同一个计数器 1→2（25）；同一文件的两种写法（`.`/`..`）只算一个模块，`bump()` 改的就是 `count` 读的那份全局（27） | 25_modules_init_once 22_modules_chain 27_modules_path_spelling |
+| R-82 | 可见性：一个模块只看得见自己声明的名字和 `from ... import` 列进来的名字；未导入的名字不可见。导入的名字必须真实存在于目标模块，否则编译错误；同一名字导入两次也是编译错误 | 依赖模块内部调用自己的 `render`，不被入口同名函数劫持（26）；负例 import_unknown_name 与 import_dup_name 被拒 | 21_modules_namespaces 24_modules_shared_dep 26_modules_own_calls / negative/import_unknown_name negative/import_dup_name |
 | R-83 | 缺失模块：`from` 指向的文件不存在时编译失败，错误信息带**导入语句所在的文件与行号**，不生成字节码 | 负例 import_missing 被拒 | negative/import_missing |
 | R-84 | 环依赖：深度优先遍历遇到仍在栈上的模块即编译错误，错误链列出各模块路径；**不允许**静默跳过 | 负例 import_cycle 被拒 | negative/import_cycle |
 | R-85 | 全局分段：`globalCount` 是程序级单表；每个模块的顶层 `let` 占一段连续下标，段按模块编号升序、段内按声明顺序。跨模块读全局只能经 import | 两个导入方共享同一全局（25）；入口的 `let` 能读到被导入模块的全局（23） | 23_modules_init_order 25_modules_init_once |

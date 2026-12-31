@@ -10,3 +10,4 @@ block_scope_leak,R-72
 import_cycle,R-84
 import_unknown_name,R-82
 import_main_in_dep,R-87
+import_dup_name,R-82

@@ -64,7 +64,7 @@
 
 ---
 
-## 判据（先写这 10 条，再写码：6 正 / 4 负）
+## 判据（先写这 10 条，再写码：6 正 / 4 负；落地时又补了 1 正 1 负，共 7 正 / 5 负）
 
 正例 6 条（每条一个用例目录，含 `.tll` 源与手写 `.stdout` 期望）：
 
@@ -76,6 +76,7 @@
 | 4 | 被 import 的模块内部再 import 第三方 | 第三方被编进来且只编一次 |
 | 5 | 同一模块被两处 import | 初始化代码只执行一次 |
 | 6 | 模块内函数调用本模块其它函数 | 解析到 `__mod_K__` 自己的名字，不误连到入口模块的同名函数 |
+| 7 | 同一文件的两种写法（`./x.tll` 与 `././x.tll`，落地时补） | 规范化后算一个模块：`bump()` 改的就是 `count` 读的那份全局，输出 1 |
 
 负例 4 条（必须**拒绝编译**且报错文本可匹配）：
 
@@ -85,6 +86,7 @@
 | 2 | 循环 import（A → B → A） | 环错误，带文件名 |
 | 3 | import 了模块里不存在的名字 | 未定义名字错误 |
 | 4 | 非入口模块定义 `main` | `'main' is only allowed in the entry module` |
+| 5 | 同一名字导入两次（落地时补） | `name … is imported twice` |
 
 ## 明确不做（v1.1 边界）
 
@@ -120,6 +122,6 @@
 | `resolve_fn` / `resolve_global` | 先本模块、再已导入的名字；跨模块改写为 `__mod_<n>__<name>` |
 | `create_thunks` / `finish_entry_wrapper` | 每模块一个 init thunk；入口 thunk 按编号降序 `CALL` init，再 `CALL main`、`HALT` |
 
-用例落点：正例 `genesis/tests/21..26_*.tll`，模块夹具 `genesis/tests/modules/`，负例 `genesis/tests/negative/import_{missing,cycle,unknown_name,main_in_dep}.tll`。
+用例落点：正例 `genesis/tests/21..27_*.tll`，模块夹具 `genesis/tests/modules/`，负例 `genesis/tests/negative/import_{missing,cycle,unknown_name,main_in_dep,dup_name}.tll`。
 
 **一个必须记住的坑**：负例在 `tests/negative/` 子目录里，`from "./modules/x.tll"` 会解析到 `tests/negative/modules/x.tll`——文件不存在，于是**四个 import 负例全都"因为找不到文件"而被拒**，看上去绿、实际一条条款都没考到。正确写法是 `from "../modules/x.tll"`，并且逐个核对报错文本命中各自条款（R-83 缺文件 / R-84 环 / R-82 无此名 / R-87 依赖定义 main）。

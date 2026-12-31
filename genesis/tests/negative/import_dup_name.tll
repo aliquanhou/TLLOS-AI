@@ -1,0 +1,8 @@
+// import_dup_name: the same name may not be imported twice into one module,
+// even when both import statements point at the same file (R-82).
+from "../modules/twice.tll" import twice
+from "../modules/twice.tll" import twice
+
+fn main() -> int {
+    return twice(3)
+}

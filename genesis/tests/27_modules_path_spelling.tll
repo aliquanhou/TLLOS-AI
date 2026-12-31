@@ -1,0 +1,12 @@
+// 27: one file, two spellings, one module. `counter.tll` and `./counter.tll`
+// normalise to the same key, so bump() writes the single global that `count`
+// names - if the file were loaded twice there would be two counters and this
+// would print 0 (R-81).
+from "./modules/counter.tll" import bump
+from "./modules/./counter.tll" import count
+
+fn main() -> int {
+    bump()
+    io.println(count)
+    return 0
+}

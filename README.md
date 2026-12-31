@@ -33,7 +33,7 @@ application logic are TLL.
 | Project generator | works | `tools/tll.ps1 new`, `templates list`, `templates info`, `templates verify` |
 | CI on a clean checkout | green on all three platforms | `templates` passes on `windows-latest`, `ubuntu-latest` and `macos-latest` |
 | Linux / macOS | **verified** | same two-stage bootstrap and 5/5 template verification as Windows, on GitHub-hosted runners |
-| TLL-1 genesis (C seed) | v1.1.0 clean | `genesis/release.ps1` GREEN: 57 clauses / 26 positive + 11 negative cases, R1..R4; modules and `from … import …` included; see [genesis/HANDOFF.md](genesis/HANDOFF.md) |
+| TLL-1 genesis (C seed) | v1.1.0 clean | `genesis/release.ps1` GREEN: 57 clauses / 27 positive + 12 negative cases, R1..R4; modules and `from … import …` included; see [genesis/HANDOFF.md](genesis/HANDOFF.md) |
 
 The full per-capability ledger is
 [docs/templates/STATUS.md](docs/templates/STATUS.md). Read it before trusting any
