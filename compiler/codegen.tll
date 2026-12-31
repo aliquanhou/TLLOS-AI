@@ -2422,6 +2422,20 @@ fn cg_getBuiltinIndex(modName: string, fnName: string) -> int {
         if fnName == "fill" { return 70 }
         if fnName == "range" { return 71 }
     }
+    if modName == "bytes" {
+        // BYTES-TYPE-SPEC-1 §2/§3/§4/§6: no literal form, so these ten are the
+        // only way to obtain or inspect a bytes value.
+        if fnName == "fromString" { return 226 }
+        if fnName == "toText" { return 227 }
+        if fnName == "isText" { return 228 }
+        if fnName == "fromHex" { return 229 }
+        if fnName == "toHex" { return 230 }
+        if fnName == "length" { return 231 }
+        if fnName == "get" { return 232 }
+        if fnName == "slice" { return 233 }
+        if fnName == "concat" { return 234 }
+        if fnName == "fromFile" { return 235 }
+    }
     if modName == "convert" {
         if fnName == "toInt" { return 72 }
         if fnName == "toFloat" { return 73 }

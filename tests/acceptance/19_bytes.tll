@@ -1,0 +1,90 @@
+// Acceptance Test 1.19: the bytes value type (BYTES-TYPE-SPEC-1 §11).
+// Every line below is one row of the §11 table. The comparison against
+// 19_bytes.expected.txt is the only accepted proof - "looks right" is not a
+// proof, and a missing row makes the file compare fail.
+fn show(label: string, v: int) -> void {
+    io.println(label + "=" + convert.toString(v))
+}
+
+fn main() -> void {
+    // §1.2 length is a byte count, not a strlen: 0x00 must not terminate it.
+    let nuls = bytes.fromHex("00ff00")
+    show("len_nul_inside", bytes.length(nuls))
+
+    // §2.1 fromString copies: the source string cannot be mutated in TLL, so the
+    // observable form is that the bytes keep the value they were built from even
+    // after the only live reference to the source is reassigned.
+    let src = "abc"
+    let copied = bytes.fromString(src)
+    src = "zzz"
+    io.println("copy_after_reassign=" + bytes.toText(copied))
+
+    // §2.2 failure is a zero-length value, never null and never a throw.
+    show("bad_odd_hex_len", bytes.length(bytes.fromHex("abc")))
+    show("bad_non_hex_len", bytes.length(bytes.fromHex("zz")))
+    show("missing_file_len", bytes.length(bytes.fromFile("no_such_file_hopefully.bin")))
+    io.println("bad_result_is_bytes=" + convert.toString(bytes.isText(bytes.fromHex("abc"))))
+
+    // §3.1 length of a non-bytes value is 0, not an error.
+    show("len_of_string", bytes.length("abc"))
+
+    // §3.2 get uses -1 for out of range, because 0 is a legal byte value.
+    show("get_first_of_00ff", bytes.get(bytes.fromHex("00ff"), 0))
+    show("get_second_of_00ff", bytes.get(bytes.fromHex("00ff"), 1))
+    show("get_oob_high", bytes.get(bytes.fromHex("00ff"), 2))
+    show("get_oob_negative", bytes.get(bytes.fromHex("00ff"), -1))
+
+    // §3.3 text means "no NUL anywhere", not "valid UTF-8".
+    io.println("isText_nul=" + convert.toString(bytes.isText(bytes.fromHex("00"))))
+    io.println("isText_plain=" + convert.toString(bytes.isText(bytes.fromString("a"))))
+
+    // §4 slice clamps both the start and the count instead of failing.
+    let hex6 = bytes.fromHex("001122334455")
+    show("slice_normal_len", bytes.length(bytes.slice(hex6, 1, 2)))
+    show("slice_normal_mid", bytes.get(bytes.slice(hex6, 1, 2), 0))
+    show("slice_start_past_end_len", bytes.length(bytes.slice(hex6, 99, 2)))
+    show("slice_count_past_end_len", bytes.length(bytes.slice(hex6, 4, 99)))
+    show("slice_negative_count_len", bytes.length(bytes.slice(hex6, 2, -5)))
+    show("slice_negative_start_len", bytes.length(bytes.slice(hex6, -3, 2)))
+
+    // §5.1 equality is byte identity against bytes, never against a string.
+    let sameA = bytes.fromString("same")
+    let sameB = bytes.fromString("same")
+    io.println("bytes_eq_bytes=" + convert.toString(sameA == sameB))
+    io.println("bytes_ne_bytes=" + convert.toString(sameA == bytes.fromString("diff")))
+    io.println("bytes_ne_string=" + convert.toString(sameA == "same"))
+
+    // §5.2 a zero-length bytes is falsy; a one-byte one is truthy - including 0x00,
+    // because truth is decided by length, not by content.
+    let emptyBytes = bytes.fromHex("")
+    let zeroByte = bytes.fromHex("00")
+    if emptyBytes {
+        io.println("empty_truthy_bad")
+    } else {
+        io.println("empty_falsy_ok")
+    }
+    if zeroByte {
+        io.println("zero_byte_truthy_ok")
+    } else {
+        io.println("zero_byte_falsy_bad")
+    }
+
+    // §6.2 toText refuses to truncate at a NUL, and isText is the guard that says so.
+    let withNul = bytes.fromHex("410042")
+    io.println("toText_with_nul_len=" + convert.toString(strings.length(bytes.toText(withNul))))
+    io.println("toText_with_nul_isText=" + convert.toString(bytes.isText(withNul)))
+    io.println("toText_plain=" + bytes.toText(bytes.fromString("hello")))
+
+    // §6.3 hex is the lossless way across, NUL and 0xff included.
+    io.println("hex_roundtrip=" + bytes.toHex(bytes.fromHex(bytes.toHex(withNul))))
+    io.println("hex_roundtrip_ff=" + bytes.toHex(bytes.fromHex("00ff")))
+
+    // §6.4 JSON has no byte type: null is the honest answer, not a hex string
+    // that a reader downstream would take for text.
+    let holder: map = { b: bytes.fromHex("00ff") }
+    io.println("json_bytes=" + json.stringify(holder))
+
+    // §7 printing never dumps binary at a terminal.
+    io.println(bytes.fromHex("001122"))
+    io.println("concat_len=" + convert.toString(bytes.length(bytes.concat(withNul, withNul))))
+}

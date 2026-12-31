@@ -108,6 +108,39 @@ TLLValue tll_builtin(int idx) {
     return v;
 }
 
+/* === bytes (BYTES-TYPE-SPEC-1) ===
+ * A bytes value owns one flat buffer with an explicit length. Nothing here ever
+ * appends a NUL: length is the only terminator, and adding a terminator would
+ * invite a strlen on binary data - the exact defect the type exists to remove.
+ */
+static TLLBytes *alloc_bytes(int len) {
+    TLLBytes *b = (TLLBytes*)calloc(1, sizeof(TLLBytes));
+    if (!b) return NULL;
+    b->length = len < 0 ? 0 : len;
+    b->capacity = b->length;
+    b->data = b->length > 0 ? (unsigned char*)calloc((size_t)b->length, 1) : NULL;
+    if (b->length > 0 && !b->data) { free(b); return NULL; }
+    b->refCount = 1;
+    return b;
+}
+
+TLLValue tll_bytes_n(const unsigned char *data, int len) {
+    TLLValue v;
+    v.type = TLL_BYTES;
+    v.as.bytes = alloc_bytes(len);
+    if (!v.as.bytes) { v.type = TLL_NULL; v.as.integer = 0; return v; }
+    if (len > 0 && data) memcpy(v.as.bytes->data, data, (size_t)len);
+    return v;
+}
+
+TLLValue tll_bytes_empty(void) {
+    TLLValue v;
+    v.type = TLL_BYTES;
+    v.as.bytes = alloc_bytes(0);
+    if (!v.as.bytes) { v.type = TLL_NULL; v.as.integer = 0; }
+    return v;
+}
+
 /* === Map internal: hash & rehash === */
 
 static unsigned int hash_string(const char *s) {
@@ -211,6 +244,7 @@ int tll_truthy(TLLValue v) {
         case TLL_STRING: return strlen(v.as.string) > 0;
         case TLL_ARRAY: return v.as.array->length > 0;
         case TLL_MAP: return v.as.map->size > 0;
+        case TLL_BYTES: return v.as.bytes->length > 0;   /* §5.2 */
         default: return 1;
     }
 }
@@ -234,6 +268,11 @@ int tll_equals(TLLValue a, TLLValue b) {
         case TLL_STRING: return strcmp(a.as.string, b.as.string) == 0;
         case TLL_FUNCTION: return a.as.func.fnIdx == b.as.func.fnIdx && a.as.func.env == b.as.func.env;
         case TLL_BUILTIN: return a.as.builtin.idx == b.as.builtin.idx;
+        case TLL_BYTES: {  /* §5.1: same length, byte for byte; never against a string */
+            if (a.as.bytes->length != b.as.bytes->length) return 0;
+            if (a.as.bytes->length == 0) return 1;
+            return memcmp(a.as.bytes->data, b.as.bytes->data, (size_t)a.as.bytes->length) == 0;
+        }
         default: return 0; /* array/map: reference equality not supported, return false */
     }
 }
@@ -326,6 +365,11 @@ static char *tll_to_string_depth(TLLValue v, int depth) {
             snprintf(buf, sizeof(buf), "[function:%d]", v.as.func.fnIdx);
             return strdup(buf);
         }
+        case TLL_BYTES: {  /* §7: never dump binary to a terminal */
+            char buf[32];
+            snprintf(buf, sizeof(buf), "<bytes %d>", v.as.bytes->length);
+            return strdup(buf);
+        }
         default: return strdup("?");
     }
 }
@@ -411,6 +455,9 @@ char *tll_to_json(TLLValue v) {
             return result;
         }
         case TLL_FUNCTION: return strdup("null");
+        /* §6.4: JSON has no byte type; null is the honest answer and toHex is the
+           documented way across. A hex string here would read as text downstream. */
+        case TLL_BYTES: return strdup("null");
         default: return strdup("null");
     }
 }
@@ -422,6 +469,7 @@ void tll_value_incref(TLLValue v) {
         case TLL_STRING: TLL_RC_INC(str_rc(v.as.string)); break;
         case TLL_ARRAY: TLL_RC_INC(&v.as.array->refCount); break;
         case TLL_MAP: TLL_RC_INC(&v.as.map->refCount); break;
+        case TLL_BYTES: TLL_RC_INC(&v.as.bytes->refCount); break;
         case TLL_FUNCTION: if (v.as.func.env) TLL_RC_INC(&v.as.func.env->refCount); break;
         default: break;
     }
@@ -435,8 +483,7 @@ void tll_value_free(TLLValue v) {
             break;
         }
         case TLL_ARRAY: {
-            if (TLL_RC_DEC(&v.as.array->refCount) == 0) {
-                for (int i = 0; i < v.as.array->length; i++)
+            if (TLL_RC_DEC(&v.as.array->refCount) == 0) {                for (int i = 0; i < v.as.array->length; i++)
                     tll_value_free(v.as.array->items[i]);
                 free(v.as.array->items);
                 free(v.as.array);
@@ -457,6 +504,13 @@ void tll_value_free(TLLValue v) {
                 }
                 free(v.as.map->buckets);
                 free(v.as.map);
+            }
+            break;
+        }
+        case TLL_BYTES: {
+            if (TLL_RC_DEC(&v.as.bytes->refCount) == 0) {
+                free(v.as.bytes->data);
+                free(v.as.bytes);
             }
             break;
         }
@@ -488,6 +542,7 @@ int tll_debug_refcount(TLLValue v) {
         case TLL_STRING: return *str_rc(v.as.string);
         case TLL_ARRAY: return v.as.array->refCount;
         case TLL_MAP: return v.as.map->refCount;
+        case TLL_BYTES: return v.as.bytes->refCount;
         case TLL_FUNCTION: return (v.as.func.env) ? v.as.func.env->refCount : 0;
         default: return -1; /* value types: no refcount */
     }

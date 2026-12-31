@@ -38,7 +38,7 @@ echo "Using compiler: $CC"
 #   runtime/value.c      - value creation, refcount, truthy, equals, Array/Map
 #   runtime/arithmetic.c - arithmetic and comparison operations
 #   runtime/io.c         - basic IO and runtime lifecycle
-TLL_C_SOURCES="main.c vm.c http_server.c ../../runtime/value.c ../../runtime/arithmetic.c ../../runtime/io.c json.c builtin.c ffi_builtin.c sqlite_builtin.c crypto_builtin.c password_builtin.c hmac_builtin.c http_client_builtin.c"
+TLL_C_SOURCES="main.c vm.c http_server.c ../../runtime/value.c ../../runtime/arithmetic.c ../../runtime/io.c json.c builtin.c ffi_builtin.c bytes_builtin.c sqlite_builtin.c crypto_builtin.c password_builtin.c hmac_builtin.c http_client_builtin.c"
 
 echo "[2/3] Building tllvm (with Shared Runtime Core)..."
 cd "$HOST_C"

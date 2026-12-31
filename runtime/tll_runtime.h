@@ -70,7 +70,11 @@ typedef enum {
     TLL_MAP,
     TLL_FUNCTION,  /* {__fn:true, fnIdx, env} */
     TLL_BUILTIN,   /* {__builtin:true, idx} */
-    TLL_UPVALUE    /* {value: TLLValue} */
+    TLL_UPVALUE,   /* {value: TLLValue} */
+    /* BYTES-TYPE-SPEC-1 §1: appended, never inserted. Old .tllbc files carry no
+       bytes constants, so the new tag only widens the enum tail; the union does
+       not grow because TLLBytes* is one pointer like every other heap member. */
+    TLL_BYTES      /* {data, length, capacity, refCount} */
 } TLLType;
 
 typedef struct TLLValue TLLValue;
@@ -79,6 +83,7 @@ typedef struct TLLMap TLLMap;
 typedef struct TLLMapEntry TLLMapEntry;
 typedef struct TLLClosureEnv TLLClosureEnv;
 typedef struct TLLUpvalue TLLUpvalue;
+typedef struct TLLBytes TLLBytes;
 
 /* === TLLValue (tagged union) ===
  * 与 host/c/tllvm.h 完全一致（Binary Compatible）
@@ -99,7 +104,19 @@ struct TLLValue {
         struct { int fnIdx; TLLClosureEnv *env; } func;
         struct { int idx; } builtin;
         TLLUpvalue *upvalue;
+        TLLBytes *bytes;
     } as;
+};
+
+/* === TLLBytes (BYTES-TYPE-SPEC-1 §1) ===
+ * A length-carrying byte buffer. `data` is NOT NUL-terminated and `length` is
+ * authoritative: reading it as a C string is a defect, not a shortcut.
+ */
+struct TLLBytes {
+    unsigned char *data;
+    int length;
+    int capacity;
+    int refCount;
 };
 
 /* === TLLArray ===
@@ -157,7 +174,13 @@ TLLValue tll_array(void);
 TLLValue tll_map(void);
 TLLValue tll_function(int fnIdx, TLLClosureEnv *env);
 TLLValue tll_builtin(int idx);
-
+/* bytes (BYTES-TYPE-SPEC-1 §2): every constructor copies its input. There is no
+   literal form in the language on purpose - a literal would blur the line
+   between text and bytes at the lexer, which is what this type exists to keep. */
+TLLValue tll_bytes_n(const unsigned char *data, int len);
+TLLValue tll_bytes_empty(void);
+/* §6.4: JSON has no byte type, so a bytes value serialises as null instead of
+   being disguised as a (hex) string. Use bytes.toHex when crossing JSON. */
 /* === Reference Counting === */
 void tll_value_incref(TLLValue v);
 void tll_value_free(TLLValue v);
