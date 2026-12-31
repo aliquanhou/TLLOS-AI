@@ -1,0 +1,40 @@
+# examples/deploy/systemd/tllweb.service — DEPLOY-SPEC-1 §5
+#
+# Install:
+#   useradd --system --home /var/lib/tllweb --shell /usr/sbin/nologin tllweb
+#   install -d -o tllweb -g tllweb /var/lib/tllweb/data /var/lib/tllweb/logs
+#   install -d -m 0750 /etc/tllweb          # holds tllweb.env
+#   install -m 0644 examples/deploy/systemd/tllweb.service /etc/systemd/system/tllweb.service
+#   systemctl daemon-reload && systemctl enable --now tllweb
+#
+# tllweb.env is NOT in this repository and must be mode 0600, owned by tllweb:
+#   TLL_APP_DATA=/var/lib/tllweb/data
+#   TLL_APP_SESSION_KEY=<64 hex chars, generated once, never rotated casually>
+#   TLL_HTTP_CONFIG=/etc/tllweb/tllweb.conf      (bind = 127.0.0.1:8080)
+
+[Unit]
+Description=TLLos web app (tllvm)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tllweb
+Group=tllweb
+WorkingDirectory=/opt/tllweb
+EnvironmentFile=-/etc/tllweb/tllweb.env
+ExecStart=/opt/tllweb/host/c/tllvm /opt/tllweb/build/app.tllbc 8080
+Restart=on-failure
+RestartSec=2
+
+# The app writes only its data directory: sessions, uploads, sqlite files.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/tllweb
+RestrictAddressFamilies=AF_INET AF_INET6
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

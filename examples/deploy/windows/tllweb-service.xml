@@ -1,0 +1,35 @@
+<!-- examples/deploy/windows/tllweb-service.xml — DEPLOY-SPEC-1 §6
+
+     WinSW service definition. WinSW is a third-party wrapper (Apache-2.0) and is
+     deliberately NOT vendored into this repository: download winsw.exe from its
+     release page, put it next to this file as tllweb-service.exe, then
+
+       .\tllweb-service.exe install
+       .\tllweb-service.exe start
+
+     Updating the app: stop the service, replace build\app.tllbc, start again.
+-->
+<service>
+  <id>tllweb</id>
+  <name>TLLos web app (tllvm)</name>
+  <description>Serves the TLLos web application on 127.0.0.1:8080 behind a TLS-terminating proxy.</description>
+
+  <executable>C:\tllweb\host\c\tllvm.exe</executable>
+  <arguments>C:\tllweb\build\app.tllbc 8080</arguments>
+  <workingdirectory>C:\tllweb</workingdirectory>
+
+  <!-- The session key must not live in a world-readable file: set it here and
+       restrict this file's ACL to the service account. -->
+  <env name="TLL_APP_DATA" value="C:\tllweb\data"/>
+  <env name="TLL_APP_SESSION_KEY" value="REPLACE-WITH-64-HEX"/>
+  <env name="TLL_HTTP_CONFIG" value="C:\tllweb\tllweb.conf"/>
+
+  <logpath>C:\tllweb\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>4</keepFiles>
+  </log>
+
+  <onfailure action="restart" delay="5 sec"/>
+  <stoptimeout>15sec</stoptimeout>
+</service>
