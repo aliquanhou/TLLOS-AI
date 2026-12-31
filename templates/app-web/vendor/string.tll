@@ -1,0 +1,532 @@
+// TLL Standard Library - String operations
+// Implemented in TLL itself
+
+// Get string length
+// NOTE: this is the number of UTF-8 bytes, not characters. "中文" is 6, not 2.
+// The named forms below say which unit they mean; prefer them in new code.
+fn string_len(s: string) -> int {
+    return strings.length(s)
+}
+
+// Length in UTF-8 bytes. Same value as strings.length / string_len, given a name
+// that cannot be mistaken for a character count.
+fn string_byteLength(s: string) -> int {
+    return strings.length(s)
+}
+
+// Length in characters (code points), not bytes. O(n): the string is decoded
+// instead of trusting a byte count, so an invalid byte sequence counts as the
+// bytes it consumes rather than as one invented character.
+fn string_charLength(s: string) -> int {
+    return string_runeCount(s)
+}
+
+// Convert to uppercase (basic ASCII)
+fn string_toUpper(s: string) -> string {
+    let result = ""
+    let i = 0
+    while i < strings.length(s) {
+        let c = strings.charAt(s, i)
+        if c >= "a" && c <= "z" {
+            let code = convert.toInt(c[0]) - 32
+            result = result + convert.toString(code)
+        } else {
+            result = result + c
+        }
+        i = i + 1
+    }
+    return result
+}
+
+// Convert to lowercase (basic ASCII)
+fn string_toLower(s: string) -> string {
+    let result = ""
+    let i = 0
+    while i < strings.length(s) {
+        let c = strings.charAt(s, i)
+        if c >= "A" && c <= "Z" {
+            let code = convert.toInt(c[0]) + 32
+            result = result + convert.toString(code)
+        } else {
+            result = result + c
+        }
+        i = i + 1
+    }
+    return result
+}
+
+// Check if string starts with prefix
+fn string_startsWith(s: string, prefix: string) -> bool {
+    if strings.length(prefix) > strings.length(s) {
+        return false
+    }
+    let i = 0
+    while i < strings.length(prefix) {
+        if strings.charAt(s, i) != strings.charAt(prefix, i) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+// Check if string ends with suffix
+fn string_endsWith(s: string, suffix: string) -> bool {
+    let sLen = strings.length(s)
+    let sufLen = strings.length(suffix)
+    if sufLen > sLen {
+        return false
+    }
+    let i = 0
+    while i < sufLen {
+        if strings.charAt(s, sLen - sufLen + i) != strings.charAt(suffix, i) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+// Check if string contains substring
+fn string_contains(s: string, sub: string) -> bool {
+    let sLen = strings.length(s)
+    let subLen = strings.length(sub)
+    if subLen > sLen {
+        return false
+    }
+    let i = 0
+    while i <= sLen - subLen {
+        let isMatch = true
+        let j = 0
+        while j < subLen {
+            if strings.charAt(s, i + j) != strings.charAt(sub, j) {
+                isMatch = false
+                j = subLen
+            }
+            j = j + 1
+        }
+        if isMatch == true {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// Get substring
+fn string_substring(s: string, start: int, end: int) -> string {
+    let result = ""
+    let i = start
+    while i < end && i < strings.length(s) {
+        result = result + strings.charAt(s, i)
+        i = i + 1
+    }
+    return result
+}
+
+// Split string by delimiter (single char)
+fn string_split(s: string, delim: string) -> list {
+    let result: list = []
+    let current = ""
+    let i = 0
+    while i < strings.length(s) {
+        let c = strings.charAt(s, i)
+        if c == delim {
+            arrays.push(result, current)
+            current = ""
+        } else {
+            current = current + c
+        }
+        i = i + 1
+    }
+    arrays.push(result, current)
+    return result
+}
+
+// Trim whitespace from both ends
+fn string_trim(s: string) -> string {
+    let sLen = strings.length(s)
+    // Find first non-whitespace
+    let start = 0
+    let startDone = false
+    while start < sLen && startDone == false {
+        let c = strings.charAt(s, start)
+        if c == " " || c == "\t" || c == "\n" || c == "\r" {
+            start = start + 1
+        } else {
+            startDone = true
+        }
+    }
+    // Find last non-whitespace
+    let end = sLen - 1
+    let endDone = false
+    while end >= 0 && endDone == false {
+        let c = strings.charAt(s, end)
+        if c == " " || c == "\t" || c == "\n" || c == "\r" {
+            end = end - 1
+        } else {
+            endDone = true
+        }
+    }
+    if start > end {
+        return ""
+    }
+    return string_substring(s, start, end + 1)
+}
+
+// Repeat string n times
+fn string_repeat(s: string, n: int) -> string {
+    let result = ""
+    let i = 0
+    while i < n {
+        result = result + s
+        i = i + 1
+    }
+    return result
+}
+
+// Replace first occurrence
+fn string_replace(s: string, old: string, new: string) -> string {
+    let sLen = strings.length(s)
+    let oldLen = strings.length(old)
+    let i = 0
+    while i <= sLen - oldLen {
+        let isMatch = true
+        let j = 0
+        while j < oldLen {
+            if strings.charAt(s, i + j) != strings.charAt(old, j) {
+                isMatch = false
+                j = oldLen
+            }
+            j = j + 1
+        }
+        if isMatch == true {
+            return string_substring(s, 0, i) + new + string_substring(s, i + oldLen, sLen)
+        }
+        i = i + 1
+    }
+    return s
+}
+
+// ---------------------------------------------------------------------------
+// Byte / UTF-8 layer, and the three escapes a web application cannot do
+// without. Every function below is TLL source; the only host support used is
+// strings.charCodeAt and strings.fromCharCode. TLL strings are byte-indexed,
+// so this is the rune-level layer the language previously did not have.
+//
+// Contracts kept here (asserted by tests/acceptance/17_string_utf8_web):
+//   * a code point UTF-8 cannot encode is never fabricated: -1 / "" instead
+//   * overlong forms, surrogates U+D800..U+DFFF and > U+10FFFF are rejected
+//   * NUL cannot be carried by a TLL string, so %00 stays the literal text %00
+//   * an invalid byte passes through unchanged rather than being replaced by
+//     U+FFFD, because "replacement" silently rewrites the caller's data
+// ---------------------------------------------------------------------------
+
+// Raw byte value at byte index i, or -1 when the index is outside the string.
+fn string_byteAt(s: string, i: int) -> int {
+    if i < 0 || i >= strings.length(s) {
+        return -1
+    }
+    return strings.charCodeAt(s, i)
+}
+
+// True when b is a UTF-8 continuation byte (0x80..0xBF).
+fn string_isContinuation(b: int) -> bool {
+    if b >= 128 && b <= 191 {
+        return true
+    }
+    return false
+}
+
+// Width of the sequence that starts with lead byte b0; 0 = not a valid lead.
+fn string_utf8Width(b0: int) -> int {
+    if b0 >= 0 && b0 <= 127 {
+        return 1
+    }
+    if b0 >= 194 && b0 <= 223 {
+        return 2
+    }
+    if b0 >= 224 && b0 <= 239 {
+        return 3
+    }
+    if b0 >= 240 && b0 <= 244 {
+        return 4
+    }
+    return 0
+}
+
+// Decode four byte values into one code point; -1 when the sequence is invalid.
+fn string_utf8Decode(b0: int, b1: int, b2: int, b3: int) -> int {
+    if b0 < 0 {
+        return -1
+    }
+    if b0 <= 127 {
+        return b0
+    }
+    if b0 >= 194 && b0 <= 223 {
+        if string_isContinuation(b1) == false {
+            return -1
+        }
+        return (b0 - 192) * 64 + (b1 - 128)
+    }
+    if b0 >= 224 && b0 <= 239 {
+        if string_isContinuation(b1) == false || string_isContinuation(b2) == false {
+            return -1
+        }
+        if b0 == 224 && b1 < 160 {
+            return -1
+        }
+        if b0 == 237 && b1 > 159 {
+            return -1
+        }
+        return (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
+    }
+    if b0 >= 240 && b0 <= 244 {
+        if string_isContinuation(b1) == false || string_isContinuation(b2) == false || string_isContinuation(b3) == false {
+            return -1
+        }
+        if b0 == 240 && b1 < 144 {
+            return -1
+        }
+        if b0 == 244 && b1 > 143 {
+            return -1
+        }
+        return (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
+    }
+    return -1
+}
+
+// Code point of the character starting at byte index i; -1 when invalid.
+fn string_runeAt(s: string, i: int) -> int {
+    let b0 = string_byteAt(s, i)
+    if b0 < 0 {
+        return -1
+    }
+    return string_utf8Decode(b0, string_byteAt(s, i + 1), string_byteAt(s, i + 2), string_byteAt(s, i + 3))
+}
+
+// Number of characters, not bytes. An invalid byte counts as one element.
+fn string_runeCount(s: string) -> int {
+    let count = 0
+    let i = 0
+    let len = strings.length(s)
+    while i < len {
+        let cp = string_runeAt(s, i)
+        if cp < 0 {
+            i = i + 1
+        } else {
+            i = i + string_utf8Width(string_byteAt(s, i))
+        }
+        count = count + 1
+    }
+    return count
+}
+
+// The string as a list of code points; an invalid byte becomes -1.
+fn string_runes(s: string) -> list {
+    let out: list = []
+    let i = 0
+    let len = strings.length(s)
+    while i < len {
+        let cp = string_runeAt(s, i)
+        arrays.push(out, cp)
+        if cp < 0 {
+            i = i + 1
+        } else {
+            i = i + string_utf8Width(string_byteAt(s, i))
+        }
+    }
+    return out
+}
+
+// Build a string from a list of code points; anything unencodable contributes "".
+fn string_fromRunes(rs: list) -> string {
+    let out = ""
+    let i = 0
+    while i < arrays.length(rs) {
+        out = out + strings.fromCharCode(arrays.get(rs, i))
+        i = i + 1
+    }
+    return out
+}
+
+// True only when the whole string is well-formed UTF-8.
+fn string_utf8Valid(s: string) -> bool {
+    let i = 0
+    while i < strings.length(s) {
+        let cp = string_runeAt(s, i)
+        if cp < 0 {
+            return false
+        }
+        i = i + string_utf8Width(string_byteAt(s, i))
+    }
+    return true
+}
+
+// Value of one hex digit byte, or -1.
+fn string_hexVal(b: int) -> int {
+    if b >= 48 && b <= 57 {
+        return b - 48
+    }
+    if b >= 65 && b <= 70 {
+        return b - 55
+    }
+    if b >= 97 && b <= 102 {
+        return b - 87
+    }
+    return -1
+}
+
+// One uppercase hex digit for 0..15.
+fn string_hexDigit(d: int) -> string {
+    if d < 10 {
+        return strings.fromCharCode(48 + d)
+    }
+    return strings.fromCharCode(55 + d)
+}
+
+// Two uppercase hex digits for a byte value 0..255.
+fn string_hex2(n: int) -> string {
+    let hi = 0
+    let lo = n
+    while lo >= 16 {
+        lo = lo - 16
+        hi = hi + 1
+    }
+    return string_hexDigit(hi) + string_hexDigit(lo)
+}
+
+// RFC 3986 unreserved: A-Z a-z 0-9 - . _ ~ (takes an octet).
+fn string_isUnreserved(b: int) -> bool {
+    if b >= 48 && b <= 57 {
+        return true
+    }
+    if b >= 65 && b <= 90 {
+        return true
+    }
+    if b >= 97 && b <= 122 {
+        return true
+    }
+    if b == 45 || b == 46 || b == 95 || b == 126 {
+        return true
+    }
+    return false
+}
+
+// Percent-encode every byte outside the unreserved set, UTF-8 bytes included.
+fn string_urlEncode(s: string) -> string {
+    let out = ""
+    let i = 0
+    let len = strings.length(s)
+    while i < len {
+        let b = string_byteAt(s, i)
+        if string_isUnreserved(b) == true {
+            out = out + strings.charAt(s, i)
+        } else {
+            out = out + "%" + string_hex2(b)
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// Byte value of the %XX escape at index i, or -1 when i does not start one.
+fn string_pctByteAt(s: string, i: int) -> int {
+    if string_byteAt(s, i) != 37 {
+        return -1
+    }
+    let hi = string_hexVal(string_byteAt(s, i + 1))
+    let lo = string_hexVal(string_byteAt(s, i + 2))
+    if hi < 0 || lo < 0 {
+        return -1
+    }
+    return hi * 16 + lo
+}
+
+// Decode %XX escapes, with '+' as space (form encoding). Escapes that cannot
+// become a character are left as the literal text they were, never "fixed up".
+fn string_pctDecode(s: string) -> string {
+    let out = ""
+    let i = 0
+    let len = strings.length(s)
+    while i < len {
+        let b = string_byteAt(s, i)
+        if b == 43 {
+            out = out + " "
+            i = i + 1
+        } else if b == 37 {
+            let b0 = string_pctByteAt(s, i)
+            let width = string_utf8Width(b0)
+            if width == 0 {
+                out = out + string_substring(s, i, i + 3)
+                i = i + 3
+            } else {
+                let c1 = -1
+                let c2 = -1
+                let c3 = -1
+                let k = 1
+                let ok = true
+                while k < width {
+                    let nb = string_pctByteAt(s, i + 3 * k)
+                    if nb < 0 {
+                        ok = false
+                        k = width
+                    } else {
+                        if k == 1 {
+                            c1 = nb
+                        }
+                        if k == 2 {
+                            c2 = nb
+                        }
+                        if k == 3 {
+                            c3 = nb
+                        }
+                        k = k + 1
+                    }
+                }
+                if ok == false {
+                    out = out + string_substring(s, i, i + 3)
+                    i = i + 3
+                } else {
+                    let cp = string_utf8Decode(b0, c1, c2, c3)
+                    if cp < 1 {
+                        out = out + string_substring(s, i, i + 3 * width)
+                        i = i + 3 * width
+                    } else {
+                        out = out + strings.fromCharCode(cp)
+                        i = i + 3 * width
+                    }
+                }
+            }
+        } else {
+            out = out + strings.charAt(s, i)
+            i = i + 1
+        }
+    }
+    return out
+}
+
+// Escape text for an HTML text node or a quoted attribute value.
+fn string_htmlEscape(s: string) -> string {
+    let out = ""
+    let i = 0
+    let len = strings.length(s)
+    while i < len {
+        let b = string_byteAt(s, i)
+        if b == 38 {
+            out = out + "&amp;"
+        } else if b == 60 {
+            out = out + "&lt;"
+        } else if b == 62 {
+            out = out + "&gt;"
+        } else if b == 34 {
+            out = out + "&quot;"
+        } else if b == 39 {
+            out = out + "&#39;"
+        } else {
+            out = out + strings.charAt(s, i)
+        }
+        i = i + 1
+    }
+    return out
+}

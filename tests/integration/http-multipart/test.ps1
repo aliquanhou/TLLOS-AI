@@ -202,6 +202,39 @@ try {
     }
     Write-Output 'PASS: the server still parses normally after refusing an over-size body'
 
+    # --- 6. unquoted parameter values, and name vs filename -----------------
+    # Two failures this catches, both seen with real clients:
+    #   a) .NET HttpClient sends `name=_csrf` without quotes; a parser that only
+    #      accepts `name="..."` reads every field as empty.
+    #   b) an implementation that greps for `name=` finds it inside
+    #      `filename=`; here the first part has no filename at all, so the field
+    #      name must still be 'title', not 'a.png'.
+    $ms = [IO.MemoryStream]::new()
+    $w = { param($t) $b = [Text.Encoding]::UTF8.GetBytes($t); $ms.Write($b, 0, $b.Length) }
+    & $w "--$Boundary`r`n"
+    & $w "Content-Disposition: form-data; name=title`r`n`r`n"
+    & $w "title-value`r`n"
+    & $w "--$Boundary`r`n"
+    & $w "Content-Disposition: form-data; filename=a.png`r`n`r`n"
+    & $w "no-name-part`r`n"
+    & $w "--$Boundary`r`n"
+    & $w "Content-Disposition: form-data; name=avatar; filename=a.png`r`n"
+    & $w "Content-Type: image/png`r`n`r`n"
+    $png6 = [byte[]]::new($PngHex.Length / 2)
+    for ($i = 0; $i -lt $png6.Length; $i++) { $png6[$i] = [Convert]::ToByte($PngHex.Substring($i * 2, 2), 16) }
+    $ms.Write($png6, 0, $png6.Length)
+    & $w "`r`n--$Boundary--`r`n"
+    $unquoted = $ms.ToArray()
+    $r = Post '/upload' $unquoted "multipart/form-data; boundary=$Boundary"
+    if ($r.Status -ne 200) { Fail "POST /upload (unquoted) expected 200, got $($r.Status)" }
+    $j = $r.Body | ConvertFrom-Json
+    if ($j.parts -ne 3) { Fail "unquoted form: expected 3 parts, got $($j.parts)" }
+    if ($j.title -ne 'title-value') { Fail "an unquoted name= must still be read: got '$($j.title)'" }
+    if ($j.file.name -ne 'avatar') { Fail "unquoted file part name must be 'avatar', got '$($j.file.name)'" }
+    if ($j.file.filename -ne 'a.png') { Fail "unquoted filename must be 'a.png', got '$($j.file.filename)'" }
+    if ($j.file.hex -ne $PngHex) { Fail "unquoted form file bytes must survive, got '$($j.file.hex)'" }
+    Write-Output 'PASS: unquoted Content-Disposition values parse, and filename never answers for name (spec 3.2)'
+
     Write-Output 'HTTP_MULTIPART_INTEGRATION=PASS'
 }
 finally {

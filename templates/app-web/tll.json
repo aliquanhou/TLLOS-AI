@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "name": "app-web",
+  "version": "0.1.0",
+  "description": "Session-based web app: register, sign in, post, upload, with CSRF, escaping and a live end-to-end test.",
+  "template_id": "app-web",
+  "template_version": "0.1.0",
+  "minimum_tllos_version": "0.1.0",
+  "entry": "src/main.tll",
+  "sources": [
+    "src/main.tll",
+    "src/routes.tll",
+    "src/store.tll",
+    "src/views.tll",
+    "src/auth.tll",
+    "vendor/httpd.tll",
+    "vendor/session.tll",
+    "vendor/db.tll",
+    "vendor/template.tll",
+    "vendor/string.tll"
+  ],
+  "tests": [
+    "tests/unit/auth.test.tll",
+    "tests/unit/store.test.tll",
+    "tests/unit/views.test.tll"
+  ],
+  "dependencies": [
+    "WEB-010",
+    "WEB-012",
+    "WEB-013",
+    "WEB-021",
+    "WEB-022"
+  ],
+  "targets": [
+    "bytecode"
+  ],
+  "build": {
+    "script_windows": "scripts/build.ps1",
+    "script_posix": "scripts/build.sh",
+    "out_dir": "build"
+  },
+  "artifacts": [
+    "build/app.tllbc"
+  ]
+}

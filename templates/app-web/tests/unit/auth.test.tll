@@ -1,0 +1,47 @@
+// auth.test.tll — password storage and the input rules, with no socket and no
+// database in the way.
+
+from "../../src/auth" import auth_newSalt, auth_hashPassword, auth_verifyPassword,
+    auth_validateName, auth_validatePassword
+
+fn ok(name: string, condition: bool) {
+    if condition {
+        io.println("ok - " + name)
+    } else {
+        throw "FAIL - " + name
+    }
+}
+
+fn main() {
+    let salt = auth_newSalt()
+    ok("salt is 32 hex characters", strings.length(salt) == 32)
+
+    let salt2 = auth_newSalt()
+    ok("two salts differ", salt != salt2)
+
+    let h = auth_hashPassword(salt, "correct horse battery staple")
+    ok("hash is 64 hex characters", strings.length(h) == 64)
+    ok("same input hashes the same", auth_hashPassword(salt, "correct horse battery staple") == h)
+    ok("a different password hashes differently", auth_hashPassword(salt, "other password") != h)
+    ok("a different salt hashes differently", auth_hashPassword(salt2, "correct horse battery staple") != h)
+
+    ok("verify accepts the right password", auth_verifyPassword(salt, "correct horse battery staple", h) == true)
+    ok("verify rejects a wrong password", auth_verifyPassword(salt, "wrong password", h) == false)
+    ok("verify rejects an empty salt", auth_verifyPassword("", "correct horse battery staple", h) == false)
+    ok("verify rejects an empty hash", auth_verifyPassword(salt, "correct horse battery staple", "") == false)
+    // The stored value is a hash, not the password: it must not contain it.
+    ok("hash does not contain the password", strings.contains(h, "correct") == false)
+
+    ok("name: empty rejected", auth_validateName("") != "")
+    ok("name: two characters rejected", auth_validateName("ab") != "")
+    ok("name: 32 characters accepted", auth_validateName("abcdefghijklmnopqrstuvwxyz012345") == "")
+    ok("name: 33 characters rejected", auth_validateName("abcdefghijklmnopqrstuvwxyz0123456") != "")
+    ok("name: space rejected", auth_validateName("ada lovelace") != "")
+    ok("name: quote rejected", auth_validateName("ada'--") != "")
+    ok("name: dash and underscore accepted", auth_validateName("ada_1-x") == "")
+
+    ok("password: empty rejected", auth_validatePassword("") != "")
+    ok("password: seven characters rejected", auth_validatePassword("1234567") != "")
+    ok("password: eight characters accepted", auth_validatePassword("12345678") == "")
+    ok("password: 201 characters rejected", auth_validatePassword(strings.repeat("x", 201)) != "")
+}

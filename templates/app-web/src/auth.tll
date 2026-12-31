@@ -1,0 +1,81 @@
+// auth.tll — password storage and login decisions.
+//
+// What this is: a salt per user and an iterated HMAC-SHA256 stretch (1000
+// rounds) over salt+password. It is honest, deterministic and unit-testable.
+//
+// What this is NOT: bcrypt, scrypt or argon2. There is no memory-hard function
+// in the standard library, so a stolen database is brute-forceable at GPU speed.
+// README "What is not here" says so too; anyone shipping this to production
+// should replace auth_hashPassword with a real KDF on the host side.
+
+fn auth_newSalt() -> string {
+    return crypto.secureRandomHex(16)
+}
+
+fn auth_stretch(salt: string, password: string) -> string {
+    let value = hmac.sha256(salt, password)
+    let i = 0
+    while i < 1000 {
+        value = hmac.sha256(salt, value)
+        i = i + 1
+    }
+    return value
+}
+
+// The stored value is HMAC(salt, stretched), not the stretch itself, so that
+// verification can use hmac.verify — a constant-time comparison. Comparing two
+// strings with == would leak how many leading bytes matched.
+fn auth_hashPassword(salt: string, password: string) -> string {
+    return hmac.sha256(salt, auth_stretch(salt, password))
+}
+
+// Constant-time: recompute the stretch, then let hmac.verify decide whether it
+// matches the stored HMAC. No branch depends on the value being compared.
+fn auth_verifyPassword(salt: string, password: string, expected: string) -> bool {
+    if salt == "" || expected == "" {
+        return false
+    }
+    return hmac.verify(salt, auth_stretch(salt, password), expected)
+}
+
+// Registration and login rules live in one place so the HTTP layer cannot drift
+// away from the unit tests. Returns "" when the input is acceptable, otherwise
+// the message the form shows.
+fn auth_validateName(name: string) -> string {
+    if name == "" {
+        return "user name is required"
+    }
+    if strings.length(name) < 3 {
+        return "user name must be at least 3 characters"
+    }
+    if strings.length(name) > 32 {
+        return "user name must be at most 32 characters"
+    }
+    let i = 0
+    while i < strings.length(name) {
+        let c = strings.charAt(name, i)
+        let ok = false
+        if c >= "a" && c <= "z" { ok = true }
+        if c >= "A" && c <= "Z" { ok = true }
+        if c >= "0" && c <= "9" { ok = true }
+        if c == "_" || c == "-" { ok = true }
+        if ok == false {
+            return "user name may only contain letters, digits, _ and -"
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+fn auth_validatePassword(password: string) -> string {
+    if password == "" {
+        return "password is required"
+    }
+    if strings.length(password) < 8 {
+        return "password must be at least 8 characters"
+    }
+    if strings.length(password) > 200 {
+        return "password must be at most 200 characters"
+    }
+    return ""
+}

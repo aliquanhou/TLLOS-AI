@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "name": "serves health, feed, auth pages and 404",
+      "kind": "http",
+      "args": ["18083"],
+      "port": 18083,
+      "waitSeconds": 25,
+      "requests": [
+        { "method": "GET", "path": "/health", "status": 200, "contentType": "application/json", "body": { "status": "ok", "service": "app-web", "users": 0 } },
+        { "method": "GET", "path": "/", "status": 200, "contentType": "text/html" },
+        { "method": "GET", "path": "/login", "status": 200, "contentType": "text/html" },
+        { "method": "GET", "path": "/register", "status": 200, "contentType": "text/html" },
+        { "method": "GET", "path": "/nope", "status": 404 }
+      ]
+    }
+  ]
+}

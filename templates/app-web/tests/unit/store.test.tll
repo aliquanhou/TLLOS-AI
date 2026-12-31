@@ -1,0 +1,73 @@
+// store.test.tll — the schema and the queries, against a real SQLite database in
+// memory. Nothing here mocks the database: a query that is wrong is wrong here.
+
+from "../../vendor/db" import db_open, db_close, db_exec, db_query
+from "../../src/store" import store_createSchema, store_findUser, store_createUser,
+    store_addPost, store_listPosts, store_addUpload, store_listUploads, store_uploadById,
+    store_countUsers
+
+fn ok(name: string, condition: bool) {
+    if condition {
+        io.println("ok - " + name)
+    } else {
+        throw "FAIL - " + name
+    }
+}
+
+fn main() {
+    let db = db_open(":memory:")
+    store_createSchema(db)
+
+    ok("schema creates three tables",
+        db_query(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('users','posts','uploads') ORDER BY name", null).length == 3)
+
+    ok("no users yet", store_countUsers(db) == 0)
+
+    let id = store_createUser(db, "ada", "salt1", "hash1")
+    ok("createUser returns the new id", id == 1)
+    ok("one user exists", store_countUsers(db) == 1)
+
+    let taken = store_createUser(db, "ada", "salt2", "hash2")
+    ok("createUser refuses a duplicate name", taken == -1)
+    ok("the duplicate did not add a row", store_countUsers(db) == 1)
+
+    let row = store_findUser(db, "ada")
+    ok("findUser returns the row", row != null)
+    ok("findUser returns both salt and hash", row["salt"] == "salt1" && row["pass_hash"] == "hash1")
+    ok("findUser returns null for an unknown name", store_findUser(db, "nobody") == null)
+
+    // A name that is valid data but hostile SQL stays data (DB-SPEC-1 §4.1).
+    let weird = "o'brien; DROP TABLE users;--"
+    store_createUser(db, weird, "salt3", "hash3")
+    ok("a quote/semicolon name is stored as data", store_countUsers(db) == 2)
+    ok("a quote/semicolon name is found back", store_findUser(db, weird) != null)
+
+    let postId = store_addPost(db, id, "hello world")
+    ok("addPost returns an id", postId == 1)
+    let posts = store_listPosts(db)
+    ok("listPosts returns one row", posts.length == 1)
+    ok("listPosts carries the body", posts[0]["body"] == "hello world")
+    ok("listPosts carries the author name", posts[0]["name"] == "ada")
+
+    store_addPost(db, id, "second")
+    let newest = store_listPosts(db)
+    ok("listPosts is newest first", newest[0]["body"] == "second")
+
+    let uploadId = store_addUpload(db, id, "pixel.png", 16, "uploads/1-pixel.png.hex")
+    ok("addUpload returns an id", uploadId == 1)
+    let uploads = store_listUploads(db)
+    ok("listUploads returns one row", uploads.length == 1)
+    let found = store_uploadById(db, uploadId)
+    ok("uploadById returns the row", found != null)
+    ok("uploadById keeps the size", convert.toInt(found["size"]) == 16)
+    ok("uploadById keeps the hex path", found["hex_path"] == "uploads/1-pixel.png.hex")
+    ok("uploadById returns null for a missing id", store_uploadById(db, 999) == null)
+
+    // A post whose user is gone must still be listed, with an empty name.
+    db_exec(db, "DELETE FROM users WHERE name = ?", ["ada"])
+    let orphaned = store_listPosts(db)
+    ok("posts survive their author", orphaned.length == 2)
+    ok("an orphaned post has an empty author name", orphaned[0]["name"] == null || convert.toString(orphaned[0]["name"]) == "")
+
+    db_close(db)
+}

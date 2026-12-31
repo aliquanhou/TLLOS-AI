@@ -1,0 +1,71 @@
+// main.tll — wires the app onto a real socket.
+//
+// Start: tllvm build/app.tllbc [port]        (default port 18080)
+// Data:  TLL_APP_DATA=<dir>                  (default ./data)
+// Key:   TLL_APP_SESSION_KEY=<secret>         (default a development key, see README)
+//
+// Routes are in src/routes.tll; pages in src/views.tll; schema and queries in
+// src/store.tll; password handling in src/auth.tll. This file only decides where
+// state lives and then hands the router to the host.
+
+from "../vendor/httpd" import httpd_listen
+from "../vendor/session" import session_newStore
+from "../vendor/db" import db_open
+from "./store" import store_createSchema
+from "./routes" import makeRouter
+
+export fn parsePort(argv: array) -> int {
+    if arrays.length(argv) < 3 {
+        return 18080
+    }
+    let port = convert.toInt(argv[2])
+    if port < 1 or port > 65535 {
+        return 18080
+    }
+    return port
+}
+
+// The data directory is configuration, not a constant: the template's own tests
+// run several servers and must not share one database or one session store.
+export fn dataRootOf(env: map) -> string {
+    if env == null {
+        return "data"
+    }
+    let configured = convert.toString(env["TLL_APP_DATA"])
+    if configured != "" {
+        return configured
+    }
+    return "data"
+}
+
+fn ensureDir(path: string) {
+    if fs.exists(path) == false {
+        fs.mkdir(path)
+    }
+}
+
+fn main() {
+    let env = process.env
+    let argv = process.argv
+    let port = parsePort(argv)
+    let dataRoot = dataRootOf(env)
+
+    ensureDir(dataRoot)
+    let sessionDir = dataRoot + "/sessions"
+    ensureDir(sessionDir)
+
+    let db = db_open(dataRoot + "/app.db")
+    store_createSchema(db)
+
+    // A default key keeps a local run working; README says what to set instead,
+    // and httpd's own config example ships a shutdown_token for the same reason.
+    let key = convert.toString(env["TLL_APP_SESSION_KEY"])
+    if key == "" {
+        key = "app-web-development-key-change-me"
+    }
+    let store = session_newStore({ dir: sessionDir, key: key, ttl: 3600, cookie: "appsid", sameSite: "Lax" })
+
+    let router = makeRouter(store, db, dataRoot)
+    io.println("listening on 127.0.0.1:" + convert.toString(port))
+    httpd_listen(router, "127.0.0.1:" + convert.toString(port))
+}

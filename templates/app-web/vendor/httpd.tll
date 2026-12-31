@@ -1,0 +1,956 @@
+// TLL Standard Library - HTTP Server (High-level)
+// Router + Request/Response helpers built on top of http.serve builtin
+// P0-COMPILER-07: IO / Network / Database Capability Implementation
+
+// Query decoding is done in the language, not in the host: one decoder only.
+from "./string" import string_pctDecode
+
+// === Response Helpers ===
+
+// Create a JSON response
+fn httpd_json(data: any, status: int) -> map {
+    let body = json.stringify(data)
+    return {
+        status: status,
+        body: body,
+        contentType: "application/json; charset=utf-8"
+    }
+}
+
+// Create a text response
+fn httpd_text(text: string, status: int) -> map {
+    return {
+        status: status,
+        body: text,
+        contentType: "text/plain; charset=utf-8"
+    }
+}
+
+// Create an HTML response
+fn httpd_html(html: string, status: int) -> map {
+    return {
+        status: status,
+        body: html,
+        contentType: "text/html; charset=utf-8"
+    }
+}
+
+// Create a 404 Not Found response
+fn httpd_notFound() -> map {
+    return httpd_text("404 Not Found", 404)
+}
+
+// Create a 500 Internal Server Error response
+fn httpd_serverError(msg: string) -> map {
+    return httpd_text("500 Internal Server Error: " + msg, 500)
+}
+
+// Create a redirect response
+fn httpd_redirect(url: string, status: int) -> map {
+    return {
+        status: status,
+        body: "",
+        contentType: "text/html; charset=utf-8",
+        headers: { "Location": url }
+    }
+}
+
+// === Request Helpers ===
+
+// Parse JSON body from request
+fn httpd_parseJsonBody(req: map) -> any {
+    let body = req["body"]
+    if body == null || body == "" {
+        return null
+    }
+    return json.parse(convert.toString(body))
+}
+
+// Get query parameter value.
+//
+// The host splits the raw query into req["queryKeys"] / req["queryValues"] and
+// decodes nothing, so the escape rules live here, in the language: `+` means
+// space, `%XX` is decoded, and an escape that cannot be honoured stays as the
+// literal text it was. This is the same policy as string_pctDecode, which is
+// why there is only one decoder in the system.
+fn httpd_queryParam(req: map, key: string) -> string {
+    let keys = req["queryKeys"]
+    let values = req["queryValues"]
+    if keys == null || values == null {
+        return ""
+    }
+    let count = arrays.length(keys)
+    let i = 0
+    while i < count {
+        let rawKey = convert.toString(arrays.get(keys, i))
+        if string_pctDecode(rawKey) == key {
+            return string_pctDecode(convert.toString(arrays.get(values, i)))
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// Get header value
+fn httpd_header(req: map, key: string) -> string {
+    let headers = req["headers"]
+    if headers == null {
+        return ""
+    }
+    let val = headers[key]
+    if val == null {
+        return ""
+    }
+    return convert.toString(val)
+}
+
+// Get request method
+fn httpd_method(req: map) -> string {
+    return convert.toString(req["method"])
+}
+
+// Get request path
+fn httpd_path(req: map) -> string {
+    return convert.toString(req["path"])
+}
+
+// === Form body (WEB-009) ===
+
+// Whether the request body is an urlencoded form. A charset parameter is
+// tolerated ("application/x-www-form-urlencoded; charset=utf-8").
+fn httpd_isFormRequest(req: map) -> bool {
+    let ct = strings.toLower(httpd_header(req, "Content-Type"))
+    if ct == "" {
+        ct = strings.toLower(httpd_header(req, "content-type"))
+    }
+    return strings.startsWith(ct, "application/x-www-form-urlencoded")
+}
+
+// Parse the urlencoded request body into a map. The host hands the body over
+// untouched, so the escape rules live in exactly one place: string_pctDecode,
+// the same decoder query strings use ('+' means space).
+// A name that appears twice keeps its first value - the same rule the query
+// parser follows, so a form and a query string never disagree.
+fn httpd_formMap(req: map) -> map {
+    let out: map = {}
+    let body = req["body"]
+    if body == null {
+        return out
+    }
+    let text = convert.toString(body)
+    if text == "" {
+        return out
+    }
+    let pairs = strings.split(text, "&")
+    let i = 0
+    while i < arrays.length(pairs) {
+        let pair = convert.toString(arrays.get(pairs, i))
+        if pair != "" {
+            let eq = strings.indexOf(pair, "=")
+            let rawKey = pair
+            let rawValue = ""
+            if eq >= 0 {
+                rawKey = strings.substring(pair, 0, eq)
+                rawValue = strings.substring(pair, eq + 1, strings.length(pair))
+            }
+            let key = string_pctDecode(rawKey)
+            if out[key] == null {
+                out[key] = string_pctDecode(rawValue)
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// One urlencoded form field. Empty string when absent, so callers do not have
+// to null-check every read.
+fn httpd_formValue(req: map, key: string) -> string {
+    let form = httpd_formMap(req)
+    let v = form[key]
+    if v == null {
+        return ""
+    }
+    return convert.toString(v)
+}
+
+// === CSRF (WEB-012) ===
+
+// Where a client may put the token. A browser form posts it in a hidden field
+// named _csrf; fetch/XHR usually sends the header. Both are read here so the
+// rule lives in one place instead of in every handler.
+// The form field is only consulted for an urlencoded body: reading it out of an
+// arbitrary body would accept a token hidden inside JSON, which no browser flow
+// needs and which would make the check silently weaker.
+fn httpd_csrfFromRequest(req: map) -> string {
+    let t = httpd_header(req, "X-CSRF-Token")
+    if t == "" {
+        t = httpd_header(req, "x-csrf-token")
+    }
+    if t != "" {
+        return t
+    }
+    if httpd_isFormRequest(req) == true {
+        return httpd_formValue(req, "_csrf")
+    }
+    return ""
+}
+
+// The refusal a failed check must produce. Deliberately one shape and no detail:
+// the caller already knows which check failed, an attacker does not get to learn
+// whether the session was missing, the token was wrong, or both.
+fn httpd_csrfReject() -> map {
+    return httpd_json({ error: "csrf_token_invalid" }, 403)
+}
+
+// === Cookies (WEB-010) ===
+
+// Parse the Cookie request header into a name -> value map. Names are trimmed
+// and a repeated name keeps its first value, matching how browsers send them.
+fn httpd_cookies(req: map) -> map {
+    let out: map = {}
+    let raw = httpd_header(req, "Cookie")
+    if raw == "" {
+        raw = httpd_header(req, "cookie")
+    }
+    if raw == "" {
+        return out
+    }
+    let pairs = strings.split(raw, ";")
+    let i = 0
+    while i < arrays.length(pairs) {
+        let pair = strings.trim(convert.toString(arrays.get(pairs, i)))
+        if pair != "" {
+            let eq = strings.indexOf(pair, "=")
+            if eq > 0 {
+                let name = strings.trim(strings.substring(pair, 0, eq))
+                let value = strings.trim(strings.substring(pair, eq + 1, strings.length(pair)))
+                if out[name] == null {
+                    out[name] = value
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn httpd_cookie(req: map, name: string) -> string {
+    let all = httpd_cookies(req)
+    let v = all[name]
+    if v == null {
+        return ""
+    }
+    return convert.toString(v)
+}
+
+// Append one value to a response header that may repeat. Set-Cookie is the
+// reason this exists: several cookies cannot be folded into one line, so the
+// value is held as an array and the host emits one line per element.
+fn httpd_addHeaderValue(resp: map, name: string, value: string) -> void {
+    let headers = resp["headers"]
+    if headers == null {
+        headers = {}
+    }
+    let existing = headers[name]
+    if existing == null {
+        headers[name] = [value]
+    } else {
+        let pushed = false
+        try {
+            arrays.push(existing, value)
+            pushed = true
+        } catch e {
+            pushed = false
+        }
+        if pushed == false {
+            headers[name] = [convert.toString(existing), value]
+        }
+    }
+    resp["headers"] = headers
+}
+
+// Set one cookie. opts understands path, maxAge, sameSite, httpOnly, secure;
+// an absent key simply omits the attribute. A value containing ';', ',', CR or
+// LF is refused instead of being emitted - a cookie value cannot be quoted and
+// must never be able to break the header line.
+fn httpd_setCookie(resp: map, name: string, value: string, opts: map) -> void {
+    if name == "" || strings.contains(name, "=") || strings.contains(name, ";") {
+        return
+    }
+    if strings.contains(value, ";") || strings.contains(value, ",") ||
+        strings.contains(value, "\r") || strings.contains(value, "\n") {
+        return
+    }
+    let cookie = name + "=" + value
+    if opts != null {
+        if opts["path"] != null {
+            cookie = cookie + "; Path=" + convert.toString(opts["path"])
+        }
+        if opts["maxAge"] != null {
+            cookie = cookie + "; Max-Age=" + convert.toString(opts["maxAge"])
+        }
+        if opts["sameSite"] != null {
+            cookie = cookie + "; SameSite=" + convert.toString(opts["sameSite"])
+        }
+        if opts["httpOnly"] == true {
+            cookie = cookie + "; HttpOnly"
+        }
+        if opts["secure"] == true {
+            cookie = cookie + "; Secure"
+        }
+    }
+    httpd_addHeaderValue(resp, "Set-Cookie", cookie)
+}
+
+// === Router ===
+
+// Route entry: { method: string, pattern: string, handler: fn }
+// Pattern supports simple path params like /users/:id
+
+// Create a new router
+fn httpd_newRouter() -> map {
+    return {
+        routes: [],
+        notFoundHandler: null
+    }
+}
+
+// Add a route to the router
+fn httpd_addRoute(router: map, method: string, pattern: string, handler: any) -> void {
+    let routes = router["routes"]
+    arrays.push(routes, {
+        method: method,
+        pattern: pattern,
+        handler: handler
+    })
+}
+
+// Add GET route
+fn httpd_get(router: map, pattern: string, handler: any) -> void {
+    httpd_addRoute(router, "GET", pattern, handler)
+}
+
+// Add POST route
+fn httpd_post(router: map, pattern: string, handler: any) -> void {
+    httpd_addRoute(router, "POST", pattern, handler)
+}
+
+// Add PUT route
+fn httpd_put(router: map, pattern: string, handler: any) -> void {
+    httpd_addRoute(router, "PUT", pattern, handler)
+}
+
+// Add DELETE route
+fn httpd_delete(router: map, pattern: string, handler: any) -> void {
+    httpd_addRoute(router, "DELETE", pattern, handler)
+}
+
+// Set custom 404 handler
+fn httpd_setNotFound(router: map, handler: any) -> void {
+    router["notFoundHandler"] = handler
+}
+
+// Match path pattern (supports :param)
+// Returns { matched: bool, params: map }
+fn httpd_matchPattern(pattern: string, path: string) -> map {
+    let patternParts = strings.split(pattern, "/")
+    let pathParts = strings.split(path, "/")
+    let params: map = {}
+
+    if arrays.length(patternParts) != arrays.length(pathParts) {
+        return { matched: false, params: params }
+    }
+
+    let i = 0
+    while i < arrays.length(patternParts) {
+        let pp = convert.toString(arrays.get(patternParts, i))
+        let rp = convert.toString(arrays.get(pathParts, i))
+
+        if strings.startsWith(pp, ":") {
+            let paramName = strings.substring(pp, 1, arrays.length(pp))
+            params[paramName] = rp
+        } else if pp != rp {
+            return { matched: false, params: params }
+        }
+        i = i + 1
+    }
+
+    return { matched: true, params: params }
+}
+
+// === Static assets ===
+
+// Content type for a file path. Unknown extensions are served as bytes, never
+// guessed as HTML: guessing text/html for an unknown type invites XSS.
+fn httpd_mimeType(p: string) -> string {
+    let lower = strings.toLower(p)
+    if strings.endsWith(lower, ".html") { return "text/html; charset=utf-8" }
+    if strings.endsWith(lower, ".htm") { return "text/html; charset=utf-8" }
+    if strings.endsWith(lower, ".css") { return "text/css; charset=utf-8" }
+    if strings.endsWith(lower, ".js") { return "text/javascript; charset=utf-8" }
+    if strings.endsWith(lower, ".mjs") { return "text/javascript; charset=utf-8" }
+    if strings.endsWith(lower, ".json") { return "application/json; charset=utf-8" }
+    if strings.endsWith(lower, ".txt") { return "text/plain; charset=utf-8" }
+    if strings.endsWith(lower, ".svg") { return "image/svg+xml" }
+    if strings.endsWith(lower, ".png") { return "image/png" }
+    if strings.endsWith(lower, ".jpg") { return "image/jpeg" }
+    if strings.endsWith(lower, ".jpeg") { return "image/jpeg" }
+    if strings.endsWith(lower, ".gif") { return "image/gif" }
+    if strings.endsWith(lower, ".webp") { return "image/webp" }
+    if strings.endsWith(lower, ".ico") { return "image/x-icon" }
+    if strings.endsWith(lower, ".woff") { return "font/woff" }
+    if strings.endsWith(lower, ".woff2") { return "font/woff2" }
+    if strings.endsWith(lower, ".wasm") { return "application/wasm" }
+    if strings.endsWith(lower, ".pdf") { return "application/pdf" }
+    return "application/octet-stream"
+}
+
+// Resolve a decoded URL path under a web root. Returns { ok, path }.
+// The request path arrives already percent-decoded, so a decoded ".." segment
+// is visible here and is refused before any filesystem call is made.
+fn httpd_resolveStatic(root: string, urlPath: string) -> map {
+    if strings.contains(urlPath, "..") { return { ok: false, path: "" } }
+    if strings.contains(urlPath, "\\") { return { ok: false, path: "" } }
+    if strings.contains(urlPath, ":") { return { ok: false, path: "" } }
+    let parts = strings.split(urlPath, "/")
+    let rel = ""
+    let i = 0
+    while i < arrays.length(parts) {
+        let seg = convert.toString(arrays.get(parts, i))
+        if seg != "" && seg != "." {
+            if rel == "" {
+                rel = seg
+            } else {
+                rel = rel + "/" + seg
+            }
+        }
+        i = i + 1
+    }
+    if rel == "" {
+        rel = "index.html"
+    }
+    let base = root
+    if strings.endsWith(base, "/") {
+        base = strings.substring(base, 0, arrays.length(base) - 1)
+    }
+    return { ok: true, path: base + "/" + rel }
+}
+
+// Serve one static file. Returns null when the path is refused or missing, so
+// the caller can fall through to its own 404 page instead of leaking layout.
+fn httpd_serveFile(root: string, urlPath: string, cacheControl: string) -> any {
+    let resolved = httpd_resolveStatic(root, urlPath)
+    if resolved["ok"] != true {
+        return null
+    }
+    let filePath = convert.toString(resolved["path"])
+    if fs.exists(filePath) == false {
+        return null
+    }
+    let headers: map = {}
+    headers["Cache-Control"] = cacheControl
+    return {
+        status: 200,
+        file: filePath,
+        contentType: httpd_mimeType(filePath),
+        headers: headers
+    }
+}
+
+// Register a static asset root on the router. `prefix` is stripped first, so
+// a prefix of "" serves the whole tree from `root`.
+fn httpd_static(router: map, prefix: string, root: string) -> void {
+    router["static"] = {
+        prefix: prefix,
+        root: root,
+        cacheControl: "public, max-age=3600"
+    }
+}
+
+// The router a request is dispatched against. http.serve only passes the
+// request, so the active router is held here between listen() and dispatch.
+let httpd_activeRouter = null
+
+// === Routing internals (WEB-003 / WEB-006) ===
+
+// "/ping/" and "/ping" name the same resource. "/" stays "/".
+fn httpd_trimTrailing(path: string) -> string {
+    let n = strings.length(path)
+    if n <= 1 {
+        return path
+    }
+    if strings.endsWith(path, "/") {
+        return strings.substring(path, 0, n - 1)
+    }
+    return path
+}
+
+fn httpd_appendToken(list: string, token: string) -> string {
+    if list == "" {
+        return token
+    }
+    return list + ", " + token
+}
+
+// WEB-003: 405 must advertise the methods this resource actually registered.
+// HEAD is listed whenever GET is, because a GET route answers HEAD as well.
+fn httpd_allowFor(router: map, path: string) -> string {
+    let routes = router["routes"]
+    let seen: map = {}
+    let i = 0
+    while i < arrays.length(routes) {
+        let route = arrays.get(routes, i)
+        if httpd_matchPattern(convert.toString(route["pattern"]), path)["matched"] == true {
+            seen[convert.toString(route["method"])] = true
+        }
+        i = i + 1
+    }
+    let order = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+    let out = ""
+    let k = 0
+    while k < arrays.length(order) {
+        let m = convert.toString(arrays.get(order, k))
+        if seen[m] == true {
+            out = httpd_appendToken(out, m)
+        }
+        if m == "GET" && seen["GET"] == true {
+            out = httpd_appendToken(out, "HEAD")
+        }
+        k = k + 1
+    }
+    return out
+}
+
+// === CORS (WEB-006) ===
+
+// Register a browser origin allow-list. "*" allows every origin; any other
+// entry must match the Origin header exactly.
+fn httpd_cors(router: map, origins: list, maxAge: string) -> void {
+    router["cors"] = {
+        origins: origins,
+        maxAge: maxAge
+    }
+}
+
+// Origin lookup. Header keys keep the client's spelling in the request map, so
+// the common spellings are tried before giving up.
+fn httpd_originOf(req: map) -> string {
+    let v = httpd_header(req, "Origin")
+    if v != "" {
+        return v
+    }
+    v = httpd_header(req, "origin")
+    if v != "" {
+        return v
+    }
+    return httpd_header(req, "ORIGIN")
+}
+
+fn httpd_originAllowed(cors: map, origin: string) -> bool {
+    if origin == "" {
+        return false
+    }
+    let origins = cors["origins"]
+    if origins == null {
+        return false
+    }
+    let i = 0
+    while i < arrays.length(origins) {
+        let o = convert.toString(arrays.get(origins, i))
+        if o == "*" || o == origin {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// Attach the CORS answer to a real response. An origin that is not on the list
+// gets no Access-Control-Allow-Origin at all; the response itself is unchanged,
+// so the server never turns into an open proxy for foreign pages.
+fn httpd_withCors(resp: any, router: map, origin: string) -> any {
+    let cors = router["cors"]
+    if cors == null || origin == "" || resp == null {
+        return resp
+    }
+    if httpd_originAllowed(cors, origin) == false {
+        return resp
+    }
+    let headers = resp["headers"]
+    if headers == null {
+        headers = {}
+    }
+    headers["Access-Control-Allow-Origin"] = origin
+    headers["Vary"] = "Origin"
+    resp["headers"] = headers
+    return resp
+}
+
+// A preflight names the resource it is about; the answer is built from that
+// resource's registered methods, never from a static list.
+fn httpd_preflight(router: map, req: map, path: string, origin: string) -> any {
+    let cors = router["cors"]
+    if cors == null {
+        return httpd_notFound()
+    }
+    let allow = httpd_allowFor(router, path)
+    if allow == "" {
+        allow = httpd_allowFor(router, httpd_trimTrailing(path))
+    }
+    if allow == "" {
+        return httpd_notFound()
+    }
+    let headers: map = {
+        "Access-Control-Allow-Methods": allow,
+        "Access-Control-Max-Age": convert.toString(cors["maxAge"])
+    }
+    let wanted = httpd_header(req, "Access-Control-Request-Headers")
+    if wanted == "" {
+        wanted = httpd_header(req, "access-control-request-headers")
+    }
+    if wanted != "" {
+        headers["Access-Control-Allow-Headers"] = wanted
+    }
+    if httpd_originAllowed(cors, origin) == true {
+        headers["Access-Control-Allow-Origin"] = origin
+        headers["Vary"] = "Origin"
+    }
+    return {
+        status: 204,
+        body: "",
+        contentType: "text/plain; charset=utf-8",
+        headers: headers
+    }
+}
+
+// === Dispatch ===
+
+// Match one candidate path against the route table. Returns
+// { found, mismatch, result } so the caller can try the other spelling before
+// deciding between 405 and 404.
+fn httpd_matchRoutes(routes: list, req: map, matchMethod: string, candidate: string) -> map {
+    let mismatch = false
+    let i = 0
+    while i < arrays.length(routes) {
+        let route = arrays.get(routes, i)
+        let matchResult = httpd_matchPattern(convert.toString(route["pattern"]), candidate)
+        if matchResult["matched"] == true {
+            if route["method"] == matchMethod {
+                req["params"] = matchResult["params"]
+                let handler = route["handler"]
+                // Error boundary: a throwing handler must produce a 500 for that
+                // one request, never take the server process down with it.
+                let result: any = null
+                try {
+                    result = handler(req)
+                } catch e {
+                    // WEB-008: the wire gets a generic message only; the exception
+                    // text goes to the server log, where operators can read it.
+                    io.eprintln("[httpd] 500 " + candidate + " :: " + convert.toString(e))
+                    return {
+                        found: true,
+                        mismatch: true,
+                        result: {
+                            status: 500,
+                            body: "500 Internal Server Error",
+                            contentType: "text/plain; charset=utf-8"
+                        }
+                    }
+                }
+                return { found: true, mismatch: mismatch, result: result }
+            }
+            mismatch = true
+        }
+        i = i + 1
+    }
+    return { found: false, mismatch: mismatch, result: null }
+}
+
+// Dispatch one request against the active router.
+// Kept as a top-level function on purpose: a handler has to be a plain
+// function value that http.serve can call with a single argument.
+fn httpd_route(req: map) -> any {
+    let router = httpd_activeRouter
+    let method = httpd_method(req)
+    let path = httpd_path(req)
+    let origin = httpd_originOf(req)
+
+    // WEB-002: HEAD addresses the same resource as GET. The router matches it
+    // against GET routes; the host suppresses the body on the way out while
+    // keeping Content-Length identical to a GET.
+    let matchMethod = method
+    if method == "HEAD" {
+        matchMethod = "GET"
+    }
+
+    // WEB-006: a preflight is answered from the resource's own method table,
+    // before any handler runs.
+    if method == "OPTIONS" {
+        return httpd_preflight(router, req, path, origin)
+    }
+
+    let routes = router["routes"]
+    // WEB-003: try the path as sent, then with the trailing slash removed.
+    let altPath = httpd_trimTrailing(path)
+    let first = httpd_matchRoutes(routes, req, matchMethod, path)
+    let methodMismatch = first["mismatch"] == true
+    if first["found"] == true {
+        return httpd_withCors(first["result"], router, origin)
+    }
+    if altPath != path {
+        let second = httpd_matchRoutes(routes, req, matchMethod, altPath)
+        if second["mismatch"] == true {
+            methodMismatch = true
+        }
+        if second["found"] == true {
+            return httpd_withCors(second["result"], router, origin)
+        }
+    }
+
+    // Static assets answer GET/HEAD only; a POST to /app.css is not a file read.
+    let staticConfig = router["static"]
+    if staticConfig != null {
+        if method == "GET" || method == "HEAD" {
+            let asset = httpd_serveFile(convert.toString(staticConfig["root"]), path,
+                                        convert.toString(staticConfig["cacheControl"]))
+            if asset != null {
+                return httpd_withCors(asset, router, origin)
+            }
+        }
+    }
+
+    if methodMismatch == true {
+        let allow = httpd_allowFor(router, path)
+        if allow == "" {
+            allow = httpd_allowFor(router, altPath)
+        }
+        return httpd_withCors({
+            status: 405,
+            body: "405 Method Not Allowed",
+            contentType: "text/plain; charset=utf-8",
+            headers: { "Allow": allow }
+        }, router, origin)
+    }
+
+    // Not found
+    let notFoundHandler = router["notFoundHandler"]
+    if notFoundHandler != null {
+        return httpd_withCors(notFoundHandler(req), router, origin)
+    }
+    return httpd_withCors(httpd_notFound(), router, origin)
+}
+
+// Start the HTTP server with a router
+fn httpd_listen(router: map, addr: string) -> void {
+    httpd_activeRouter = router
+    http.serve(addr, httpd_route)
+}
+
+// === multipart/form-data (MULTIPART-SPEC-1, WEB-014) ===
+// Parsing happens in the language, on top of `bodyBytes`. The host contributes
+// nothing here beyond the exact request bytes (HTTP-SERVICE-SPEC 3.5) and the
+// 413 it already returns for a body over max_body (3.4), so there is one limit
+// and one parser rather than two of each.
+
+fn httpd_isMultipart(req: map) -> bool {
+    return strings.startsWith(strings.toLower(httpd_header(req, "Content-Type")), "multipart/form-data")
+}
+
+// boundary 参数；缺省、为空、超过 70 字节都返回 ""（规范 1.2），调用方据此返回空列表。
+fn httpd_multipartBoundary(contentType: string) -> string {
+    if contentType == "" {
+        return ""
+    }
+    let at = strings.indexOf(strings.toLower(contentType), "boundary=")
+    if at < 0 {
+        return ""
+    }
+    let rest = strings.substring(contentType, at + 9, strings.length(contentType))
+    let value = rest
+    if strings.startsWith(rest, "\"") {
+        let inner = strings.substring(rest, 1, strings.length(rest))
+        let close = strings.indexOf(inner, "\"")
+        if close < 0 {
+            return ""
+        }
+        value = strings.substring(inner, 0, close)
+    } else {
+        let semi = strings.indexOf(rest, ";")
+        if semi >= 0 {
+            value = strings.substring(rest, 0, semi)
+        }
+    }
+    value = strings.trim(value)
+    if strings.length(value) == 0 {
+        return ""
+    }
+    if strings.length(value) > 70 {
+        return ""
+    }
+    return value
+}
+
+// 一个 part 的头部块（CRLF 分行、冒号切名值）。同名只留第一条，与 §4 的"不静默少一项"一致。
+fn httpd_multipartHeaders(block: string) -> map {
+    let out: map = {}
+    if block == "" {
+        return out
+    }
+    let lines = strings.split(block, "\r\n")
+    let i = 0
+    while i < arrays.length(lines) {
+        let line = convert.toString(arrays.get(lines, i))
+        let colon = strings.indexOf(line, ":")
+        if colon > 0 {
+            let name = strings.substring(line, 0, colon)
+            let value = strings.substring(line, colon + 1, strings.length(line))
+            value = strings.trimStart(value)
+            if out[name] == null {
+                out[name] = value
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+// Content-Disposition 里的 key="value"。
+// 取 Content-Disposition 里的一个参数（规范 §3.2）。
+//
+// 两个都要处理，缺一个就会在真实客户端上失效：
+//   1. 参数名必须整段相等——旧实现用 indexOf(key + "=")，于是 "name" 会在
+//      "filename=" 里命中，把文件名当字段名返回；
+//   2. 值可以带引号也可以不带。RFC 7578 §4.2 要求带引号，但 .NET HttpClient、
+//      不少 curl 封装与手写客户端发的是 name=_csrf，旧实现只认引号形式，
+//      于是这类客户端的表单字段全读成空串。
+fn httpd_multipartParam(disposition: string, key: string) -> string {
+    let params = strings.split(disposition, ";")
+    let i = 0
+    while i < arrays.length(params) {
+        let piece = strings.trim(convert.toString(arrays.get(params, i)))
+        let eq = strings.indexOf(piece, "=")
+        if eq > 0 {
+            let name = strings.trim(strings.substring(piece, 0, eq))
+            if name == key {
+                let value = strings.trim(strings.substring(piece, eq + 1, strings.length(piece)))
+                if strings.startsWith(value, "\"") {
+                    let inner = strings.substring(value, 1, strings.length(value))
+                    let close = strings.indexOf(inner, "\"")
+                    if close >= 0 {
+                        return strings.substring(inner, 0, close)
+                    }
+                    return inner
+                }
+                return value
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// 全部 part（规范 §3）。结构不成立时返回空列表，绝不返回半份（§4.1）。
+fn httpd_multipartParts(req: map) -> list {
+    let out: list = []
+    let boundary = httpd_multipartBoundary(httpd_header(req, "Content-Type"))
+    if boundary == "" {
+        return out
+    }
+    let body = req["bodyBytes"]
+    if body == null {
+        return out
+    }
+    if bytes.length(body) == 0 {
+        return out
+    }
+    // 扫描在十六进制视图上做（规范 §6.1）：TLL 的文本内建只认字符串，而 hex 是无损投影。
+    let hex = bytes.toHex(body)
+    let delim = "0d0a2d2d" + bytes.toHex(bytes.fromString(boundary))
+    // 正文以 "--boundary" 开头（前面没有 CRLF），补一个 CRLF 让分隔符形式统一（§2.1）。
+    let chunks = strings.split("0d0a" + hex, delim)
+    let count = arrays.length(chunks)
+    if count < 2 {
+        return out
+    }
+    // chunks = preamble + 每个 part + 结束块，故 part 数上限 1000 对应 count 上限 1002（§4.3）。
+    if count > 1002 {
+        return out
+    }
+    let i = 1
+    let closed = false
+    while i < count {
+        let seg = convert.toString(arrays.get(chunks, i))
+        if strings.startsWith(seg, "2d2d") {
+            closed = true
+            i = count
+        } else {
+            if strings.startsWith(seg, "0d0a") {
+                let rest = strings.substring(seg, 4, strings.length(seg))
+                let sep = strings.indexOf(rest, "0d0a0d0a")
+                if sep >= 0 {
+                    let headersHex = strings.substring(rest, 0, sep)
+                    let dataHex = strings.substring(rest, sep + 8, strings.length(rest))
+                    let headers = httpd_multipartHeaders(bytes.toText(bytes.fromHex(headersHex)))
+                    let disposition = convert.toString(headers["Content-Disposition"])
+                    let data = bytes.fromHex(dataHex)
+                    let part: map = {
+                        name: httpd_multipartParam(disposition, "name"),
+                        filename: httpd_multipartParam(disposition, "filename"),
+                        contentType: convert.toString(headers["Content-Type"]),
+                        size: bytes.length(data),
+                        data: data,
+                        headers: headers
+                    }
+                    arrays.push(out, part)
+                } else {
+                    closed = false
+                }
+            }
+            i = i + 1
+        }
+    }
+    if closed == false {
+        return []
+    }
+    return out
+}
+
+// 文本字段的值；字段不存在、或数据不是文本（含 NUL）时返回 ""（§3.1）。
+fn httpd_multipartValue(req: map, name: string) -> string {
+    let parts = httpd_multipartParts(req)
+    let i = 0
+    while i < arrays.length(parts) {
+        let part = arrays.get(parts, i)
+        let p = part
+        if convert.toString(p["name"]) == name {
+            if convert.toString(p["filename"]) == "" {
+                let data = p["data"]
+                if data != null {
+                    if bytes.isText(data) {
+                        return bytes.toText(data)
+                    }
+                }
+                return ""
+            }
+        }
+        i = i + 1
+    }
+    return ""
+}
+
+// 文件 part；不存在时返回空 map（调用方按 size == 0 或 name == "" 判断，不必 null 检查）。
+fn httpd_multipartFile(req: map, name: string) -> map {
+    let parts = httpd_multipartParts(req)
+    let i = 0
+    while i < arrays.length(parts) {
+        let p = arrays.get(parts, i)
+        if convert.toString(p["name"]) == name {
+            if convert.toString(p["filename"]) != "" {
+                return p
+            }
+        }
+        i = i + 1
+    }
+    return {}
+}

@@ -816,18 +816,38 @@ fn httpd_multipartHeaders(block: string) -> map {
 }
 
 // Content-Disposition 里的 key="value"。
+// 取 Content-Disposition 里的一个参数（规范 §3.2）。
+//
+// 两个都要处理，缺一个就会在真实客户端上失效：
+//   1. 参数名必须整段相等——旧实现用 indexOf(key + "=")，于是 "name" 会在
+//      "filename=" 里命中，把文件名当字段名返回；
+//   2. 值可以带引号也可以不带。RFC 7578 §4.2 要求带引号，但 .NET HttpClient、
+//      不少 curl 封装与手写客户端发的是 name=_csrf，旧实现只认引号形式，
+//      于是这类客户端的表单字段全读成空串。
 fn httpd_multipartParam(disposition: string, key: string) -> string {
-    let needle = key + "=\""
-    let at = strings.indexOf(disposition, needle)
-    if at < 0 {
-        return ""
+    let params = strings.split(disposition, ";")
+    let i = 0
+    while i < arrays.length(params) {
+        let piece = strings.trim(convert.toString(arrays.get(params, i)))
+        let eq = strings.indexOf(piece, "=")
+        if eq > 0 {
+            let name = strings.trim(strings.substring(piece, 0, eq))
+            if name == key {
+                let value = strings.trim(strings.substring(piece, eq + 1, strings.length(piece)))
+                if strings.startsWith(value, "\"") {
+                    let inner = strings.substring(value, 1, strings.length(value))
+                    let close = strings.indexOf(inner, "\"")
+                    if close >= 0 {
+                        return strings.substring(inner, 0, close)
+                    }
+                    return inner
+                }
+                return value
+            }
+        }
+        i = i + 1
     }
-    let rest = strings.substring(disposition, at + strings.length(needle), strings.length(disposition))
-    let close = strings.indexOf(rest, "\"")
-    if close < 0 {
-        return ""
-    }
-    return strings.substring(rest, 0, close)
+    return ""
 }
 
 // 全部 part（规范 §3）。结构不成立时返回空列表，绝不返回半份（§4.1）。

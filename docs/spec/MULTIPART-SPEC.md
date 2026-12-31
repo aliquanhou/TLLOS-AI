@@ -42,6 +42,18 @@ part 一律表示为 map，键固定六个：
 2. `filename*`（RFC 5987 编码）不解析，按普通头保留在 `headers` 里；`filename` 取的是
    `filename` 参数，不会拿 `filename*` 冒充。
 
+### 3.2 `Content-Disposition` 参数解析（`httpd_multipartParam`）
+
+参数按 `;` 切段、逐段 `trim`，段内按第一个 `=` 切分为参数名与参数值，**参数名必须整段相等**才算命中。
+
+1. **值可以带引号也可以不带。** RFC 7578 §4.2 要求带引号，但实际客户端不一定遵守：
+   .NET `HttpClient` 的 `MultipartFormDataContent` 发的是 `name=_csrf`，多个 curl 封装同样不带引号。
+   只认引号形式会让这些客户端的每个字段都读成空串——`WEB-023` 的端到端上传就是这样被发现的。
+2. **`name` 不得被 `filename` 顶替。** 旧实现用 `indexOf(key + "=")`，`"filename="` 里含有 `name=`，
+   于是"没有 `name` 参数但有 `filename`"的 part 会把文件名当字段名返回。按参数名整段比较后不存在这个问题。
+3. 引号值取第一个闭合引号前的全部内容；引号不闭合时返回引号之后的整段文案（不抛）。
+   参数不存在返回 `""`。
+
 ## 4. 失败语义（全函数，不抛）
 
 1. 结构不成立（无 boundary、找不到分隔符、分隔符未闭合、头部块不成对）→ 返回**空列表**，

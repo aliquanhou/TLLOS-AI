@@ -1,6 +1,6 @@
 {
   "registry_version": "1.0",
-  "updated": "2026-12-29",
+  "updated": "2026-12-31",
   "spec": "spec/templates/TEMPLATE_SPEC.md",
   "schema": "spec/templates/tll-json.schema.json",
   "status_vocabulary": [
@@ -60,16 +60,20 @@
       "id": "app-web",
       "name": "Web Application",
       "purpose": "Web 应用",
-      "status": "PLANNED",
+      "status": "READY",
       "language_features": [
-        "HTTP 服务端"
+        "httpd 路由",
+        "session 会话与 CSRF",
+        "模板引擎转义",
+        "db 参数化查询",
+        "multipart 上传",
+        "端到端 socket 测试"
       ],
-      "blocked_by": [
-        "无官方 Web 框架与路由层"
-      ],
+      "blocked_by": [],
       "owner": "A",
-      "evidence": "",
-      "version": "0.0.0"
+      "evidence": "templates/VERIFICATION.md#app-web ; docs/templates/data/verification_report.csv",
+      "version": "0.1.0",
+      "notes": "会话 cookie + CSRF + 模板转义 + 参数化 db + multipart 上传；单测三套 + 端到端 socket 全流程；模板 gate G1-G8 全绿"
     },
     {
       "id": "app-http",

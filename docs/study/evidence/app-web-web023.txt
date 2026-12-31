@@ -1,0 +1,100 @@
+APP-WEB-WEB023 — app-web 模板取证（WEB-023）
+================================================
+
+时间 2026-12-31，仓库 F:\TLLOS-AI-study，分支 fix/host-single-exit-channel。
+工具链只用仓库内 toolchain\mingw64（gcc 16.2.0）。所有命令在仓库根或 templates\app-web 内执行。
+
+一、产物清单
+------------
+templates/app-web/
+  tll.json              template_version 0.1.0，dependencies WEB-010/012/013/021/022
+  src/main.tll          入口：读端口、建库、挂路由
+  src/routes.tll        11 条路由 + csrfOk / ensureSession / sessionUser / safeFilename
+  src/store.tll         users/posts/uploads 三表读写，全部占位符绑定
+  src/auth.tll          盐 + 1000 轮 stretch + hmac.sha256 存储值
+  src/views.tll         feed / login / register / uploads / upload 视图（布局 + 默认转义）
+  vendor/*.tll          httpd/session/db/template/string，与 stdlib 逐字节一致
+  tests/unit/*.test.tll auth 22 / store 24 / views 25 断言
+  tests/cases.json      1 个 http case（port 18083）
+  scripts/build.ps1|build.sh, scripts/test.ps1|test.sh
+规范：docs/spec/APP-WEB-SPEC.md（9 节）。
+登记：spec/templates/TEMPLATE_REGISTRY.json 的 app-web 由 PLANNED/0.0.0 改为 READY/0.1.0。
+
+二、单测（3 套）
+----------------
+pwsh scripts/test.ps1（模板目录内）：
+  PASS  auth  (22 assertions)
+  PASS  store (24 assertions)
+  PASS  views (25 assertions)
+
+三、端到端（37 断言，真起服务）
+------------------------------
+PASS  e2e  (37 assertions)
+  health 200 且 {"status":"ok","service":"app-web","users":0}
+  匿名 feed 200、read-only（无表单）
+  /login 页面带 64 位 _csrf
+  POST /register → 302 /；feed 显示已登录用户名
+  POST /posts → 302；帖子进 feed 且被转义（hello &lt;b&gt;world&lt;/b&gt;）
+  无 _csrf 的 POST /posts → 403，且该帖未入库
+  /uploads 带 _csrf；POST /upload（multipart: _csrf + PNG 前缀含 0x00）→ 302 /uploads/1
+  /uploads/1 回显完整 hex，字节逐字节一致
+  POST /logout → 302；之后 feed 恢复只读
+  错口令 → 401 且文案与"用户不存在"一致；对口令 → 302 且 feed 重新登录态
+  /nope → 404；/uploads/999 → 404
+汇总：ASSERT 108 pass / TESTS: 4/4 passed（3 单测 + 1 E2E）。
+
+四、模板门禁 G1-G8
+------------------
+pwsh -NoProfile -File templates/verify-templates.ps1 -Template app-web
+  app-web  PASS  32/32 checks   build pass   tests pass   evidence afa445bbec33
+  TEMPLATES: 1/1 PASS
+（首轮为 30/32：G5 红，原因是 E2E 上传 403，见第五节。修好后 32/32。）
+报告写入 docs/templates/data/verification_report.csv 后已 git checkout 还原（该文件不入库）。
+
+五、过程中定位并修好的真实缺陷：Content-Disposition 参数解析
+-------------------------------------------------------------
+现象：E2E 的 POST /upload 恒 403，页面回显 "form expired, please retry"，
+服务端日志到 [http] POST /up… 就止；而 GET /uploads 的 csrf 断言是过的。
+
+根因（stdlib/httpd.tll 的 httpd_multipartParam 旧实现）：
+  needle = key + "=\""；at = strings.indexOf(disposition, needle)
+  1) 只认带引号的值。.NET HttpClient 的 MultipartFormDataContent 发的是
+     Content-Disposition: form-data; name=_csrf（不带引号）→ 返回 ""，
+     httpd_multipartValue(req,"_csrf") 得空串 → csrfOk 走 multipart 分支失败 → 403。
+  2) 子串误命中。查 name=" 会在 filename=" 里命中，把文件名当字段名返回。
+
+修法（§3.2 已写进 MULTIPART-SPEC-1）：按 ';' 切段、逐段 trim、段内按第一个 '=' 切，
+参数名整段相等才命中；值带引号取到闭合引号，不带引号取段尾；不存在返回 ""。
+
+正向：15 套件全绿，其中 http-multipart 新增第 8 条断言
+  "PASS: unquoted Content-Disposition values parse, and filename never answers for name (spec 3.2)"
+  该 part 的 name 无引号、第二段只有 filename 没有 name（若解析器把 filename 当 name，断言立刻红）。
+
+反向（可失败证明）：把 httpd_multipartParam 换回旧实现后重跑
+  pwsh scripts/run-integration.ps1 -Filter http-multipart
+  → FAIL: an unquoted name= must still be read: got ''
+  → SUITE FAILED: http-multipart (exit 1)；Integration suites: 0 passed, 1 failed
+  恢复后 1/1 PASS。旧实现下这条断言必然红，说明它不是附加题而是真缺口。
+  注：反向只替换 stdlib/httpd.tll 并重编 fixture；vendor 副本在正向之前已同步，
+  未参与反向，以免 G1.vendor-sync 与套件口径混淆。
+
+六、踩坑（两条都会让人误判"已修好"）
+------------------------------------
+1. 只改 stdlib、不重编模板字节码 → 假绿/假红。build/app.tllbc 内联了 vendor 代码，
+   改完 stdlib 必须重跑 scripts/build.ps1 再 scripts/test.ps1。
+   本次第一轮 test.ps1 仍报 "FAIL - upload redirects"，就是拿着旧 app.tllbc 跑的；
+   重编后同一份 test.ps1 变 PASS e2e (37 assertions)。
+2. hmac.verify 是验签不是字符串比较。最初写 hmac.verify(salt, hash, expected) 恒 false，
+   登录永远失败。正确是 hmac.verify(salt, stretch, stored)。
+
+七、门禁全跑（本地，2026-12-31）
+--------------------------------
+scripts/run-tests.bat                     Total 53 / Passed 53 / Failed 0，exit 0
+                                        Scope assertions verified: 95/95 (HARD GATE)
+scripts/run-integration.ps1              Integration suites: 15 passed, 0 failed；INTEGRATION GATE PASSED
+templates/verify-templates.ps1            TEMPLATES: 1/1 PASS（app-web 32/32）
+scripts/verify-ledger.ps1                LEDGER GATE PASSED（md=44 csv=44）
+scripts/verify-web-production-ledger.ps1 WEB-PRODUCTION LEDGER GATE PASSED（E1=30→31）
+scripts/verify-builtin-spec-conformance  0 violation(s)（三向）
+scripts/verify-build-parity.ps1           BUILD LIST PARITY OK
+scripts/verify-production-readiness.ps1  M4 4/8→5/8 E1；VERDICT READY

@@ -1,0 +1,60 @@
+// views.tll — pages, as templates rather than concatenated strings.
+//
+// Everything a page shows goes through `{{ }}`, which escapes (TEMPLATE-SPEC-1
+// §3). The only `{{{ }}}` in this file is the layout's insertion point for an
+// already-rendered child, which is the one place raw HTML is intended.
+//
+// No template is loaded from disk: TEMPLATE-SPEC-1 §7 puts file loading out of
+// scope, so pages are string constants in the binary. That also means a page
+// cannot fail at request time because of a missing file.
+
+from "../vendor/template" import template_render, template_layout
+
+fn views_layout() -> string {
+    return "<!doctype html><html><head><meta charset=\"utf-8\"><title>{{title}}</title></head><body><nav><a href=\"/\">feed</a> | <a href=\"/uploads\">uploads</a> | <a href=\"/login\">login</a> | <a href=\"/register\">register</a></nav><main>{{{body}}}</main></body></html>"
+}
+
+fn views_page(title: string, body: string, data) -> string {
+    let merged = data
+    if merged == null {
+        merged = {}
+    }
+    merged["title"] = title
+    return template_layout(views_layout(), body, merged)
+}
+
+fn views_feedPage(posts, user, csrf: string, error: string) -> string {
+    let data: map = { posts: posts, user: user, csrf: csrf, error: error }
+    let body = template_render("{{#if error}}<p class=\"error\">{{error}}</p>{{/if}}{{#if user}}<p>signed in as <b>{{user.name}}</b></p><form method=\"post\" action=\"/posts\"><input type=\"hidden\" name=\"_csrf\" value=\"{{csrf}}\"><input name=\"body\" placeholder=\"say something\"><button type=\"submit\">post</button></form><form method=\"post\" action=\"/logout\"><input type=\"hidden\" name=\"_csrf\" value=\"{{csrf}}\"><button type=\"submit\">logout</button></form>{{/if}}{{#if user}}{{else}}<p>read-only. <a href=\"/login\">sign in</a> to post.</p>{{/if}}{{#if posts}}<ul class=\"posts\">{{#each posts}}<li>{{name}}: {{body}}</li>{{/each}}</ul>{{else}}<p class=\"empty\">no posts yet</p>{{/if}}", data)
+    return views_page("feed", body, data)
+}
+
+fn views_authPage(mode: string, csrf: string, error: string, user) -> string {
+    let action = "/login"
+    let title = "sign in"
+    let submit = "sign in"
+    let link = "<p>no account? <a href=\"/register\">register</a></p>"
+    if mode == "register" {
+        action = "/register"
+        title = "register"
+        submit = "create account"
+        link = "<p>have an account? <a href=\"/login\">sign in</a></p>"
+    }
+    let data: map = { action: action, title: title, submit: submit, link: link, csrf: csrf, error: error, user: user }
+    let body = template_render("<h1>{{title}}</h1>{{#if error}}<p class=\"error\">{{error}}</p>{{/if}}<form method=\"post\" action=\"{{action}}\"><input type=\"hidden\" name=\"_csrf\" value=\"{{csrf}}\"><p><label>name <input name=\"name\"></label></p><p><label>password <input type=\"password\" name=\"password\"></label></p><button type=\"submit\">{{submit}}</button></form>{{{link}}}", data)
+    return views_page(title, body, data)
+}
+
+fn views_uploadsPage(uploads, user, csrf: string, error: string, saved: string) -> string {
+    let data: map = { uploads: uploads, user: user, csrf: csrf, error: error, saved: saved }
+    let body = template_render("<h1>uploads</h1>{{#if error}}<p class=\"error\">{{error}}</p>{{/if}}{{#if saved}}<p class=\"saved\">stored {{saved}}</p>{{/if}}{{#if user}}<form method=\"post\" action=\"/upload\" enctype=\"multipart/form-data\"><input type=\"hidden\" name=\"_csrf\" value=\"{{csrf}}\"><input type=\"file\" name=\"file\"><button type=\"submit\">upload</button></form>{{else}}<p>sign in to upload</p>{{/if}}{{#if uploads}}<ul class=\"uploads\">{{#each uploads}}<li>{{filename}} ({{size}} bytes) <a href=\"/uploads/{{id}}\">detail</a></li>{{/each}}</ul>{{else}}<p class=\"empty\">no uploads yet</p>{{/if}}", data)
+    return views_page("uploads", body, data)
+}
+
+// One upload's stored hex, shown in full so a client can verify the round trip
+// byte for byte instead of trusting a status code.
+fn views_uploadDetailPage(upload, hex: string, user) -> string {
+    let data: map = { upload: upload, hex: hex, user: user }
+    let body = template_render("<h1>{{upload.filename}}</h1><p>{{upload.size}} bytes</p><pre class=\"hex\">{{hex}}</pre>", data)
+    return views_page("upload", body, data)
+}

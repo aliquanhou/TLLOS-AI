@@ -1,0 +1,274 @@
+// TLL Standard Library - templates (TEMPLATE-SPEC-1, ledger WEB-021)
+//
+// The one rule that matters here: interpolation is escaped unless the caller
+// says otherwise. Everything else in this file exists so that rule is usable —
+// loops and conditions to build lists, layouts to stop repeating <html>, and
+// partials to share a header.
+//
+// Syntax (see docs/spec/TEMPLATE-SPEC.md):
+//   {{ path }}            value, HTML-escaped (the default)
+//   {{{ path }}}          value, raw — the only way to emit markup, on purpose
+//   {{! comment }}        dropped
+//   {{#if path}} … {{else}} … {{/if}}
+//   {{#each path}} … {{/each}}     {{.}} is the element, {{name}} its field
+//   {{> name}}            partial from the map given to the renderer
+//   {{#if}}/{{#each}} bodies are re-scanned per element, never pre-rendered
+//
+// Errors throw rather than return a half page: a page with a value silently
+// missing is worse than a 500 the operator can see.
+
+// === escaping ===
+// '&' first, or every escape would escape the escapes.
+fn template_escape(s: string) -> string {
+    let out = strings.replaceAll(s, "&", "&amp;")
+    out = strings.replaceAll(out, "<", "&lt;")
+    out = strings.replaceAll(out, ">", "&gt;")
+    out = strings.replaceAll(out, "\"", "&quot;")
+    out = strings.replaceAll(out, "'", "&#39;")
+    return out
+}
+
+// How a value becomes text. Containers become "" instead of their JSON: dumping
+// a map into a page is never what the author meant, and JSON key order is not a
+// contract.
+fn template_toText(v) -> string {
+    if v == null {
+        return ""
+    }
+    let t = convert.typeOf(v)
+    if t == "string" {
+        return convert.toString(v)
+    }
+    if t == "int" || t == "float" {
+        return convert.toString(v)
+    }
+    if t == "bool" {
+        if v {
+            return "true"
+        }
+        return "false"
+    }
+    return ""
+}
+
+fn template_truthy(v) -> bool {
+    if v == null {
+        return false
+    }
+    let t = convert.typeOf(v)
+    if t == "bool" {
+        if v {
+            return true
+        }
+        return false
+    }
+    if t == "string" {
+        return strings.length(convert.toString(v)) > 0
+    }
+    if t == "array" {
+        return arrays.length(v) > 0
+    }
+    if t == "int" || t == "float" {
+        return convert.toInt(v) != 0
+    }
+    return true
+}
+
+fn template_isDigits(s: string) -> bool {
+    if strings.length(s) == 0 {
+        return false
+    }
+    let i = 0
+    while i < strings.length(s) {
+        let c = strings.charAt(s, i)
+        if c < "0" || c > "9" {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+// Dotted path: `a.b.c`. Also `a.0.b` through arrays, `.`/`this` for the current
+// value. A missing step returns null, never an error (3.3): a template that
+// breaks because a field is empty is a page that cannot be written.
+fn template_lookupAt(data, extras: map, path: string) -> any {
+    if path == "" {
+        return null
+    }
+    if path == "." || path == "this" {
+        return data
+    }
+    let segs = strings.split(path, ".")
+    let cur = data
+    let i = 0
+    while i < arrays.length(segs) {
+        let seg = strings.trim(convert.toString(arrays.get(segs, i)))
+        if i == 0 && extras != null && extras[seg] != null {
+            // A layout hands the rendered child in through extras (4.2).
+            cur = extras[seg]
+            i = i + 1
+            continue
+        }
+        if cur == null {
+            return null
+        }
+        let t = convert.typeOf(cur)
+        if t == "map" {
+            cur = cur[seg]
+        } else if t == "array" {
+            if template_isDigits(seg) == false {
+                return null
+            }
+            let idx = convert.toInt(seg)
+            if idx < 0 || idx >= arrays.length(cur) {
+                return null
+            }
+            cur = arrays.get(cur, idx)
+        } else {
+            return null
+        }
+        i = i + 1
+    }
+    return cur
+}
+
+// === scanning ===
+// One walk over src from `pos`. Returns { text, next, stop } where `next` is the
+// index after the token that stopped the walk and `stop` is that token's text.
+// Passing `stop1`/`stop2` is how #if and #each find their own closing tag, and
+// why a nested block never needs a second parser.
+fn template_walk(src: string, pos: int, data, extras: map, partials: map,
+                 stop1: string, stop2: string, depth: int) -> map {
+    if depth > 16 {
+        throw "template: partial nesting deeper than 16 levels"
+    }
+    let text = ""
+    let total = strings.length(src)
+    while pos < total {
+        let rest = strings.substring(src, pos, total)
+        let at = strings.indexOf(rest, "{{")
+        if at < 0 {
+            text = text + rest
+            return { text: text, next: total, stop: "" }
+        }
+        if at > 0 {
+            text = text + strings.substring(src, pos, pos + at)
+        }
+        let start = pos + at
+        let tail = strings.substring(src, start, total)
+        let inner = ""
+        let after = 0
+        let triple = false
+        if strings.startsWith(tail, "{{{") {
+            let close = strings.indexOf(strings.substring(src, start + 3, total), "}}}")
+            if close < 0 {
+                throw "template: unterminated {{{ at offset " + convert.toString(start)
+            }
+            inner = strings.substring(src, start + 3, start + 3 + close)
+            after = start + 6 + close
+            triple = true
+        } else {
+            let close = strings.indexOf(strings.substring(src, start + 2, total), "}}")
+            if close < 0 {
+                throw "template: unterminated {{ at offset " + convert.toString(start)
+            }
+            inner = strings.substring(src, start + 2, start + 2 + close)
+            after = start + 4 + close
+        }
+        let tag = strings.trim(inner)
+        if tag == "" {
+            throw "template: empty tag at offset " + convert.toString(start)
+        }
+
+        if triple {
+            text = text + template_toText(template_lookupAt(data, extras, tag))
+            pos = after
+        } else if strings.startsWith(tag, "!") {
+            pos = after
+        } else if tag == stop1 || tag == stop2 {
+            return { text: text, next: after, stop: tag }
+        } else if strings.startsWith(tag, "/") {
+            throw "template: unexpected closing tag '{{" + tag + "}}' at offset " + convert.toString(start)
+        } else if strings.startsWith(tag, "#if ") {
+            let name = strings.trim(strings.substring(tag, 4, strings.length(tag)))
+            let thenPart = template_walk(src, after, data, extras, partials, "else", "/if", depth)
+            let thenStop = convert.toString(thenPart["stop"])
+            if thenStop == "" {
+                throw "template: {{#if}} without {{/if}} at offset " + convert.toString(start)
+            }
+            let nextPos = convert.toInt(convert.toString(thenPart["next"]))
+            let chosen = ""
+            if template_truthy(template_lookupAt(data, extras, name)) {
+                chosen = convert.toString(thenPart["text"])
+                if thenStop == "else" {
+                    let skip = template_walk(src, nextPos, data, extras, partials, "/if", "", depth)
+                    nextPos = convert.toInt(convert.toString(skip["next"]))
+                }
+            } else if thenStop == "else" {
+                let elsePart = template_walk(src, nextPos, data, extras, partials, "/if", "", depth)
+                chosen = convert.toString(elsePart["text"])
+                nextPos = convert.toInt(convert.toString(elsePart["next"]))
+            }
+            text = text + chosen
+            pos = nextPos
+        } else if strings.startsWith(tag, "#each ") {
+            let name = strings.trim(strings.substring(tag, 6, strings.length(tag)))
+            let list = template_lookupAt(data, extras, name)
+            let count = 0
+            if convert.typeOf(list) == "array" {
+                count = arrays.length(list)
+            }
+            let out = ""
+            let nextPos = after
+            if count == 0 {
+                let emptyBlock = template_walk(src, after, data, extras, partials, "/each", "", depth)
+                if convert.toString(emptyBlock["stop"]) == "" {
+                    throw "template: {{#each}} without {{/each}} at offset " + convert.toString(start)
+                }
+                nextPos = convert.toInt(convert.toString(emptyBlock["next"]))
+            } else {
+                let k = 0
+                while k < count {
+                    let piece = template_walk(src, after, arrays.get(list, k), {}, partials, "/each", "", depth)
+                    out = out + convert.toString(piece["text"])
+                    nextPos = convert.toInt(convert.toString(piece["next"]))
+                    k = k + 1
+                }
+            }
+            text = text + out
+            pos = nextPos
+        } else if strings.startsWith(tag, ">") {
+            let pname = strings.trim(strings.substring(tag, 1, strings.length(tag)))
+            let psrc = partials[pname]
+            if psrc != null {
+                let rendered = template_walk(convert.toString(psrc), 0, data, extras, partials, "", "", depth + 1)
+                text = text + convert.toString(rendered["text"])
+            }
+            pos = after
+        } else {
+            text = text + template_escape(template_toText(template_lookupAt(data, extras, tag)))
+            pos = after
+        }
+    }
+    return { text: text, next: total, stop: "" }
+}
+
+// === public API ===
+fn template_render(src: string, data) -> string {
+    let r = template_walk(src, 0, data, {}, {}, "", "", 0)
+    return convert.toString(r["text"])
+}
+
+fn template_renderWith(src: string, data, partials: map) -> string {
+    let r = template_walk(src, 0, data, {}, partials, "", "", 0)
+    return convert.toString(r["text"])
+}
+
+// Layout inheritance without merging maps: the layout reaches the already
+// rendered child through `{{{body}}}`, everything else still comes from `data`.
+fn template_layout(layout: string, body: string, data) -> string {
+    let extras: map = { body: body }
+    let r = template_walk(layout, 0, data, extras, {}, "", "", 0)
+    return convert.toString(r["text"])
+}

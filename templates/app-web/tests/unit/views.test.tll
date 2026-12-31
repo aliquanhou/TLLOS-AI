@@ -1,0 +1,67 @@
+// views.test.tll — pages escape, so a value with HTML in it cannot become HTML.
+//
+// These assertions are about the template engine's contract as this app uses it
+// (TEMPLATE-SPEC-1 §3): `{{ }}` escapes, the layout's `{{{body}}}` is the only
+// raw insertion, and a page with no data still renders.
+
+from "../../src/views" import views_layout, views_page, views_feedPage, views_authPage,
+    views_uploadsPage, views_uploadDetailPage
+
+fn ok(name: string, condition: bool) {
+    if condition {
+        io.println("ok - " + name)
+    } else {
+        throw "FAIL - " + name
+    }
+}
+
+fn main() {
+    let xss = "<script>alert('x')</script>"
+
+    let feed = views_feedPage([], null, "", "")
+    ok("feed renders with no posts", strings.contains(feed, "no posts yet"))
+    ok("feed has no sign-in form when anonymous", strings.contains(feed, "/posts") == false)
+    ok("feed shows the read-only hint when anonymous", strings.contains(feed, "read-only"))
+
+    let dangerous = views_feedPage([{ name: xss, body: xss }], null, "", "")
+    ok("a post body is escaped", strings.contains(dangerous, "<script>alert") == false)
+    ok("a post body appears as text", strings.contains(dangerous, "&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;"))
+    ok("an author name is escaped", strings.contains(dangerous, "&lt;/script&gt;: "))
+
+    let signedIn = views_feedPage([], { id: 1, name: "ada" }, "token123", "")
+    ok("feed has the post form when signed in", strings.contains(signedIn, "action=\"/posts\""))
+    ok("feed carries the csrf token", strings.contains(signedIn, "value=\"token123\""))
+    ok("feed shows the signed-in name", strings.contains(signedIn, "<b>ada</b>"))
+
+    let errorPage = views_feedPage([], null, "", "a post needs some text")
+    ok("an error is rendered", strings.contains(errorPage, "a post needs some text"))
+    let errorXss = views_feedPage([], null, "", xss)
+    ok("an error message is escaped", strings.contains(errorXss, "<script>alert") == false)
+
+    let login = views_authPage("login", "tok", "", null)
+    ok("login page posts to /login", strings.contains(login, "action=\"/login\""))
+    ok("login page has a password field", strings.contains(login, "type=\"password\""))
+    let register = views_authPage("register", "tok", "", null)
+    ok("register page posts to /register", strings.contains(register, "action=\"/register\""))
+    ok("register page links back to login", strings.contains(register, "href=\"/login\""))
+
+    let uploads = views_uploadsPage([{ id: 7, filename: xss, size: 16 }], { id: 1, name: "ada" }, "tok", "", "")
+    ok("uploads list renders the size", strings.contains(uploads, "16 bytes"))
+    ok("an upload filename is escaped", strings.contains(uploads, "<script>alert") == false)
+    ok("an upload links to its detail page", strings.contains(uploads, "href=\"/uploads/7\""))
+    let noUploads = views_uploadsPage([], null, "", "", "")
+    ok("uploads page says when there are none", strings.contains(noUploads, "no uploads yet"))
+    ok("uploads page asks anonymous visitors to sign in", strings.contains(noUploads, "sign in to upload"))
+
+    let detail = views_uploadDetailPage({ filename: "p.png", size: 4 }, "89504e47", null)
+    ok("detail page shows the hex", strings.contains(detail, "89504e47"))
+    ok("detail page shows the size", strings.contains(detail, "4 bytes"))
+
+    // The layout is the only place raw HTML is inserted, and it inserts exactly
+    // the body it was handed.
+    let layout = views_layout()
+    ok("layout has the raw body slot", strings.contains(layout, "{{{body}}}"))
+    let page = views_page("t", "<b>x</b>", {})
+    ok("layout wraps a body without re-escaping it", strings.contains(page, "<main><b>x</b></main>"))
+    ok("layout escapes the title", views_page("<i>t</i>", "b", {}) == views_page("<i>t</i>", "b", {}) && strings.contains(views_page("<i>t</i>", "b", {}), "&lt;i&gt;t&lt;/i&gt;"))
+}

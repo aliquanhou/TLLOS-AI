@@ -1,0 +1,355 @@
+// routes.tll — every handler, wired to the store and the session store.
+//
+// Handlers take (store, db, dataRoot, req) as closures, so nothing here depends
+// on module-level mutable state and each one is callable from a unit test with a
+// real in-memory database.
+//
+// The rule every write handler follows, in this order:
+//   1. resolve the session (create one for an anonymous visitor, so the form it
+//      is about to receive has a CSRF token to carry back);
+//   2. verify the CSRF token before reading a single field;
+//   3. verify the caller is signed in, when the action needs it;
+//   4. validate input, write through db with parameters, redirect.
+
+from "../vendor/httpd" import httpd_json, httpd_html, httpd_redirect, httpd_notFound,
+    httpd_newRouter, httpd_get, httpd_post, httpd_setNotFound,
+    httpd_formValue, httpd_isMultipart, httpd_multipartFile, httpd_multipartValue
+from "../vendor/session" import session_load, session_create, session_save,
+    session_attach, session_csrfToken, session_checkCsrf, session_destroy
+from "./auth" import auth_newSalt, auth_hashPassword, auth_verifyPassword, auth_validateName, auth_validatePassword
+from "./store" import store_findUser, store_createUser, store_addPost, store_listPosts,
+    store_addUpload, store_listUploads, store_uploadById, store_countUsers
+from "./views" import views_feedPage, views_authPage, views_uploadsPage, views_uploadDetailPage
+
+// The session for this request, created on demand so the CSRF token has a home
+// even before anyone signs in. One file per anonymous visitor is the cost of a
+// stateless page being able to carry a token at all; session_sweep exists for it.
+export fn ensureSession(store, req) -> map {
+    let sess = session_load(store, req)
+    if sess == null {
+        sess = session_create(store, {})
+    }
+    return sess
+}
+
+// {id, name} when signed in, otherwise null. The id is read from the session
+// record, never from a cookie or a query parameter.
+export fn sessionUser(store, sess) -> any {
+    let data = sess["data"]
+    if data == null {
+        return null
+    }
+    let userId = data["userId"]
+    if userId == null {
+        return null
+    }
+    return { id: convert.toInt(userId), name: convert.toString(data["name"]) }
+}
+
+// CSRF covers both form shapes: the library reads the header and the urlencoded
+// field, and a multipart body carries the same hidden field in its own encoding.
+export fn csrfOk(store, req, sess) -> bool {
+    if session_checkCsrf(store, req, sess) == true {
+        return true
+    }
+    if httpd_isMultipart(req) == true {
+        let token = httpd_multipartValue(req, "_csrf")
+        if token == "" {
+            return false
+        }
+        return hmac.verify(convert.toString(store["key"]), "csrf:" + convert.toString(sess["id"]), token)
+    }
+    return false
+}
+
+// Keep a filename usable as a local path component: everything outside a small
+// allow-list becomes '_', and a leading '.' is defused. An empty result gets a
+// placeholder rather than producing a file called ".hex".
+export fn safeFilename(name: string) -> string {
+    let out = ""
+    let i = 0
+    while i < strings.length(name) {
+        let c = strings.charAt(name, i)
+        let ok = false
+        if c >= "a" && c <= "z" { ok = true }
+        if c >= "A" && c <= "Z" { ok = true }
+        if c >= "0" && c <= "9" { ok = true }
+        if c == "_" || c == "-" { ok = true }
+        if out != "" && c == "." { ok = true }
+        if ok == true {
+            out = out + c
+        } else {
+            out = out + "_"
+        }
+        i = i + 1
+    }
+    if out == "" {
+        return "upload"
+    }
+    return out
+}
+
+// A read-only page does not need a session, and creating one for every anonymous
+// visitor would write a file per page view. So the feed and the uploads list use
+// whatever session exists; only a page that carries a form creates one.
+fn feedResponse(store, db, req, error: string) -> map {
+    let sess = session_load(store, req)
+    let user = null
+    let token = ""
+    if sess != null {
+        user = sessionUser(store, sess)
+        token = session_csrfToken(store, sess)
+    }
+    let resp = httpd_html(views_feedPage(store_listPosts(db), user, token, error), 200)
+    session_attach(store, resp, sess)
+    return resp
+}
+
+fn authResponse(store, req, mode: string, error: string, status: int) -> map {
+    let sess = ensureSession(store, req)
+    let user = sessionUser(store, sess)
+    let resp = httpd_html(views_authPage(mode, session_csrfToken(store, sess), error, user), status)
+    session_attach(store, resp, sess)
+    return resp
+}
+
+fn handleRegister(store, db, req) -> map {
+    let sess = ensureSession(store, req)
+    if csrfOk(store, req, sess) == false {
+        let resp = httpd_html(views_authPage("register", "", "form expired, please retry", null), 403)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    let name = httpd_formValue(req, "name")
+    let password = httpd_formValue(req, "password")
+    let problem = auth_validateName(name)
+    if problem == "" {
+        problem = auth_validatePassword(password)
+    }
+    if problem != "" {
+        let resp = httpd_html(views_authPage("register", session_csrfToken(store, sess), problem, null), 400)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    let salt = auth_newSalt()
+    let hash = auth_hashPassword(salt, password)
+    let userId = store_createUser(db, name, salt, hash)
+    if userId < 0 {
+        let resp = httpd_html(views_authPage("register", session_csrfToken(store, sess), "that name is taken", null), 409)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    // Registering signs you in: the alternative is asking for the same password
+    // twice and calling the second time a login.
+    session_save(store, sess, { userId: userId, name: name })
+    let resp = httpd_redirect("/", 302)
+    session_attach(store, resp, sess)
+    return resp
+}
+
+fn handleLogin(store, db, req) -> map {
+    let sess = ensureSession(store, req)
+    if csrfOk(store, req, sess) == false {
+        let resp = httpd_html(views_authPage("login", "", "form expired, please retry", null), 403)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    let name = httpd_formValue(req, "name")
+    let password = httpd_formValue(req, "password")
+    let row = store_findUser(db, name)
+    // One message for "no such user" and "wrong password": telling them apart
+    // hands out a list of valid account names.
+    let failure = "wrong name or password"
+    if row == null {
+        let resp = httpd_html(views_authPage("login", session_csrfToken(store, sess), failure, null), 401)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    let salt = convert.toString(row["salt"])
+    let expected = convert.toString(row["pass_hash"])
+    if auth_verifyPassword(salt, password, expected) == false {
+        let resp = httpd_html(views_authPage("login", session_csrfToken(store, sess), failure, null), 401)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    session_save(store, sess, { userId: convert.toInt(row["id"]), name: convert.toString(row["name"]) })
+    let resp = httpd_redirect("/", 302)
+    session_attach(store, resp, sess)
+    return resp
+}
+
+fn handleLogout(store, req) -> map {
+    let sess = ensureSession(store, req)
+    let resp = httpd_redirect("/login", 302)
+    if csrfOk(store, req, sess) == false {
+        resp = httpd_json({ error: "csrf_token_invalid" }, 403)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    // Expires the cookie in this response and deletes the record behind it: a
+    // logout that only clears the cookie leaves a replayable session file.
+    session_destroy(store, resp, sess)
+    return resp
+}
+
+fn handlePostCreate(store, db, req) -> map {
+    let sess = ensureSession(store, req)
+    let user = sessionUser(store, sess)
+    if user == null {
+        let resp = httpd_redirect("/login", 302)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    if csrfOk(store, req, sess) == false {
+        let resp = httpd_html(views_feedPage(store_listPosts(db), user, session_csrfToken(store, sess), "form expired, please retry"), 403)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    let body = strings.trim(httpd_formValue(req, "body"))
+    if body == "" {
+        let resp = httpd_html(views_feedPage(store_listPosts(db), user, session_csrfToken(store, sess), "a post needs some text"), 400)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    store_addPost(db, convert.toInt(user["id"]), body)
+    let resp = httpd_redirect("/", 302)
+    session_attach(store, resp, sess)
+    return resp
+}
+
+fn handleUploadsPage(store, db, req, saved: string) -> map {
+    let sess = session_load(store, req)
+    let user = null
+    let token = ""
+    if sess != null {
+        user = sessionUser(store, sess)
+        token = session_csrfToken(store, sess)
+    }
+    let resp = httpd_html(views_uploadsPage(store_listUploads(db), user, token, "", saved), 200)
+    session_attach(store, resp, sess)
+    return resp
+}
+
+// The bytes go to data/uploads/<id>.hex as the hex projection of exactly what
+// arrived; the row keeps the size the parser counted. A test can compare both
+// against what it sent, which is the difference between "upload worked" and
+// "upload stored the right bytes".
+fn handleUploadPost(store, db, dataRoot: string, req) -> map {
+    let sess = ensureSession(store, req)
+    let user = sessionUser(store, sess)
+    if user == null {
+        let resp = httpd_redirect("/login", 302)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    if csrfOk(store, req, sess) == false {
+        let resp = httpd_html(views_uploadsPage(store_listUploads(db), user, session_csrfToken(store, sess), "form expired, please retry", ""), 403)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    let file = httpd_multipartFile(req, "file")
+    if file == null {
+        let resp = httpd_html(views_uploadsPage(store_listUploads(db), user, session_csrfToken(store, sess), "no file in the request", ""), 400)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    let filename = convert.toString(file["filename"])
+    if filename == "" {
+        let resp = httpd_html(views_uploadsPage(store_listUploads(db), user, session_csrfToken(store, sess), "no file in the request", ""), 400)
+        session_attach(store, resp, sess)
+        return resp
+    }
+    let payload = file["data"]
+    let size = convert.toInt(file["size"])
+    let dir = dataRoot + "/uploads"
+    if fs.exists(dir) == false {
+        fs.mkdir(dir)
+    }
+    let stamp = convert.toString(time.now())
+    let base = safeFilename(filename)
+    let rel = "uploads/" + stamp + "-" + base + ".hex"
+    fs.writeFile(dataRoot + "/" + rel, bytes.toHex(payload))
+    let uploadId = store_addUpload(db, convert.toInt(user["id"]), filename, size, rel)
+    let resp = httpd_redirect("/uploads/" + convert.toString(uploadId), 302)
+    session_attach(store, resp, sess)
+    return resp
+}
+
+fn handleUploadDetail(store, db, dataRoot: string, req) -> map {
+    let sess = session_load(store, req)
+    let user = null
+    if sess != null {
+        user = sessionUser(store, sess)
+    }
+    let raw = convert.toString(req["params"]["id"])
+    let id = convert.toInt(raw)
+    let row = store_uploadById(db, id)
+    if row == null {
+        let resp = httpd_notFound()
+        session_attach(store, resp, sess)
+        return resp
+    }
+    let rel = convert.toString(row["hex_path"])
+    let hex = ""
+    let p = dataRoot + "/" + rel
+    if fs.exists(p) == true {
+        hex = fs.readFile(p)
+    }
+    let resp = httpd_html(views_uploadDetailPage(row, hex, user), 200)
+    session_attach(store, resp, sess)
+    return resp
+}
+
+export fn makeRouter(store, db, dataRoot: string) -> map {
+    let router = httpd_newRouter()
+
+    httpd_get(router, "/health", fn(req) {
+        return httpd_json({ status: "ok", service: "app-web", users: store_countUsers(db) }, 200)
+    })
+
+    httpd_get(router, "/", fn(req) {
+        return feedResponse(store, db, req, "")
+    })
+
+    httpd_get(router, "/register", fn(req) {
+        return authResponse(store, req, "register", "", 200)
+    })
+
+    httpd_post(router, "/register", fn(req) {
+        return handleRegister(store, db, req)
+    })
+
+    httpd_get(router, "/login", fn(req) {
+        return authResponse(store, req, "login", "", 200)
+    })
+
+    httpd_post(router, "/login", fn(req) {
+        return handleLogin(store, db, req)
+    })
+
+    httpd_post(router, "/logout", fn(req) {
+        return handleLogout(store, req)
+    })
+
+    httpd_post(router, "/posts", fn(req) {
+        return handlePostCreate(store, db, req)
+    })
+
+    httpd_get(router, "/uploads", fn(req) {
+        return handleUploadsPage(store, db, req, "")
+    })
+
+    httpd_post(router, "/upload", fn(req) {
+        return handleUploadPost(store, db, dataRoot, req)
+    })
+
+    httpd_get(router, "/uploads/:id", fn(req) {
+        return handleUploadDetail(store, db, dataRoot, req)
+    })
+
+    httpd_setNotFound(router, fn(req) {
+        return httpd_notFound()
+    })
+
+    return router
+}
