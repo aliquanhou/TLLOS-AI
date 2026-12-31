@@ -1,0 +1,7 @@
+// line comment
+/* block
+   comment */
+fn main() -> int {
+    io.println("tab:\there \\ \"quote\"")
+    return 7
+}

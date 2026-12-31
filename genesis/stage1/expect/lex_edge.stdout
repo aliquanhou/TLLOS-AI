@@ -1,0 +1,17 @@
+4:ID:fn
+4:ID:main
+4:PUNCT:(
+4:PUNCT:)
+4:PUNCT:->
+4:ID:int
+4:PUNCT:{
+5:ID:io
+5:PUNCT:.
+5:ID:println
+5:PUNCT:(
+5:STR:tab:	here \ "quote"
+5:PUNCT:)
+6:ID:return
+6:INT:7
+7:PUNCT:}
+8:EOF:-

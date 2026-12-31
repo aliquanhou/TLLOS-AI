@@ -1,0 +1,17 @@
+1:ID:fn
+1:ID:main
+1:PUNCT:(
+1:PUNCT:)
+1:PUNCT:->
+1:ID:int
+1:PUNCT:{
+2:ID:io
+2:PUNCT:.
+2:ID:println
+2:PUNCT:(
+2:STR:Hello, TLL OS!
+2:PUNCT:)
+3:ID:return
+3:INT:0
+4:PUNCT:}
+5:EOF:-

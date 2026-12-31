@@ -1,0 +1,7 @@
+from "../lexer.tll" import lex, dump
+
+fn main() -> int {
+    let src = fs.readFile("genesis/stage1/tests/lex_ops_input.tll")
+    dump(lex(src))
+    return 0
+}

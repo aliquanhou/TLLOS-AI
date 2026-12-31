@@ -42,7 +42,11 @@ L-111,lang,&& 与 || 短路消偏离,DONE,右操作数在已决定结果的路�
 V-004,gate,证据锚点门,DONE,台账声明的 seedc.c sha256 前缀必须等于磁盘实际哈希,verify.ps1 -> MATCH S-001 与磁盘一致,新证据类型同时加入锚点解析,-,genesis/verify.ps1
 V-003,gate,语料扩到 20 正例与 5 负例,DONE,实得 20 正例与 8 负例 全绿 且负例全部登记条款,genesis\run-genesis.ps1 -> 20 pass 0 fail / 8 rejected 0 holes / spec 49 clauses all referenced,无,L-101,genesis/tests
 P-001,platform,跨平台复跑（Linux 与 macOS）,DONE,Linux 与 macOS 上各有一份来自干净检出的通过记录（CI runner 即他人机器）,templates run 52806272415 -> windows-x64 + linux-x64 + macos-arm64 三平台 success；本机仍只 Windows,无,-,genesis/LADDER.md §5
-G-201,build,stage1 自举不动点,PLANNED,seedc 产出的编译器能用自己重编自己 且二次产物字节相同,无,等 M-001 与 M-002 与 L-107 全部完成后立项,-,genesis/LADDER.md §5
+G-201,build,stage1 自举不动点,OPEN,seedc 产出的编译器能用自己重编自己 且二次产物字节相同,四片已拆 目前仅 G-202 词法器绿（genesis/stage1.ps1 -> STAGE1 GREEN 3 用例 exact）其余三片未做,推进 G-203 解析器,G-205,genesis/LADDER.md §5
+G-202,build,stage1 词法器（四片之一）,DONE,三例 token 流逐字节命中先写的手写期望 且库模块不含 main 且门禁可拦截,genesis/stage1.ps1 -> STAGE1 GREEN（gate1 库无 main ok；gate2 3 用例 3 期望全在；gate3 lex_hello 17 行 / lex_ops 69 行 / lex_edge 17 行逐字节 exact）；反向实测 手改期望一字符 -> RED 1 finding、库内加 main -> RED 4 findings,无,G-203,genesis/STAGE1.md §4
+G-203,build,stage1 解析器（四片之一）,PLANNED,token 流能被解析成 AST 且 AST 文本 dump 与手写期望逐字节相等,无,G-202 已 DONE 写 genesis/stage1/parser.tll 与 AST 文本契约,G-202,genesis/STAGE1.md §5
+G-204,build,stage1 代码生成（四片之一）,PLANNED,AST 能生成 tllvm 可执行的 tllbc 且 01_hello 输出与主期望一致,无,G-203 完成后写 genesis/stage1/codegen.tll,G-203,genesis/STAGE1.md §3
+G-205,build,stage1 自吸收（四片之四）,PLANNED,stage1 编 compiler 得 stage2 且 stage2 编同源得 stage3 且 stage2 与 stage3 逐字节相同,无,G-204 完成后接自吸收链,G-204,genesis/STAGE1.md §1
 G-301,build,TLL-2 类型检查可枚举,PLANNED,类型检查错误可按条款枚举 且每条有负例,无,待 G-201 完成后立项,G-201,genesis/LADDER.md §5
 G-401,build,退役旧种子,DONE,仓库内不再有来源不可验证的二进制火种；从源码重建 tllc 由不动点判据守住,删 compiler/compiler.tllbc 1190237 B 95F6E4E2 -> stage 0 改为已提交的 tools/TLLC/tllc.tllbc -> 重建产物 55A33205 与提交件逐字节相同 实测 PASS -> 反向探针改一字节即报红,无,-,genesis/DISPOSAL-2026-12-30.md §B
 M-001,doc,模块与 import 设计,DONE,docs/MODULES.md 落地且被 BACKLOG 引用,docs/MODULES.md 已落地 D-M1..D-M8 八条加 9 条判据 -> genesis/BACKLOG-v1.x.md §M-001 已引用并附设计落点,无,-,docs/MODULES.md
