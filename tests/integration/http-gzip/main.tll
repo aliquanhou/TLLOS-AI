@@ -1,0 +1,50 @@
+// WEB-025 fixture: a router with gzip turned on.
+//
+// Start: tllvm main.tllbc <addr>
+//   GET /text   3000-byte text body (compressible)
+//   GET /json   json body above the compression threshold
+//   GET /small  short body, below the threshold
+//   anything else -> 404
+//
+// The fixture asserts nothing itself; tests/integration/http-gzip/test.ps1 reads
+// the wire and inflates what comes back with a standard inflater.
+
+from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_text, httpd_json,
+    httpd_listen, httpd_enableGzip
+
+fn repeat(chunk: string, times: int) -> string {
+    let out = ""
+    let i = 0
+    while i < times {
+        out = out + chunk
+        i = i + 1
+    }
+    return out
+}
+
+fn bigText() -> string {
+    return repeat("tllos gzip fixture line: the same sentence over and over. ", 60)
+}
+
+fn textHandler(req: map) -> map {
+    return httpd_text(bigText(), 200)
+}
+
+fn jsonHandler(req: map) -> map {
+    return httpd_json({ items: ["alpha", "beta", "gamma"], note: repeat("json payload ", 40) }, 200)
+}
+
+fn smallHandler(req: map) -> map {
+    return httpd_text("tiny", 200)
+}
+
+fn main() {
+    let args = process.argv
+    let addr = convert.toString(arrays.get(args, 2))
+    let router = httpd_newRouter()
+    httpd_get(router, "/text", textHandler)
+    httpd_get(router, "/json", jsonHandler)
+    httpd_get(router, "/small", smallHandler)
+    httpd_enableGzip(router)
+    httpd_listen(router, addr)
+}

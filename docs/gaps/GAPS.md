@@ -1,20 +1,20 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `27f3493`。
+> 源提交 `a5d08d4`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 85 |
-| 未关闭 | 23 |
-| 未关闭·去重后 | 15 |
+| 未关闭 | 22 |
+| 未关闭·去重后 | 14 |
 | P0（挡住对外可用） | 9 |
 | P0·去重后 | 1 |
-| P1（能跑但不够生产） | 12 |
+| P1（能跑但不够生产） | 11 |
 | P2（体验与生态） | 2 |
-| 已关闭（E1） | 62 |
+| 已关闭（E1） | 63 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
@@ -34,7 +34,7 @@
 | HTTP-020 | language | 响应压缩（gzip/deflate） ≈ WEB-025 | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） | ledger:language |
 | HTTP-022 | language | 动态响应体上限 256 MiB ≈ WEB-018 | 动态生成 >256 MiB 直接 500，且大响应全量在内存 | 动态响应改分块写（依赖 HTTP-007 chunked） | ledger:language |
 
-## P1 · 能跑但不够生产 (12)
+## P1 · 能跑但不够生产 (11)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -48,7 +48,6 @@
 | TOOL-001 | toolchain | 基准 harness（调用分发 / order-book） | bench/results.json 两次运行偏差 <5%，且被 check 门禁引用 | 写 bench/call_dispatch.tll 与 scripts/bench.ps1 | manual |
 | TOOL-002 | toolchain | examples/ 目录与可运行示例 | 干净 clone 下 5 个示例零改动跑通 | 建 examples/ 并纳入 CI | manual |
 | TOOL-003 | toolchain | 发布产物与版本语义 | 每个 tag 有可下载产物；发行版号与 bytecode 版本分开标注 | 定版本规则并出 release 脚本 | manual |
-| WEB-025 | web | gzip 压缩 | Accept-Encoding: gzip → Content-Encoding: gzip，解压后与原字节一致 | M4 | ledger:web |
 | WEB-026 | web | 限流（按 IP / token） | 每 IP 每分钟 100 次，超出 429 且带 Retry-After | M4 | ledger:web |
 
 ## P2 · 体验与生态 (2)
@@ -58,7 +57,7 @@
 | AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
 | TOOL-004 | toolchain | 断点 / 单步 / 栈回溯 | 能在一个 .tll 上断点，异常时打印完整 TLL 栈帧 | 设计最小 CLI 调试器或 DAP | manual |
 
-## 已关闭 · E1（有可失败的门禁） (62)
+## 已关闭 · E1（有可失败的门禁） (63)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -116,6 +115,7 @@
 | WEB-022 | web | SQL 参数绑定与事务 | 注入载荷 OR 1=1 不生效；commit/rollback 结果可验 | M4 | ledger:web |
 | WEB-023 | web | app-web 模板（登录 + CRUD + 上传） | 生成项目 → 一条命令起服务 → 注册/登录/发帖/上传全流程跑通，模板 G1-G8 全绿 | M4 | ledger:web |
 | WEB-024 | web | 部署口径（反代 + TLS + 服务单元） | nginx 反代 + TLS 终止示例可复跑；直连明文风险声明；systemd 与 Windows 服务单元示例 | M4 | ledger:web |
+| WEB-025 | web | gzip 压缩 | Accept-Encoding: gzip → Content-Encoding: gzip，解压后与原字节一致 | M4 | ledger:web |
 | WEB-027 | web | 健康检查端点 | /healthz 返回 200 且不触达业务逻辑；listen 后立即可用 | M4 | ledger:web |
 | WEB-028 | web | 配置化（端口/上限/日志/静态根） | 以上参数由配置文件或环境变量提供，改配置无需重编译 | M4 | ledger:web |
 | WEB-029 | web | 并发断言测服务器并发，不测客户端起线程 | 计时窗内不含客户端进程/线程创建；8 个连接在计时前建好；同一二进制的两种模式墙钟可比 | M3 | ledger:web |

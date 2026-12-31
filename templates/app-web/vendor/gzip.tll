@@ -1,0 +1,558 @@
+// TLL Standard Library - gzip (RFC 1951 DEFLATE + RFC 1952 container)
+//
+// Why in pure TLL: this toolchain has no zlib headers to link against, and a
+// compression path that only exists on the developer's machine is not a feature.
+// So the encoder and the decoder both live here.
+//
+// Scope, stated plainly (GZIP-SPEC-1):
+//   * encoder: one final block, fixed Huffman codes, LZ77 with a 4 KiB window;
+//   * decoder: stored blocks and fixed-Huffman blocks; a dynamic-Huffman block
+//     (BTYPE=10) is rejected with an error instead of being decoded wrongly,
+//     because this module's own output never uses one;
+//   * inputs are byte strings: a TLL string is a byte string, so strings.length
+//     and charCodeAt already work on bytes.
+
+// === CRC-32 (the gzip trailer) ===
+//
+// Nibble table: four bits at a time keeps the table at 16 entries instead of
+// 256, which matters when the table has to live in source.
+
+fn gzip_nibbleTable() -> list {
+    return [
+        0x00000000, 0x1DB71064, 0x3B6E20C8, 0x26D930AC,
+        0x76DC4190, 0x6B6B51F4, 0x4DB26158, 0x5005713C,
+        0xEDB88320, 0xF00F9344, 0xD6D6A3E8, 0xCB61B38C,
+        0x9B64C2B0, 0x86D3D2D4, 0xA00AE278, 0xBDBDF21C
+    ]
+}
+
+fn gzip_crc(b: bytes) -> int {
+    let table = gzip_nibbleTable()
+    let crc = 0xFFFFFFFF
+    let i = 0
+    let n = bytes.length(b)
+    while i < n {
+        crc = crc ^ bytes.get(b, i)
+        crc = (crc >> 4) ^ convert.toInt(arrays.get(table, crc & 0xF))
+        crc = (crc >> 4) ^ convert.toInt(arrays.get(table, crc & 0xF))
+        i = i + 1
+    }
+    return crc ^ 0xFFFFFFFF
+}
+
+// === Byte output ===
+//
+// A writer is a map so it can be updated in place: `bits` holds whole bytes,
+// `pending` holds the low `count` bits that are not a full byte yet.
+
+fn gzip_newWriter() -> map {
+    return { bits: [], pending: 0, count: 0 }
+}
+
+// DEFLATE packs values LSB-first, but Huffman codes go MSB-first
+// (RFC 1951 §3.1.1), so a code is reversed before it enters the writer.
+fn gzip_reverseBits(code: int, width: int) -> int {
+    let out = 0
+    let v = code
+    let i = 0
+    while i < width {
+        out = (out << 1) | (v & 1)
+        v = v >> 1
+        i = i + 1
+    }
+    return out
+}
+
+fn gzip_putBits(w: map, value: int, width: int) -> void {
+    let pending = convert.toInt(w["pending"])
+    let count = convert.toInt(w["count"])
+    let v = value
+    let i = 0
+    while i < width {
+        pending = pending | ((v & 1) << count)
+        count = count + 1
+        if count == 8 {
+            arrays.push(w["bits"], pending & 0xFF)
+            pending = 0
+            count = 0
+        }
+        v = v >> 1
+        i = i + 1
+    }
+    w["pending"] = pending
+    w["count"] = count
+}
+
+fn gzip_putCode(w: map, code: int, width: int) -> void {
+    gzip_putBits(w, gzip_reverseBits(code, width), width)
+}
+
+fn gzip_alignToByte(w: map) -> void {
+    if convert.toInt(w["count"]) > 0 {
+        arrays.push(w["bits"], convert.toInt(w["pending"]) & 0xFF)
+        w["pending"] = 0
+        w["count"] = 0
+    }
+}
+
+fn gzip_intsToBytes(values: list) -> bytes {
+    let hex = ""
+    let digits = "0123456789abcdef"
+    let i = 0
+    let n = arrays.length(values)
+    while i < n {
+        let byte = convert.toInt(arrays.get(values, i))
+        hex = hex + strings.charAt(digits, byte >> 4) + strings.charAt(digits, byte & 0xF)
+        i = i + 1
+    }
+    return bytes.fromHex(hex)
+}
+
+fn gzip_writerBytes(w: map) -> bytes {
+    return gzip_intsToBytes(w["bits"])
+}
+
+fn gzip_u32LE(value: int) -> list {
+    let v = value & 0xFFFFFFFF
+    return [v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF, (v >> 24) & 0xFF]
+}
+
+// === Fixed Huffman tables (RFC 1951 §3.2.6) ===
+
+fn gzip_putSymbol(w: map, sym: int) -> void {
+    if sym <= 143 {
+        gzip_putCode(w, 0x30 + sym, 8)
+        return
+    }
+    if sym <= 255 {
+        gzip_putCode(w, 0x190 + (sym - 144), 9)
+        return
+    }
+    if sym <= 279 {
+        gzip_putCode(w, sym - 256, 7)
+        return
+    }
+    gzip_putCode(w, 0xC0 + (sym - 280), 8)
+}
+
+// length 3..258 -> {code, extraBits, extraVal}
+fn gzip_lengthSymbol(n: int) -> map {
+    if n <= 10 { return {code: 257 + (n - 3), extraBits: 0, extraVal: 0} }
+    if n == 258 { return {code: 285, extraBits: 0, extraVal: 0} }
+    if n <= 12 { return {code: 265, extraBits: 1, extraVal: n - 11} }
+    if n <= 14 { return {code: 266, extraBits: 1, extraVal: n - 13} }
+    if n <= 16 { return {code: 267, extraBits: 1, extraVal: n - 15} }
+    if n <= 18 { return {code: 268, extraBits: 1, extraVal: n - 17} }
+    if n <= 22 { return {code: 269, extraBits: 2, extraVal: n - 19} }
+    if n <= 26 { return {code: 270, extraBits: 2, extraVal: n - 23} }
+    if n <= 30 { return {code: 271, extraBits: 2, extraVal: n - 27} }
+    if n <= 34 { return {code: 272, extraBits: 2, extraVal: n - 31} }
+    if n <= 42 { return {code: 273, extraBits: 3, extraVal: n - 35} }
+    if n <= 50 { return {code: 274, extraBits: 3, extraVal: n - 43} }
+    if n <= 58 { return {code: 275, extraBits: 3, extraVal: n - 51} }
+    if n <= 66 { return {code: 276, extraBits: 3, extraVal: n - 59} }
+    if n <= 82 { return {code: 277, extraBits: 4, extraVal: n - 67} }
+    if n <= 98 { return {code: 278, extraBits: 4, extraVal: n - 83} }
+    if n <= 114 { return {code: 279, extraBits: 4, extraVal: n - 99} }
+    if n <= 130 { return {code: 280, extraBits: 4, extraVal: n - 115} }
+    if n <= 162 { return {code: 281, extraBits: 5, extraVal: n - 131} }
+    if n <= 194 { return {code: 282, extraBits: 5, extraVal: n - 163} }
+    if n <= 226 { return {code: 283, extraBits: 5, extraVal: n - 195} }
+    return {code: 284, extraBits: 5, extraVal: n - 227}
+}
+
+// distance 1..4096 (this encoder's window) -> {code, extraBits, extraVal}
+fn gzip_distanceSymbol(d: int) -> map {
+    if d <= 4 { return {code: d - 1, extraBits: 0, extraVal: 0} }
+    if d <= 6 { return {code: 4, extraBits: 1, extraVal: d - 5} }
+    if d <= 8 { return {code: 5, extraBits: 1, extraVal: d - 7} }
+    if d <= 12 { return {code: 6, extraBits: 2, extraVal: d - 9} }
+    if d <= 16 { return {code: 7, extraBits: 2, extraVal: d - 13} }
+    if d <= 24 { return {code: 8, extraBits: 3, extraVal: d - 17} }
+    if d <= 32 { return {code: 9, extraBits: 3, extraVal: d - 25} }
+    if d <= 48 { return {code: 10, extraBits: 4, extraVal: d - 33} }
+    if d <= 64 { return {code: 11, extraBits: 4, extraVal: d - 49} }
+    if d <= 96 { return {code: 12, extraBits: 5, extraVal: d - 65} }
+    if d <= 128 { return {code: 13, extraBits: 5, extraVal: d - 97} }
+    if d <= 192 { return {code: 14, extraBits: 6, extraVal: d - 129} }
+    if d <= 256 { return {code: 15, extraBits: 6, extraVal: d - 193} }
+    if d <= 384 { return {code: 16, extraBits: 7, extraVal: d - 257} }
+    if d <= 512 { return {code: 17, extraBits: 7, extraVal: d - 385} }
+    if d <= 768 { return {code: 18, extraBits: 8, extraVal: d - 513} }
+    if d <= 1024 { return {code: 19, extraBits: 8, extraVal: d - 769} }
+    if d <= 1536 { return {code: 20, extraBits: 9, extraVal: d - 1025} }
+    if d <= 2048 { return {code: 21, extraBits: 9, extraVal: d - 1537} }
+    if d <= 3072 { return {code: 22, extraBits: 10, extraVal: d - 2049} }
+    return {code: 23, extraBits: 10, extraVal: d - 3073}
+}
+
+// === LZ77 + fixed-Huffman encoder ===
+//
+// The window (4 KiB) and the chain limit are deliberately small: this is not a
+// throughput-optimised compressor, it is one that always emits a valid stream.
+
+fn gzip_deflateFixed(s: string) -> bytes {
+    let n = strings.length(s)
+    let w = gzip_newWriter()
+    gzip_putBits(w, 1, 1)   // BFINAL = 1
+    gzip_putBits(w, 1, 2)   // BTYPE  = 01 (fixed Huffman)
+
+    let window = 4096
+    let maxChain = 48
+    let hashSize = 4096
+    let head: list = []
+    let prev: list = []
+    let i = 0
+    while i < hashSize {
+        arrays.push(head, -1)
+        i = i + 1
+    }
+    i = 0
+    while i < n {
+        arrays.push(prev, -1)
+        i = i + 1
+    }
+
+    let pos = 0
+    while pos < n {
+        let bestLen = 0
+        let bestDist = 0
+        let hashed = -1
+        if pos + 2 < n {
+            hashed = ((strings.charCodeAt(s, pos) * 31 + strings.charCodeAt(s, pos + 1)) * 31 + strings.charCodeAt(s, pos + 2)) & (hashSize - 1)
+            let cand = convert.toInt(arrays.get(head, hashed))
+            let chain = 0
+            let limit = n - pos
+            if limit > 258 {
+                limit = 258
+            }
+            while cand >= 0 {
+                let dist = pos - cand
+                if chain >= maxChain || dist > window {
+                    cand = -1
+                } else {
+                    if strings.charCodeAt(s, cand + bestLen) == strings.charCodeAt(s, pos + bestLen) {
+                        let len = 0
+                        let stop = 0
+                        while len < limit && stop == 0 {
+                            if strings.charCodeAt(s, cand + len) != strings.charCodeAt(s, pos + len) {
+                                stop = 1
+                            } else {
+                                len = len + 1
+                            }
+                        }
+                        if len > bestLen {
+                            bestLen = len
+                            bestDist = dist
+                        }
+                    }
+                    chain = chain + 1
+                    let next = convert.toInt(arrays.get(prev, cand))
+                    if dist > window {
+                        next = -1
+                    }
+                    cand = next
+                }
+            }
+            // insert pos into the chain after searching, so a position never
+            // matches itself
+            prev[pos] = convert.toInt(arrays.get(head, hashed))
+            head[hashed] = pos
+        }
+
+        if bestLen >= 3 {
+            let ls = gzip_lengthSymbol(bestLen)
+            gzip_putSymbol(w, convert.toInt(ls["code"]))
+            if convert.toInt(ls["extraBits"]) > 0 {
+                gzip_putBits(w, convert.toInt(ls["extraVal"]), convert.toInt(ls["extraBits"]))
+            }
+            let ds = gzip_distanceSymbol(bestDist)
+            gzip_putCode(w, convert.toInt(ds["code"]), 5)
+            if convert.toInt(ds["extraBits"]) > 0 {
+                gzip_putBits(w, convert.toInt(ds["extraVal"]), convert.toInt(ds["extraBits"]))
+            }
+            pos = pos + bestLen
+        } else {
+            gzip_putSymbol(w, strings.charCodeAt(s, pos))
+            pos = pos + 1
+        }
+    }
+
+    gzip_putSymbol(w, 256)
+    gzip_alignToByte(w)
+    return gzip_writerBytes(w)
+}
+
+// === gzip container (RFC 1952) ===
+//
+// No filename, no comment, no mtime: the same input must produce the same bytes.
+
+fn gzip_compress(s: string) -> bytes {
+    let deflated = gzip_deflateFixed(s)
+    let payload = bytes.fromString(s)
+    let trailer = gzip_intsToBytes(arrays.concat(
+        gzip_u32LE(gzip_crc(payload)),
+        gzip_u32LE(strings.length(s))
+    ))
+    let header = bytes.fromHex("1f8b08000000000000ff")
+    return bytes.concat(bytes.concat(header, deflated), trailer)
+}
+
+fn gzip_compressBytes(payload: bytes) -> bytes {
+    if bytes.length(payload) > 0 && bytes.isText(payload) == false {
+        throw "gzip: this encoder takes strings; the payload contains a NUL byte"
+    }
+    return gzip_compress(bytes.toText(payload))
+}
+
+// === Decoder ===
+
+fn gzip_newReader(data: bytes) -> map {
+    return { data: data, pos: 0, bit: 0 }
+}
+
+fn gzip_readBit(r: map) -> int {
+    let pos = convert.toInt(r["pos"])
+    let bit = convert.toInt(r["bit"])
+    let byte = bytes.get(r["data"], pos)
+    if byte < 0 {
+        throw "gzip: stream ended mid-block"
+    }
+    let value = (byte >> bit) & 1
+    bit = bit + 1
+    if bit == 8 {
+        bit = 0
+        pos = pos + 1
+    }
+    r["pos"] = pos
+    r["bit"] = bit
+    return value
+}
+
+fn gzip_readBits(r: map, count: int) -> int {
+    let out = 0
+    let i = 0
+    while i < count {
+        out = out | (gzip_readBit(r) << i)
+        i = i + 1
+    }
+    return out
+}
+
+fn gzip_alignReader(r: map) -> void {
+    if convert.toInt(r["bit"]) > 0 {
+        r["bit"] = 0
+        r["pos"] = convert.toInt(r["pos"]) + 1
+    }
+}
+
+// Fixed-table decode: codes arrive MSB-first, so shift left and compare against
+// the canonical ranges.
+fn gzip_readFixedSymbol(r: map) -> int {
+    let code = 0
+    let len = 0
+    while len < 7 {
+        code = (code << 1) | gzip_readBit(r)
+        len = len + 1
+    }
+    if code <= 0x17 {
+        return 256 + code
+    }
+    code = (code << 1) | gzip_readBit(r)
+    if code >= 0x30 && code <= 0xBF {
+        return code - 0x30
+    }
+    if code >= 0xC0 && code <= 0xC7 {
+        return 280 + (code - 0xC0)
+    }
+    code = (code << 1) | gzip_readBit(r)
+    if code >= 0x190 && code <= 0x1FF {
+        return 144 + (code - 0x190)
+    }
+    throw "gzip: invalid fixed-Huffman code"
+}
+
+fn gzip_lengthBaseOf(code: int) -> map {
+    if code == 285 { return {base: 258, extra: 0} }
+    if code <= 264 { return {base: 3 + (code - 257), extra: 0} }
+    if code == 265 { return {base: 11, extra: 1} }
+    if code == 266 { return {base: 13, extra: 1} }
+    if code == 267 { return {base: 15, extra: 1} }
+    if code == 268 { return {base: 17, extra: 1} }
+    if code == 269 { return {base: 19, extra: 2} }
+    if code == 270 { return {base: 23, extra: 2} }
+    if code == 271 { return {base: 27, extra: 2} }
+    if code == 272 { return {base: 31, extra: 2} }
+    if code == 273 { return {base: 35, extra: 3} }
+    if code == 274 { return {base: 43, extra: 3} }
+    if code == 275 { return {base: 51, extra: 3} }
+    if code == 276 { return {base: 59, extra: 3} }
+    if code == 277 { return {base: 67, extra: 4} }
+    if code == 278 { return {base: 83, extra: 4} }
+    if code == 279 { return {base: 99, extra: 4} }
+    if code == 280 { return {base: 115, extra: 4} }
+    if code == 281 { return {base: 131, extra: 5} }
+    if code == 282 { return {base: 163, extra: 5} }
+    if code == 283 { return {base: 195, extra: 5} }
+    return {base: 227, extra: 5}
+}
+
+fn gzip_distanceBaseOf(code: int) -> map {
+    if code == 0 { return {base: 1, extra: 0} }
+    if code == 1 { return {base: 2, extra: 0} }
+    if code == 2 { return {base: 3, extra: 0} }
+    if code == 3 { return {base: 4, extra: 0} }
+    if code == 4 { return {base: 5, extra: 1} }
+    if code == 5 { return {base: 7, extra: 1} }
+    if code == 6 { return {base: 9, extra: 2} }
+    if code == 7 { return {base: 13, extra: 2} }
+    if code == 8 { return {base: 17, extra: 3} }
+    if code == 9 { return {base: 25, extra: 3} }
+    if code == 10 { return {base: 33, extra: 4} }
+    if code == 11 { return {base: 49, extra: 4} }
+    if code == 12 { return {base: 65, extra: 5} }
+    if code == 13 { return {base: 97, extra: 5} }
+    if code == 14 { return {base: 129, extra: 6} }
+    if code == 15 { return {base: 193, extra: 6} }
+    if code == 16 { return {base: 257, extra: 7} }
+    if code == 17 { return {base: 385, extra: 7} }
+    if code == 18 { return {base: 513, extra: 8} }
+    if code == 19 { return {base: 769, extra: 8} }
+    if code == 20 { return {base: 1025, extra: 9} }
+    if code == 21 { return {base: 1537, extra: 9} }
+    if code == 22 { return {base: 2049, extra: 10} }
+    return {base: 3073, extra: 10}
+}
+
+// Inflate a raw DEFLATE stream (no gzip header) into bytes.
+fn gzip_inflate(data: bytes) -> bytes {
+    let r = gzip_newReader(data)
+    let out: list = []
+    let last = 0
+    while last == 0 {
+        last = gzip_readBit(r)
+        let btype = gzip_readBits(r, 2)
+        if btype == 0 {
+            gzip_alignReader(r)
+            let len = gzip_readBits(r, 16)
+            let nlen = gzip_readBits(r, 16)
+            if (len ^ 0xFFFF) != nlen {
+                throw "gzip: stored block length check failed"
+            }
+            let i = 0
+            while i < len {
+                arrays.push(out, gzip_readBits(r, 8))
+                i = i + 1
+            }
+        } else {
+            if btype == 1 {
+                let done = 0
+                while done == 0 {
+                    let sym = gzip_readFixedSymbol(r)
+                    if sym < 256 {
+                        arrays.push(out, sym)
+                    } else {
+                        if sym == 256 {
+                            done = 1
+                        } else {
+                            let ls = gzip_lengthBaseOf(sym)
+                            let extra = convert.toInt(ls["extra"])
+                            let length = convert.toInt(ls["base"])
+                            if extra > 0 {
+                                length = length + gzip_readBits(r, extra)
+                            }
+                            // the 5-bit distance code is a Huffman code: the stream carries it MSB-first,
+                            // so the LSB-first reader has to be undone before the table lookup
+                            let ds = gzip_distanceBaseOf(gzip_reverseBits(gzip_readBits(r, 5), 5))
+                            let dextra = convert.toInt(ds["extra"])
+                            let dist = convert.toInt(ds["base"])
+                            if dextra > 0 {
+                                dist = dist + gzip_readBits(r, dextra)
+                            }
+                            if dist > arrays.length(out) {
+                                throw "gzip: distance points before the start of the output"
+                            }
+                            let srcPos = arrays.length(out) - dist
+                            let i2 = 0
+                            while i2 < length {
+                                arrays.push(out, convert.toInt(arrays.get(out, srcPos + i2)))
+                                i2 = i2 + 1
+                            }
+                        }
+                    }
+                }
+            } else {
+                throw "gzip: dynamic Huffman blocks (BTYPE=10) are not supported by this decoder"
+            }
+        }
+    }
+    return gzip_intsToBytes(out)
+}
+
+// Strip the container and inflate; the CRC and the size are checked.
+fn gzip_decompress(data: bytes) -> bytes {
+    let n = bytes.length(data)
+    if n < 18 {
+        throw "gzip: input too short to be a gzip stream"
+    }
+    if bytes.get(data, 0) != 0x1F or bytes.get(data, 1) != 0x8B {
+        throw "gzip: bad magic bytes"
+    }
+    if bytes.get(data, 2) != 8 {
+        throw "gzip: only the deflate method (8) is defined"
+    }
+    let flags = bytes.get(data, 3)
+    if (flags & 0xE0) != 0 {
+        throw "gzip: reserved header flags are set"
+    }
+    let skip = 10
+    if (flags & 0x04) != 0 {
+        skip = skip + 2 + bytes.get(data, skip) + bytes.get(data, skip + 1) * 256
+    }
+    if (flags & 0x08) != 0 {
+        let done = 0
+        while done == 0 {
+            if skip >= n {
+                throw "gzip: truncated FNAME field"
+            }
+            if bytes.get(data, skip) == 0 {
+                done = 1
+            }
+            skip = skip + 1
+        }
+    }
+    if (flags & 0x10) != 0 {
+        let done2 = 0
+        while done2 == 0 {
+            if skip >= n {
+                throw "gzip: truncated FCOMMENT field"
+            }
+            if bytes.get(data, skip) == 0 {
+                done2 = 1
+            }
+            skip = skip + 1
+        }
+    }
+    if (flags & 0x02) != 0 {
+        skip = skip + 2
+    }
+    if skip + 8 > n {
+        throw "gzip: missing trailer"
+    }
+    let payload = gzip_inflate(bytes.slice(data, skip, n - skip - 8))
+    let crcStored = bytes.get(data, n - 8) + bytes.get(data, n - 7) * 256 +
+                    bytes.get(data, n - 6) * 65536 + bytes.get(data, n - 5) * 16777216
+    if crcStored != gzip_crc(payload) {
+        throw "gzip: CRC-32 mismatch"
+    }
+    let sizeStored = bytes.get(data, n - 4) + bytes.get(data, n - 3) * 256 +
+                     bytes.get(data, n - 2) * 65536 + bytes.get(data, n - 1) * 16777216
+    if sizeStored != bytes.length(payload) {
+        throw "gzip: ISIZE mismatch"
+    }
+    return payload
+}
+
+fn gzip_decompressText(data: bytes) -> string {
+    return bytes.toText(gzip_decompress(data))
+}

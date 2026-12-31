@@ -1,0 +1,16 @@
+roundtrip-text => hello gzip, this is a repetitive line. hello gzip, this is a repetitive line. 
+magic => 1f8b08
+flag-byte => 00
+input-length => 2000
+smaller => true
+roundtrip-big => true
+roundtrip-utf8 => true
+ramp-length => 383
+roundtrip-ramp => true
+roundtrip-tiny => a
+empty-bytes => 20
+roundtrip-empty => 0
+crc-of-crc => true
+corruption-refused => yes
+garbage-refused => yes
+deterministic => true

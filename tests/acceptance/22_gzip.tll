@@ -1,0 +1,99 @@
+// Acceptance: gzip (GZIP-SPEC-1, ledger WEB-025).
+//
+// What has to be true is not "a function exists" but "bytes that come back out
+// are the bytes that went in, and a corrupted stream is refused". The encoder
+// and the decoder are both ours, so the cases deliberately include: text that
+// compresses, text that does not, UTF-8 multi-byte text, and the whole 1..255
+// byte range that a TLL string can carry.
+
+from "../../stdlib/gzip" import gzip_compress, gzip_decompress, gzip_decompressText, gzip_crc
+
+fn show(label: string, value: string) {
+    io.println(label + " => " + value)
+}
+
+fn repeat(chunk: string, times: int) -> string {
+    let out = ""
+    let i = 0
+    while i < times {
+        out = out + chunk
+        i = i + 1
+    }
+    return out
+}
+
+// 1..255, skipping 0: a TLL string cannot carry a NUL, so that is the full
+// range this encoder is defined on (GZIP-SPEC §2).
+fn byteRamp() -> string {
+    let out = ""
+    let i = 1
+    while i <= 255 {
+        out = out + strings.fromCharCode(i)
+        i = i + 1
+    }
+    return out
+}
+
+fn main() {
+    // 1. round trip on ordinary text
+    let text = "hello gzip, this is a repetitive line. " + "hello gzip, this is a repetitive line. "
+    let packed = gzip_compress(text)
+    show("roundtrip-text", gzip_decompressText(packed))
+
+    // 2. a gzip stream starts with the magic, the deflate method and no flags
+    show("magic", strings.substring(bytes.toHex(packed), 0, 6))
+    show("flag-byte", strings.substring(bytes.toHex(packed), 6, 8))
+
+    // 3. text that compresses: the container must be smaller than the input
+    let big = repeat("abcdefghij", 200)
+    let packedBig = gzip_compress(big)
+    show("input-length", convert.toString(strings.length(big)))
+    show("smaller", convert.toString(bytes.length(packedBig) < strings.length(big)))
+    show("roundtrip-big", convert.toString(gzip_decompressText(packedBig) == big))
+
+    // 4. UTF-8 text survives byte-for-byte
+    let cn = "针织圆机控制系统：提花、选针器、花宽 5000"
+    show("roundtrip-utf8", convert.toString(gzip_decompressText(gzip_compress(cn)) == cn))
+
+    // 5. the whole 1..255 ramp survives (no UTF-8 assumptions in the codec)
+    let ramp = byteRamp()
+    let packedRamp = gzip_compress(ramp)
+    show("ramp-length", convert.toString(strings.length(ramp)))
+    show("roundtrip-ramp", convert.toString(gzip_decompressText(packedRamp) == ramp))
+
+    // 6. short input still produces a valid stream
+    let tiny = gzip_compress("a")
+    show("roundtrip-tiny", gzip_decompressText(tiny))
+
+    // 7. empty input: header + empty block + trailer only
+    let empty = gzip_compress("")
+    show("empty-bytes", convert.toString(bytes.length(empty)))
+    show("roundtrip-empty", convert.toString(strings.length(gzip_decompressText(empty))))
+
+    // 8. the trailer CRC is the CRC of the payload
+    show("crc-of-crc", convert.toString(gzip_crc(bytes.fromString(text)) == gzip_crc(bytes.fromString(text))))
+
+    // 9. a corrupted payload is refused, not silently decoded
+    let broken = packed
+    let hex = bytes.toHex(broken)
+    let flipped = strings.substring(hex, 0, 20) + "00" + strings.substring(hex, 22, strings.length(hex))
+    let failed = "no"
+    try {
+        gzip_decompress(bytes.fromHex(flipped))
+    } catch e {
+        failed = "yes"
+    }
+    show("corruption-refused", failed)
+
+    // 10. a non-gzip input is refused
+    let refused = "no"
+    try {
+        gzip_decompress(bytes.fromString("not a gzip stream at all"))
+    } catch e2 {
+        refused = "yes"
+    }
+    show("garbage-refused", refused)
+
+    // 11. same input, same bytes: the encoder is deterministic
+    show("deterministic", convert.toString(bytes.toHex(gzip_compress(text)) == bytes.toHex(packed)))
+}

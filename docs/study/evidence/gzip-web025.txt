@@ -1,0 +1,128 @@
+GZIP-WEB025 — gzip 压缩出口取证（WEB-025）
+====================================================
+
+时间 2026-12-31。规范 docs/spec/GZIP-SPEC.md（11 节）。
+实现 stdlib/gzip.tll（纯 TLL DEFLATE，27 函数）+ stdlib/httpd.tll 压缩出口（5 函数）。
+验收 tests/acceptance/22_gzip.tll + 22_gzip.expected.txt；互操作 tests/acceptance/interop-gzip-check.ps1；
+线上一跳 tests/integration/http-gzip/（fixture main.tll + test.ps1）。
+
+一、产物
+--------
+stdlib/gzip.tll                 gzip_crc / gzip_compress / gzip_decompress / gzip_inflate / gzip_decompressText
+                                （容器头 1f8b08 00 00000000 00 ff、单块 BFINAL=1 BTYPE=01、尾部 CRC32+ISIZE LE）
+stdlib/httpd.tll                httpd_acceptsGzip / httpd_isCompressible / httpd_gzip / httpd_finish / httpd_enableGzip
+                                httpd_route 的 6 个出口统一走 httpd_finish（含 405 分支）
+tests/acceptance/22_gzip.tll    15 条 label => value 断言；22_gzip.expected.txt 为 CRLF 期望文件（fc 二进制比对）
+tests/acceptance/interop-gzip-check.ps1  .NET GZipStream 三向互操作
+tests/integration/http-gzip/    20 条线上一跳断言（真 socket、真 Accept-Encoding）
+docs/spec/GZIP-SPEC.md          11 节规范（含 §9 拒绝规则表、§10 不做什么、§11 验收链）
+vendor 同步                     templates/app-http/vendor/{httpd,gzip}.tll、templates/app-web/vendor/{httpd,gzip}.tll
+
+二、单元往返（Windows 本机，gcc 16.2.0 / tllvm.exe）
+----------------------------------------------------
+$ tllvm tools/TLLC/tllc.tllbc compile tests/acceptance/22_gzip.tll -o %TEMP%\22.tllbc
+$ tllvm %TEMP%\22.tllbc
+roundtrip-text => hello gzip, this is a repetitive line. hello gzip, this is a repetitive line.
+magic => 1f8b08
+flag-byte => 00
+input-length => 2000
+smaller => true
+roundtrip-big => true
+roundtrip-utf8 => true
+ramp-length => 383
+roundtrip-ramp => true
+roundtrip-tiny => a
+empty-bytes => 20
+roundtrip-empty => 0
+crc-of-crc => true
+corruption-refused => yes
+garbage-refused => yes
+deterministic => true
+
+scripts/compile-tests.bat 0 编译失败；scripts/run-tests.bat：Total 54 / Passed 54 / Failed 0 /
+Scope assertions verified 95/95 (HARD GATE) / ALL TESTS PASSED（22_gzip 通过 .expected.txt 二进制比对）。
+
+三、与 .NET GZipStream 的互操作（Windows 本机）
+----------------------------------------------
+$ pwsh -NoProfile -File tests/acceptance/interop-gzip-check.ps1
+our stream: 95 bytes for 792 bytes
+PASS: .NET GZipStream decodes our stream byte-for-byte
+PASS: our decoder reads a stored-block stream from .NET
+PASS: dynamic-Huffman stream refused with a clear message (not mis-decoded)
+
+判据说明：第三条不比较解压结果，而是比较"退出码 + 输出文本"——.NET Optimal 产出的 dynamic 块
+必须被我们拒绝（gzip: dynamic Huffman blocks (BTYPE=10) are not supported by this decoder），
+而不是被错解成一段看似正常的文本。PowerShell 不抛非零退出，所以判据落在文本上。
+
+四、线上一跳（真 socket，127.0.0.1:18207）
+------------------------------------------
+$ pwsh -NoProfile -File tests/integration/http-gzip/test.ps1
+ASSERT 20 pass
+TESTS: 1 passed, 0 failed
+exit=0
+
+断言覆盖：不开口不压（无 Content-Encoding）→ 开口就压（Content-Encoding: gzip、长度变小、magic 1f 8b 08）→
+.NET GZipStream 逐字节还原等于未压 body（base64 比对）→ Vary 含 Accept-Encoding →
+gzip;q=0 视为拒绝 → Accept-Encoding: identity 不压 → 低于 256 字节不压 → JSON 解压后仍能解析成同一文档 →
+404 不压 → 两次响应字节完全相同（确定性）。
+
+五、全量门禁（本机，提交前）
+----------------------------
+scripts/run-tests.bat                      Total 54 / Passed 54 / Failed 0
+scripts/run-integration.ps1                Integration suites: 16 passed, 0 failed
+scripts/verify-builtin-spec-conformance.ps1 BUILTIN_SPEC_CONFORMANCE=PASS（compiler→spec 0、spec→host 0）
+scripts/verify-ledger.ps1                  LEDGER GATE PASSED（E2 = 0）
+scripts/verify-web-production-ledger.ps1   WEB-PRODUCTION LEDGER GATE PASSED
+scripts/verify-gaps.ps1                    GAP REGISTER OK（85 登记 / 23 未关闭）
+scripts/verify-build-parity.ps1            BUILD LIST PARITY OK
+scripts/verify-production-readiness.ps1    M0 8/8 M1 4/4 M2 3/3 M3 11/11 DONE、M4 7/8、VERDICT READY
+scripts/verify-deploy.ps1                  DEPLOY GATE PASSED（52/52）
+templates/verify-templates.ps1             TEMPLATES: 6/6 PASS（app-web 32/32、app-http 32/32、data-database 32/32）
+
+六、反向验证（门禁真的会红）
+----------------------------
+1) 把 httpd_finish 的开关判据短路（`if router["gzip"] != true` → `if true`，即永不压缩）：
+   $ pwsh -NoProfile -File tests/integration/http-gzip/test.ps1
+   FAIL: expected Content-Encoding: gzip, got ''
+   ASSERT 6 pass / TESTS: 0 passed, 1 failed / SUITE FAILED: http-gzip / exit 1
+   恢复后：ASSERT 20 pass / exit 0。
+
+2) 把 §3.3 的距离码 5 位反转去掉（`gzip_reverseBits(gzip_readBits(r,5),5)` → `gzip_readBits(r,5)`）：
+   $ tllvm %TEMP%\22neg.tllbc
+   Uncaught exception: gzip: distance points before the start of the output  （exit 1）
+   即解码侧缺陷被验收用例抓住。注意：这一处集成套件**不会**红（集成套件用 .NET 解我们编码器的产出，
+   走不到我们的解码器），所以解码侧的回归只有 22_gzip 一条防线——这是已记录的覆盖边界，不是"双保险"。
+
+3) 把编码器尾部 CRC 翻转一位（`gzip_crc(payload) ^ 1`）：
+   $ pwsh -NoProfile -File tests/integration/http-gzip/test.ps1
+   调用"CopyTo"并传入"1"个参数时发生异常："The archive entry was compressed using an unsupported compression method."
+   ASSERT 8 pass / TESTS: 0 passed, 1 failed / exit 1
+   恢复后：ASSERT 20 pass / exit 0。
+
+三条反向验证都先备份再恢复（%TEMP%\httpd.tll.gzipgood、%TEMP%\gzip.tll.good），并有"恢复后必须回绿"的实跑。
+
+七、过程中踩的坑
+----------------
+1) 距离码位序：Huffman 码在流里是 MSB-first、DEFLATE 位是 LSB-first。5 位距离码按 LSB-first 读出后
+   必须再反转 5 位才查表，否则症状是 gzip: distance points before the start of the output。
+2) 语言限制：`from` 是关键字不能作标识符（改 srcPos）；`and`/`or` 不可用（用 && / ||）；
+   `const` 虽在 lexer 有 token 但未确认 parser 支持，改函数内 let。
+3) bytes 没有 fromArray 内建（宿主只有 10 个 bytes 内建），故 4 字节整数走 hex → bytes.fromHex 中转。
+4) 期望文件是 `fc` 二进制比对：必须 CRLF 且以 CRLF 结尾；首行 "…line. " 尾部空格属于期望内容，不能 trim。
+5) run-tests.bat 枚举的是 tests/acceptance/*.tllbc（编译产物、不入库），新用例必须先跑
+   scripts/compile-tests.bat，否则计数不变（本轮先见 53，编译后 54）。CI 现场由 CI 自己编译。
+6) 改了 stdlib/httpd.tll 就会触发 G1.vendor-sync：app-http 与 app-web 的 vendor 副本必须同步，
+   且 httpd 新引入 ./gzip，两个 vendor 目录都要补 gzip.tll；`-Template <id>` 只验一个，必须跑全量。
+7) 模板门禁会改写 docs/templates/data/verification_report.csv，跑完须 git checkout -- 还原且不入库。
+
+八、结论与边界
+--------------
+结论：WEB-025 达到 E1 —— 编码侧标准合规（.NET GZipStream 可逐字节还原）、开关显式、出口统一、
+确定性可复现、拒绝规则成文、三条反向验证（两条集成红、一条验收红）均实跑。
+
+边界（明确不做，写进 GZIP-SPEC §1/§10，不得被读成"已支持"）：
+- 解码器只支持 stored + fixed Huffman；dynamic（BTYPE=10）明确拒绝。因此**不能用本解码器读任意第三方 gzip**，
+  多数外部工具默认输出 dynamic。这不是缺陷隐藏，是范围声明；补 dynamic 需另立条目。
+- 编码器只产 fixed Huffman 单块，无 dynamic、无多 pass、无字典；压缩率不是目标，目标是"标准可回读且更小"。
+- 不做流式、不做 gzip 多成员流、不做预压缩缓存、不做 TLS 层压缩（DEPLOY-SPEC 已另有限制）。
+- 只认 `gzip`；`br`/`zstd`/`deflate`（无头）不认。

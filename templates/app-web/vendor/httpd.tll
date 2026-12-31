@@ -4,6 +4,7 @@
 
 // Query decoding is done in the language, not in the host: one decoder only.
 from "./string" import string_pctDecode
+from "./gzip" import gzip_compress
 
 // === Response Helpers ===
 
@@ -587,6 +588,113 @@ fn httpd_withCors(resp: any, router: map, origin: string) -> any {
     return resp
 }
 
+// === Content-Encoding: gzip (WEB-025) ===
+//
+// Compression is opt-in per router (`httpd_enableGzip`) and only ever applied by
+// httpd_finish, so a handler that already set Content-Encoding is never touched
+// twice. There is no compression without an Accept-Encoding that asks for it.
+
+// Does the request accept gzip, and does it not refuse it with q=0?
+fn httpd_acceptsGzip(req: map) -> bool {
+    let raw = strings.toLower(httpd_header(req, "Accept-Encoding"))
+    if raw == "" {
+        return false
+    }
+    let tokens = strings.split(raw, ",")
+    let i = 0
+    while i < arrays.length(tokens) {
+        let token = strings.trim(convert.toString(arrays.get(tokens, i)))
+        if strings.startsWith(token, "gzip") {
+            let params = strings.substring(token, 4, strings.length(token))
+            if strings.contains(params, "q=0") == false {
+                return true
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// Which bodies are worth compressing: text-ish, not tiny, not already encoded.
+fn httpd_isCompressible(resp: any) -> bool {
+    if resp == null {
+        return false
+    }
+    let status = 200
+    let s = resp["status"]
+    if s != null {
+        status = convert.toInt(s)
+    }
+    if status == 204 || status == 304 || status == 206 {
+        return false
+    }
+    let body = resp["body"]
+    if body == null {
+        return false
+    }
+    if convert.typeOf(body) != "string" {
+        return false
+    }
+    let text = convert.toString(body)
+    if strings.length(text) < 256 {
+        return false
+    }
+    let headers = resp["headers"]
+    if headers != null {
+        if headers["Content-Encoding"] != null {
+            return false
+        }
+    }
+    let ct = strings.toLower(convert.toString(resp["contentType"]))
+    if strings.startsWith(ct, "text/") {
+        return true
+    }
+    if strings.startsWith(ct, "application/json") || strings.startsWith(ct, "application/javascript") ||
+        strings.startsWith(ct, "application/xml") || strings.startsWith(ct, "image/svg") {
+        return true
+    }
+    return false
+}
+
+// Replace the body with its gzip stream and declare the encoding. Content-Length
+// is not set here: the host sizes a bytes body from its length (spec 4.10).
+fn httpd_gzip(resp: any) -> any {
+    let text = convert.toString(resp["body"])
+    let packed = gzip_compress(text)
+    resp["body"] = packed
+    let headers = resp["headers"]
+    if headers == null {
+        headers = {}
+    }
+    headers["Content-Encoding"] = "gzip"
+    if headers["Vary"] == null {
+        headers["Vary"] = "Accept-Encoding"
+    }
+    resp["headers"] = headers
+    return resp
+}
+
+// Final step for every response the router produces: CORS, then gzip.
+fn httpd_finish(router: map, req: map, resp: any, origin: string) -> any {
+    let out = httpd_withCors(resp, router, origin)
+    if router["gzip"] != true {
+        return out
+    }
+    if httpd_acceptsGzip(req) == false {
+        return out
+    }
+    if httpd_isCompressible(out) == false {
+        return out
+    }
+    return httpd_gzip(out)
+}
+
+// Turn compression on for a router. Off by default: a template that serves bytes
+// it did not build (a file, a proxied body) must not be re-encoded silently.
+fn httpd_enableGzip(router: map) -> void {
+    router["gzip"] = true
+}
+
 // A preflight names the resource it is about; the answer is built from that
 // resource's registered methods, never from a static list.
 fn httpd_preflight(router: map, req: map, path: string, origin: string) -> any {
@@ -696,7 +804,7 @@ fn httpd_route(req: map) -> any {
     let first = httpd_matchRoutes(routes, req, matchMethod, path)
     let methodMismatch = first["mismatch"] == true
     if first["found"] == true {
-        return httpd_withCors(first["result"], router, origin)
+        return httpd_finish(router, req, first["result"], origin)
     }
     if altPath != path {
         let second = httpd_matchRoutes(routes, req, matchMethod, altPath)
@@ -704,7 +812,7 @@ fn httpd_route(req: map) -> any {
             methodMismatch = true
         }
         if second["found"] == true {
-            return httpd_withCors(second["result"], router, origin)
+            return httpd_finish(router, req, second["result"], origin)
         }
     }
 
@@ -715,7 +823,7 @@ fn httpd_route(req: map) -> any {
             let asset = httpd_serveFile(convert.toString(staticConfig["root"]), path,
                                         convert.toString(staticConfig["cacheControl"]))
             if asset != null {
-                return httpd_withCors(asset, router, origin)
+                return httpd_finish(router, req, asset, origin)
             }
         }
     }
@@ -725,20 +833,20 @@ fn httpd_route(req: map) -> any {
         if allow == "" {
             allow = httpd_allowFor(router, altPath)
         }
-        return httpd_withCors({
+        return httpd_finish(router, req, {
             status: 405,
             body: "405 Method Not Allowed",
             contentType: "text/plain; charset=utf-8",
             headers: { "Allow": allow }
-        }, router, origin)
+        }, origin)
     }
 
     // Not found
     let notFoundHandler = router["notFoundHandler"]
     if notFoundHandler != null {
-        return httpd_withCors(notFoundHandler(req), router, origin)
+        return httpd_finish(router, req, notFoundHandler(req), origin)
     }
-    return httpd_withCors(httpd_notFound(), router, origin)
+    return httpd_finish(router, req, httpd_notFound(), origin)
 }
 
 // Start the HTTP server with a router
