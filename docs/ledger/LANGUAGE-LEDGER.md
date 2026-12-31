@@ -82,7 +82,7 @@
 | HTTP-016 | Cookie / Session | **E0** | 全仓 grep 无 `cookie`/`Set-Cookie`/`session` 实现 | 无登录态，无 `$_SESSION` 等价；用户态只能靠 query 或自定义头 | `stdlib/cookie.tll` + `stdlib/session.tll`（内存/文件后端，HMAC 签名） |
 | HTTP-017 | 请求体表单解析（urlencoded / multipart） | **E0** | 全仓 grep 无 `urlencoded`/`multipart`/`parseForm`；`httpd_queryParam` 只读 URL query | **`$_POST` 等价能力缺失**，标准 HTML 表单提交后要手写解析 | `httpd_formParam` 解析 `application/x-www-form-urlencoded`；multipart 依赖 HTTP-015 |
 | HTTP-018 | `405 Allow` 头与路径归一化 | **E1** | `tests/integration/http-methods`：POST 到仅 GET 的 `/ping` → `Allow: GET, HEAD` 且不含未注册方法；`GET /subscribe` 反向 → `POST`；`/ping/` 与 `/ping` 等价 | 谎报方法已消除，尾斜杠归一 | — |
-| HTTP-019 | TLS / HTTPS 终止 | **E0** | `http.serve` 为明文 socket；全仓无 `SSL_`/OpenSSL/mbedTLS 引用（客户端走 WinHTTP，与服务端无关） | 只能跑在反向代理后；直连即明文 | 明确"仅支持反代终止 TLS"并写入部署文档，或接 TLS 库 |
+| HTTP-019 | TLS / HTTPS 终止 | **E1** | 口语径已落地：`DEPLOY-SPEC-1` §2 明文风险四条 + `examples/deploy/nginx/tllweb.conf` + `scripts/verify-deploy.sh` 实测 9/9（nginx 1.18/Ubuntu 22.04，TLS1.1 被拒 alert 70、2 MiB POST 413） | 应用侧仍只有明文 socket；反代到应用那段是回环明文 | 接自带 TLS 库（未做，有意取舍） |
 | HTTP-020 | 响应压缩（gzip/deflate） | **E0** | 全仓 grep 无 `gzip`/`deflate`/`Content-Encoding` | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） |
 | HTTP-021 | 访问日志 / 请求 ID | **E1** | `tests/integration/http-cache`：stderr 每请求一行 `[http] METHOD PATH STATUS BYTES Nms id=...`；响应头 `X-Request-Id` 生成与回显 | 生产排障有据（无日志轮转/采样） | 日志轮转属 WEB-027 |
 | HTTP-022 | 动态响应体上限 256 MiB | **E0** | 代码 `capacity > 268435456` → 500；静态 `file_path` 走流式不受此限 | 动态生成 >256 MiB 直接 500，且大响应全量在内存 | 动态响应改分块写（依赖 HTTP-007 chunked） |

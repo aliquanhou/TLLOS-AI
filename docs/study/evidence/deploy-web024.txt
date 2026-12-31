@@ -1,0 +1,94 @@
+DEPLOY-WEB024 — 部署口径取证（WEB-024 / HTTP-019）
+====================================================
+
+时间 2026-12-31。规范 docs/spec/DEPLOY-SPEC.md（8 节）。
+示例 examples/deploy/{nginx,systemd,windows}。门禁 scripts/verify-deploy.ps1（静态）、
+scripts/verify-deploy.sh（Linux 真跑反代）。
+
+一、产物
+--------
+examples/deploy/nginx/tllweb.conf        :80 → 301 https；:443 ssl（TLS1.2/1.3）；反代 127.0.0.1:8080
+examples/deploy/systemd/tllweb.service   sandbox 加固的常驻单元（User=tllweb，ProtectSystem=strict）
+examples/deploy/windows/tllweb-service.xml WinSW 定义（不含 winsw.exe，占位密钥）
+examples/deploy/README.md                三份示例的最短路径 + 三条红线
+docs/spec/DEPLOY-SPEC.md                 含"明文风险声明"、六条硬规则、限额对齐、备份/升级/回滚、明确不做
+
+二、静态门禁（Windows 本机）
+---------------------------
+pwsh -NoProfile -File scripts/verify-deploy.ps1
+  DEPLOY GATE PASSED: 52/52 checks
+  SKIP  nginx: -t accepts the example  (nginx not installed here; run scripts/verify-deploy.sh on Linux)
+说明：nginx 缺失时该项记 SKIP 而不是 PASS，避免"没验证"被算成"已验证"。
+
+三、真跑反代（Ubuntu 22.04 / nginx 1.18.0 / OpenSSL 3.0.2，云主机）
+------------------------------------------------------------------
+方法：在 vm 上 git clone 分支 fix/host-single-exit-channel（提交 27f3493），
+直接跑仓库里的 scripts/verify-deploy.sh —— 验的是**仓库里的那份示例**，不是另写的测试配置。
+脚本只改写四处部署特定字段（listen 端口、证书路径、server_name、proxy_pass 端口），
+指令、header、超时、TLS 策略原样使用示例文件。
+
+  PASS: nginx -t accepts the example config (spec 4, row 1)
+  PASS: port 28080 answers 301 to https (spec 4, row 2)
+  PASS: https request reaches the upstream with X-Forwarded-Proto=https (spec 3, row 3)
+  PASS: X-Forwarded-For carries the client address (spec 3, row 4)
+  PASS: path is forwarded unchanged (spec 3)
+  PASS: TLS 1.2 handshake succeeds (spec 3, row 2)
+  PASS: TLS 1.1 handshake is refused with a protocol-version alert (spec 3, row 2)
+  PASS: a 2 MiB POST is refused by the proxy with 413 (spec 3, row 5)
+  PASS: a 512 B POST reaches the upstream (spec 4, row 7)
+  ASSERT 9 pass
+  TESTS: 9/9 passed
+  DEPLOY PROXY GATE PASSED
+
+原始观测：
+  curl -I http://127.0.0.1:28080/health   -> HTTP/1.1 301 Moved Permanently
+  curl -k https://127.0.0.1:28443/health  -> {"path":"/health","host":"127.0.0.1",
+                                             "xfp":"https","xff":"127.0.0.1","xrh":"127.0.0.1"}
+  openssl s_client -tls1_2                -> Protocol : TLSv1.2  Cipher : ECDHE-RSA-AES256-GCM-SHA384
+  openssl s_client -tls1_1 -cipher DEFAULT@SECLEVEL=0
+                                          -> tlsv1 alert protocol version（服务端拒绝，alert 70）
+  openssl s_client（默认协商）             -> New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+  POST 2 MiB                              -> 413，nginx error.log: "client intended to send too large body:
+                                             2097152 bytes"，即由 client_max_body_size 拦下，不是应用
+  POST 512 B                              -> 到达上游（上游 python 桩回 200）
+
+四、systemd 单元校验
+--------------------
+systemd-analyze verify（ExecStart 换成 /bin/true 的副本）  -> 无输出，exit 0（无告警）
+systemd-analyze verify 原样单元（ExecStart=/opt/tllweb/host/c/tllvm）
+      -> tllweb.service: Command /opt/tllweb/host/c/tllvm is not executable: No such file or directory
+说明：该命令会因二进制不存在而报错，所以 CI/门禁用替换副本做结构校验，真实路径由
+verify-deploy.ps1 的静态规则（绝对路径 + tllvm + *.tllbc + 端口）检查。
+
+五、Windows 服务定义
+--------------------
+[xml] 解析通过（<service> 根）；id/name/executable(.exe 绝对路径)/arguments(.tllbc + 端口)/
+logpath/log(onfailure) 齐备；TLL_APP_SESSION_KEY 仍是占位 REPLACE-WITH-64-HEX，
+门禁专门检查"必须是占位"，避免把真实密钥提交进仓库。
+未在 Windows 上真正 install/start（需要外部 winsw.exe，仓库有意不收），这是本项的已知边界。
+
+六、反向验证（门禁真的会红）
+----------------------------
+把示例里的 `return 301 https://$host$request_uri;` 换成静态 root（模拟"忘了重定向"）后重跑：
+  ASSERT 8 pass
+  TESTS: 8 passed, 1 failed
+  DEPLOY PROXY GATE FAILED（exit 1）
+恢复示例后：9/9 passed，DEPLOY PROXY GATE PASSED。
+
+七、过程中踩的坑
+----------------
+1. 端口被平台自带进程占用：云主机上 18080/18081 由平台 nginx(-c /opt/gem/nginx.conf) 与 gost 监听，
+   第一次真跑 `bind() to 0.0.0.0:18080 failed (98)`，而 18080 上返回的是别人的 404 —— 很容易误判成
+   "配置没生效"。改用 28080/28443/28081 后正常。脚本默认值已避开这些端口。
+2. 注释里的 example.com 被当成"没替换干净"：首轮 verify-deploy.sh 报了
+   `FAIL: the rewrite left an example.com reference behind`，实际是文件头注释在教操作者替换 example.com。
+   修法：只对非注释行做检查（grep -v '^\s*#'）。
+3. 非 root 跑 nginx 会打 `could not open error log file: /var/log/nginx/error.log` 的 alert，
+   但这是个 alert 不是错误，`nginx -t` 仍然 successful；脚本用 `-c/-p` 指定前缀即可。
+4. `nginx -t` 通过不等于能起：真起服务、真握手、真发 413 才算数（本文件第三节即为此）。
+
+八、结论与边界
+--------------
+- "反代 + TLS 终止示例可复跑"成立：证据是第三节的 9 条断言，验的是仓库内示例本身。
+- "直连明文风险声明"成立：DEPLOY-SPEC §2 四条 + README 红线第 1 条 + 门禁 8 条静态检查。
+- 边界：Windows 服务未实际安装；证书续期不在本仓库；反代到应用那段是明文回环（同机前提）。

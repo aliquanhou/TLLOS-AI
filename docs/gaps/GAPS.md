@@ -1,26 +1,26 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `a57eb8f`。
+> 源提交 `27f3493`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 85 |
-| 未关闭 | 25 |
-| 未关闭·去重后 | 16 |
-| P0（挡住对外可用） | 10 |
+| 未关闭 | 23 |
+| 未关闭·去重后 | 15 |
+| P0（挡住对外可用） | 9 |
 | P0·去重后 | 1 |
-| P1（能跑但不够生产） | 13 |
+| P1（能跑但不够生产） | 12 |
 | P2（体验与生态） | 2 |
-| 已关闭（E1） | 60 |
+| 已关闭（E1） | 62 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
 去重规则：同一件事在语言台账与 web 台账各记一次时，`docs/gaps/aliases.csv` 指定唯一主条目；带 `≈` 的行是被主条目覆盖的重复登记，只用于追溯，不计入"去重后"。
 
-## P0 · 挡住"能对外用" (10)
+## P0 · 挡住"能对外用" (9)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -31,11 +31,10 @@
 | HTTP-015 | language | 二进制安全 body（NUL 字节） ≈ WEB-013 | multipart 上传、图片/PDF/zip 动态生成、二进制下载全部做不了（静态文件例外，走 `file_path`） | 引入 bytes 类型（长度+指针）或 base64 通道由宿主解码 | ledger:language |
 | HTTP-016 | language | Cookie / Session ≈ WEB-011 | 无登录态，无 `$_SESSION` 等价；用户态只能靠 query 或自定义头 | `stdlib/cookie.tll` + `stdlib/session.tll`（内存/文件后端，HMAC 签名） | ledger:language |
 | HTTP-017 | language | 请求体表单解析（urlencoded / multipart） ≈ WEB-009 | `$_POST` 等价能力缺失，标准 HTML 表单提交后要手写解析 | `httpd_formParam` 解析 `application/x-www-form-urlencoded`；multipart 依赖 HTTP-015 | ledger:language |
-| HTTP-019 | language | TLS / HTTPS 终止 ≈ WEB-024 | 只能跑在反向代理后；直连即明文 | 明确"仅支持反代终止 TLS"并写入部署文档，或接 TLS 库 | ledger:language |
 | HTTP-020 | language | 响应压缩（gzip/deflate） ≈ WEB-025 | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） | ledger:language |
 | HTTP-022 | language | 动态响应体上限 256 MiB ≈ WEB-018 | 动态生成 >256 MiB 直接 500，且大响应全量在内存 | 动态响应改分块写（依赖 HTTP-007 chunked） | ledger:language |
 
-## P1 · 能跑但不够生产 (13)
+## P1 · 能跑但不够生产 (12)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -49,7 +48,6 @@
 | TOOL-001 | toolchain | 基准 harness（调用分发 / order-book） | bench/results.json 两次运行偏差 <5%，且被 check 门禁引用 | 写 bench/call_dispatch.tll 与 scripts/bench.ps1 | manual |
 | TOOL-002 | toolchain | examples/ 目录与可运行示例 | 干净 clone 下 5 个示例零改动跑通 | 建 examples/ 并纳入 CI | manual |
 | TOOL-003 | toolchain | 发布产物与版本语义 | 每个 tag 有可下载产物；发行版号与 bytecode 版本分开标注 | 定版本规则并出 release 脚本 | manual |
-| WEB-024 | web | 部署口径（反代 + TLS + 服务单元） | nginx 反代 + TLS 终止示例可复跑；直连明文风险声明；systemd 与 Windows 服务单元示例 | M4 | ledger:web |
 | WEB-025 | web | gzip 压缩 | Accept-Encoding: gzip → Content-Encoding: gzip，解压后与原字节一致 | M4 | ledger:web |
 | WEB-026 | web | 限流（按 IP / token） | 每 IP 每分钟 100 次，超出 429 且带 Retry-After | M4 | ledger:web |
 
@@ -60,7 +58,7 @@
 | AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
 | TOOL-004 | toolchain | 断点 / 单步 / 栈回溯 | 能在一个 .tll 上断点，异常时打印完整 TLL 栈帧 | 设计最小 CLI 调试器或 DAP | manual |
 
-## 已关闭 · E1（有可失败的门禁） (60)
+## 已关闭 · E1（有可失败的门禁） (62)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -84,6 +82,7 @@
 | HTTP-013 | language | `OPTIONS` / CORS 预检 | 浏览器跨域调用可用（白名单制） | — | ledger:language |
 | HTTP-014 | language | 条件请求与 Range（ETag/304/206） ≈ WEB-005 | 断点续传与缓存重验可用（仅单段） | 多段 Range 仍不支持 | ledger:language |
 | HTTP-018 | language | `405 Allow` 头与路径归一化 | 谎报方法已消除 | — | ledger:language |
+| HTTP-019 | language | TLS / HTTPS 终止 ≈ WEB-024 | 只能跑在反向代理后；直连即明文；反代到应用那段是回环明文 | 接入自带 TLS 库（未做，属有意取舍；若要做需先改 DEPLOY-SPEC 与验收矩阵） | ledger:language |
 | HTTP-021 | language | 访问日志 / 请求 ID ≈ WEB-007 | 生产排障有据（无轮转/采样） | 日志轮转属 WEB-027 | ledger:language |
 | STD-001 | language | 字节/rune 层（`string_byteAt` / `utf8Decode` / `runeAt` / `runes` / `utf8Valid` …） | 仅经 `strings.charCodeAt/fromCharCode`，逐字节；长串性能未测 | 压测 10 万 rune 串 | ledger:language |
 | STD-002 | language | Web 编解码三件套（`string_urlEncode` / `string_pctDecode` / `string_htmlEscape`） | 非法转义透传、`%00` 保留字面文本、`+`→空格 | 与宿主 query 解码口径统一（见 HTTP-004） | ledger:language |
@@ -116,6 +115,7 @@
 | WEB-021 | web | 模板引擎（默认转义 + 布局） | 插值默认转义；XSS 载荷被转义；布局继承与局部视图可用 | M4 | ledger:web |
 | WEB-022 | web | SQL 参数绑定与事务 | 注入载荷 OR 1=1 不生效；commit/rollback 结果可验 | M4 | ledger:web |
 | WEB-023 | web | app-web 模板（登录 + CRUD + 上传） | 生成项目 → 一条命令起服务 → 注册/登录/发帖/上传全流程跑通，模板 G1-G8 全绿 | M4 | ledger:web |
+| WEB-024 | web | 部署口径（反代 + TLS + 服务单元） | nginx 反代 + TLS 终止示例可复跑；直连明文风险声明；systemd 与 Windows 服务单元示例 | M4 | ledger:web |
 | WEB-027 | web | 健康检查端点 | /healthz 返回 200 且不触达业务逻辑；listen 后立即可用 | M4 | ledger:web |
 | WEB-028 | web | 配置化（端口/上限/日志/静态根） | 以上参数由配置文件或环境变量提供，改配置无需重编译 | M4 | ledger:web |
 | WEB-029 | web | 并发断言测服务器并发，不测客户端起线程 | 计时窗内不含客户端进程/线程创建；8 个连接在计时前建好；同一二进制的两种模式墙钟可比 | M3 | ledger:web |

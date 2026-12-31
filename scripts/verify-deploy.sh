@@ -54,7 +54,9 @@ sed -e "s#listen 80;#listen $http_port;#" \
     -e "s#proxy_pass http://127.0.0.1:8080;#proxy_pass http://127.0.0.1:$up_port;#" \
     "$src" > "$prefix/conf/tllweb.conf"
 
-if grep -q 'example.com' "$prefix/conf/tllweb.conf"; then
+# Comment lines may name example.com on purpose (the header tells the operator
+# what to replace); only directives count as a leftover.
+if grep -v '^[[:space:]]*#' "$prefix/conf/tllweb.conf" | grep -q 'example\.com'; then
     bad "the rewrite left an example.com reference behind"
 fi
 if ! grep -q "listen $https_port ssl;" "$prefix/conf/tllweb.conf"; then
