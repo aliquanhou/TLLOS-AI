@@ -65,6 +65,14 @@
    空串或非字符串结束，收尾写 `0\r\n\r\n`，总量上限 8 GiB。服务层不释放该字符串
    （宿主没有 invoke 结果的所有权约定，释放会让下一块悬垂）。
 9. 任何写失败立即停止发送并关闭连接；已发出的字节不回滚。
+10. `body` 可以是 `bytes`（`BYTES-TYPE-SPEC-1`，台账 WEB-015）：`Content-Length` 取字节长度，
+    字节按原样写出，不经过 `strlen`、不做字符集转换、不补 NUL。handler 直接返回一个 `bytes`
+    等价于 `{status: 200, body: <该 bytes>}`，与返回字符串的规则对称（§4.1）。
+11. `body` 是 `bytes` 且应用没给 `contentType` 时，默认 `application/octet-stream`：套用字符串的
+    `text/html; charset=utf-8` 会让浏览器把 PNG 当 HTML 去解释。应用给了就按应用的（仍过 §4.2 的合法性检查）。
+12. `stream` 的分块既可以是字符串也可以是 `bytes`；`bytes` 块用字节长度定帧（不是 `strlen`），
+    长度 0 的块结束流。§4.8 的所有权约定不变：服务层仍不释放分块对象。
+13. `bytes` 体只受 §3.4 的 `max_body` 约束；服务层不为它做分块、压缩或缓存，整块在内存里。
 
 ## 5. 连接复用
 
@@ -115,6 +123,14 @@
    一条 5xx 都不得出现；处理完这一批之后服务仍能继续接单。队列超过 `HS_QUEUE_LIMIT`（1024）
    时才允许 `503` 并关闭该连接——`503` 是排队上限的表达，不是并发出错的兜底。
    *依据*：`tests/integration/http-core` 的 `spec 6.9` 断言（100 连接 × 单请求、零非 200）。
+10. **并发的判据是"同轮相对加速比"，不是绝对毫秒。** `vm-per-worker` 下 8 个 handler 各
+    `sleep 500 ms`，其整轮墙钟时间相对同轮串行模式必须 ≥ `1.5×`；同时串行模式整轮不得低于
+    `3600 ms`（8 × 500 ms 不可能更快）且单位探针 ≥ `400 ms`（证明确实睡过，而不是提前返回把
+    比值做成任意数）。
+    *为什么是 500 ms 而不是 100 ms*：CI run `52908580665` 在 2 vCPU 上测得 unit=282 ms、
+    serial=2325 ms、parallel=1643 ms → `1.42×`，低于 1.5 而判红。这 180 ms 的差额是测试端与
+    跑者自身的每请求开销，不是 handler：8 × 500 ms 时它只占信号的一小部分。同一台两核机器上
+    `/slow` 量到 `4.53×`、`/slow500` 量到 `7.44×`。判据没有放宽，测法改成了能测出信号的形式。
 
 ## 7. 优雅关闭
 
@@ -144,5 +160,8 @@
 
 `tests/integration/http-core/` 必须覆盖：并发延时、突发 100 连接、读超时、body 上限、优雅关闭、
 流式大响应、keep-alive 复用、HEAD、Range/ETag、错误码矩阵、日志行格式。
+`tests/integration/http-binary/` 必须覆盖 §4.10–§4.13：动态生成、含 `0x00` 的二进制体
+（PNG 头）逐字节完整、`Content-Length` 等于字节长度、`Content-Type` 与默认值、
+字符串体仍按文本编码、`stream` 的 `bytes` 块定帧。
 `tests/integration/http-core/selftest.ps1` 必须能对一条被故意写错的断言报 FAIL，
 否则 "全过" 只是说法不是测量。

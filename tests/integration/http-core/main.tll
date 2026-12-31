@@ -42,6 +42,13 @@ fn handle(req: map) -> any {
         time.sleep(100)
         return { status: 200, body: "slow", contentType: "text/plain" }
     }
+    if path == "/slow500" {
+        // spec 6.4: the long handler exists because at 100 ms the test client's
+        // own per-request cost is the same order as the sleep, and the measured
+        // speed-up then reports the reader, not the server.
+        time.sleep(500)
+        return { status: 200, body: "slow500", contentType: "text/plain" }
+    }
     if path == "/big" {
         return { status: 200, contentType: "application/octet-stream", stream: makeStream(200, 1048576) }
     }

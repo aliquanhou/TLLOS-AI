@@ -923,6 +923,10 @@ static int hs_respond(HsServer *srv, HS_SOCK fd, HsRequest *req, TLLValue resp,
                       long long started_ms, TLLVM *vm, int serialized) {
     int status = 200;
     const char *body = "";
+    const unsigned char *body_data = NULL;   /* spec 4.10: bytes body, length is the truth */
+    size_t body_data_len = 0;
+    int body_is_bytes = 0;
+    int content_type_given = 0;
     const char *content_type = "text/html; charset=utf-8";
     const char *file_path = NULL;
     TLLValue app_headers = tll_null();
@@ -932,9 +936,20 @@ static int hs_respond(HsServer *srv, HS_SOCK fd, HsRequest *req, TLLValue resp,
         TLLValue v = map_get(resp.as.map, "status");
         if (v.type == TLL_INT) status = (int)v.as.integer;
         v = map_get(resp.as.map, "body");
-        if (v.type == TLL_STRING && v.as.string) body = v.as.string;
+        if (v.type == TLL_STRING && v.as.string) {
+            body = v.as.string;
+        } else if (v.type == TLL_BYTES && v.as.bytes) {
+            /* spec 4.10/4.11: a bytes body is written as-is and sized by its length,
+               never by strlen - a PNG starts with a NUL byte four octets in. */
+            body_is_bytes = 1;
+            body_data = v.as.bytes->data;
+            body_data_len = (size_t)v.as.bytes->length;
+        }
         v = map_get(resp.as.map, "contentType");
-        if (v.type == TLL_STRING && v.as.string) content_type = v.as.string;
+        if (v.type == TLL_STRING && v.as.string) {
+            content_type = v.as.string;
+            content_type_given = 1;
+        }
         v = map_get(resp.as.map, "file");
         if (v.type == TLL_STRING && v.as.string && v.as.string[0]) file_path = v.as.string;
         v = map_get(resp.as.map, "headers");
@@ -943,7 +958,13 @@ static int hs_respond(HsServer *srv, HS_SOCK fd, HsRequest *req, TLLValue resp,
         if (v.type == TLL_FUNCTION) stream_fn = v;
     } else if (resp.type == TLL_STRING && resp.as.string) {
         body = resp.as.string;
+    } else if (resp.type == TLL_BYTES && resp.as.bytes) {
+        /* spec 4.10: returning a bytes is the same as {status: 200, body: that bytes}. */
+        body_is_bytes = 1;
+        body_data = resp.as.bytes->data;
+        body_data_len = (size_t)resp.as.bytes->length;
     }
+    if (body_is_bytes && !content_type_given) content_type = "application/octet-stream";
     if (status < 100 || status > 599) status = 500;
     if (!hs_header_value_valid(content_type)) content_type = "text/plain; charset=utf-8";
     const char *reason = hs_reason(status);
@@ -963,7 +984,7 @@ static int hs_respond(HsServer *srv, HS_SOCK fd, HsRequest *req, TLLValue resp,
     char etag[96] = "";
     char last_modified[64] = "";
     long long send_offset = 0;
-    size_t body_len = strlen(body);
+    size_t body_len = body_is_bytes ? body_data_len : strlen(body);
 
     if (file_path) {
         if (strstr(file_path, "..")) {
@@ -1028,14 +1049,25 @@ static int hs_respond(HsServer *srv, HS_SOCK fd, HsRequest *req, TLLValue resp,
             while (streamed < HS_MAX_STREAM) {
                 TLLValue chunk = hs_invoke(srv, vm, serialized, stream_fn, NULL, 0);
                 const char *data = (chunk.type == TLL_STRING) ? chunk.as.string : NULL;
+                const unsigned char *bdata = (chunk.type == TLL_BYTES && chunk.as.bytes)
+                                             ? chunk.as.bytes->data : NULL;
                 /* Not freed: no ownership contract for invoke results (spec 4.8). */
-                if (!data || !data[0]) break;
-                size_t n = strlen(data);
+                /* spec 4.12: a bytes chunk is framed by its length, a string chunk by strlen. */
+                size_t n = 0;
+                const void *payload = NULL;
+                if (bdata) {
+                    n = (size_t)chunk.as.bytes->length;
+                    payload = bdata;
+                } else if (data && data[0]) {
+                    n = strlen(data);
+                    payload = data;
+                }
+                if (!payload || n == 0) break;
                 char frame[40];
                 int fl = snprintf(frame, sizeof(frame), "%zx\r\n", n);
                 if (fl <= 0 ||
                     !hs_send_all(fd, frame, (size_t)fl) ||
-                    !hs_send_all(fd, data, n) ||
+                    !hs_send_all(fd, payload, n) ||
                     !hs_send_all(fd, "\r\n", 2)) {
                     hs_log(req->method, req->path, status, streamed, started_ms, request_id);
                     return 0;
@@ -1075,6 +1107,7 @@ static int hs_respond(HsServer *srv, HS_SOCK fd, HsRequest *req, TLLValue resp,
     int sent = hs_send_all(fd, head, w.len);
     if (sent && !req->is_head && body_len > 0) {
         if (file_path) sent = hs_send_file(fd, file_path, send_offset, (long long)body_len);
+        else if (body_is_bytes) sent = hs_send_all(fd, body_data, body_len);  /* spec 4.10 */
         else sent = hs_send_all(fd, body, body_len);
     }
     hs_log(req->method, req->path, status, req->is_head ? 0 : body_len, started_ms, request_id);

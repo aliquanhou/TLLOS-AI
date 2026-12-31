@@ -1,0 +1,56 @@
+# WEB-015 取证记录（2026-12-31，本机 Windows / mingw gcc 16.2.0）
+
+对象：`host/c/http_server.c` 的响应路径（`hs_respond`），规范 `docs/spec/HTTP-SERVICE-SPEC.md` §4.10–§4.13。
+固定件：`tests/integration/http-binary/main.tll`（16 字节 PNG 前缀 `89504e470d0a1a0a0000000d49484452`，
+第 8 字节 `0x00`、第 7 字节 `0x0a`、第 12 字节 `0x0d`）。
+
+## 1. 为什么这一条不能靠"看过代码"结案
+
+旧实现整条响应路径只有一个 `const char *body` 加 `strlen(body)`：
+
+- 体里有 `0x00` → `Content-Length` 按 `strlen` 截断（16 字节的 PNG 报 8），而实际能写出的更少；
+- 只要 handler 想返回 `bytes`，`hs_respond` 根本不认这个类型，取不到 `body` 键 → `Content-Length: 0`；
+- 文本模式写文件还会把 `0d0a` 改写。
+
+所以问题不是"能不能多一个分支"，而是"长度从哪来"。修法是把长度改为字节长度（§4.10），
+`Content-Length` 与写出的字节数必须由同一个数决定，二者不允许各算一遍。
+
+## 2. 反向验证：把体长退回 strlen，套件必须红
+
+为了证明这套断言测的是行为而不是"恰好通过"，把 `hs_respond` 的体长判据临时改回
+`strlen(body)`（其余不动），重新构建后跑同一套件：
+
+```
+FAIL: Content-Length must be the byte count 16, got 0 (8 means strlen truncation)
+negative-probe exit=1
+```
+
+拿到 `0` 而不是 `8` 是因为退化版连 `bytes` 体都不认（`body` 保持 `""`），两条缺陷一起暴露。
+恢复正版（`body_len = body_is_bytes ? body_data_len : strlen(body)`）重建后：
+
+```
+PASS: a 16-byte PNG prefix with 0x00/0x0a/0x0d arrives byte for byte (spec 4.10)
+PASS: returning a bare bytes is 200 + application/octet-stream + the bytes (spec 4.11)
+PASS: a zero-length bytes body is a 200 with Content-Length 0
+PASS: string bodies and their default content type are untouched
+PASS: bytes chunks are framed by length, 0x00 and 0xff included (spec 4.12)
+PASS: HEAD reports 16 and sends no body
+HTTP_BINARY_INTEGRATION=PASS
+exit=0
+```
+
+## 3. 断言与条款的对应
+
+| 断言 | 条款 | 反例（没有这条会怎样） |
+|---|---|---|
+| `/png` 16 字节、`Content-Type: image/png` | §4.10 / §4.2 | 用 `strlen` 定长 → 浏览器收到 8 字节头，PNG 打不开 |
+| 裸 `bytes` 返回 → `application/octet-stream` | §4.11 | 套用文本默认值 → 浏览器把二进制当 HTML 解释 |
+| 空 `bytes` → 200 + `Content-Length: 0` | §4.10 | 空体被判成错误或退回 `text/html` |
+| 字符串体与默认类型不变 | §4.1 | 为支持 bytes 把文本路径改坏 |
+| 分块 `bytes` 定帧、`00/ff` 保真 | §4.12 | 分块用 `strlen` → 块长算错，响应直接损坏 |
+| `HEAD` 报 16 不写体 | §4.6 | HEAD 与 GET 长度不一致 |
+
+## 4. 边界
+
+本记录只证明"宿主能把 `bytes` 原样写成响应体"。浏览器侧的真实收包（下载 PNG 能打开）属于
+动态待验项，由业主在浏览器里确认；套件测到的是字节与头部，不是渲染。

@@ -1,0 +1,64 @@
+// WEB-015 fixture: a binary response body generated at request time.
+//
+// Start: tllvm main.tllbc <addr>
+//
+//   GET  /png        -> { body: <bytes>, contentType: "image/png" }
+//   GET  /raw        -> a bare bytes value, no map: spec 4.10 says that is
+//                       exactly { status: 200, body: <those bytes> }
+//   GET  /empty      -> a bare empty bytes: Content-Length 0, not a 500
+//   GET  /text       -> string body, the text path §4.1 already had
+//   GET  /textplain  -> bare string body: the default type stays text/html
+//   GET  /stream     -> bytes chunks under Transfer-Encoding: chunked (§4.12)
+//
+// The 16-byte PNG prefix below is the point of the whole suite: it contains
+// 0x00 at offset 8, plus 0x0a and 0x0d. A body written with strlen() is 8 bytes
+// long and a body written in text mode has its 0d0a rewritten - both are caught
+// by comparing the bytes that actually came back.
+
+let PNG_HEX = "89504e470d0a1a0a0000000d49484452"
+
+fn chunkStream() -> any {
+    let i = 0
+    fn next() -> any {
+        if i == 0 {
+            i = 1
+            return bytes.fromHex("000102")
+        }
+        if i == 1 {
+            i = 2
+            return bytes.fromHex("00ff")
+        }
+        return bytes.fromHex("")
+    }
+    return next
+}
+
+fn handle(req: map) -> any {
+    let path = convert.toString(req["path"])
+    if path == "/png" {
+        return { status: 200, body: bytes.fromHex(PNG_HEX), contentType: "image/png" }
+    }
+    if path == "/raw" {
+        return bytes.fromHex(PNG_HEX)
+    }
+    if path == "/empty" {
+        return bytes.fromHex("")
+    }
+    if path == "/text" {
+        return { status: 200, body: "text ok", contentType: "text/plain; charset=utf-8" }
+    }
+    if path == "/textplain" {
+        return "plain"
+    }
+    if path == "/stream" {
+        return { status: 200, contentType: "application/octet-stream", stream: chunkStream() }
+    }
+    return { status: 404, body: "not found", contentType: "text/plain; charset=utf-8" }
+}
+
+fn main() {
+    let addr = convert.toString(arrays.get(process.argv, 2))
+    http.serve(addr, handle)
+}
+
+main()
