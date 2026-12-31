@@ -98,3 +98,15 @@ scripts/verify-web-production-ledger.ps1 WEB-PRODUCTION LEDGER GATE PASSED（E1=
 scripts/verify-builtin-spec-conformance  0 violation(s)（三向）
 scripts/verify-build-parity.ps1           BUILD LIST PARITY OK
 scripts/verify-production-readiness.ps1  M4 4/8→5/8 E1；VERDICT READY
+
+八、远端 CI 发现的第二处漂移（本地门禁漏网）
+--------------------------------------------
+a57eb8f 的 templates workflow run 52991689036 在 windows-x64 与 linux-x64 两个 job 都红在
+「Verify templates (G1-G8)」：
+  FAIL [G1.vendor-sync] data-database vendor copies match stdlib  db.tll (code body differs from stdlib)
+  31/32 checks；TEMPLATES: 4/5 PASS
+本地跑全模板门禁复现同一行（5/6 PASS，data-database 31/32），确认不是 CI 环境差异：
+templates/data-database/vendor/db.tll 只有 235 行，stdlib/db.tll 237 行——WEB-022 改 db.tll 时
+那份 vendor 副本没跟上（此前"已同步"的判断是错的）。用 stdlib/db.tll 覆盖后：
+  data-database 32/32 PASS；全模板 TEMPLATES: 6/6 PASS。
+教训：-Template <id> 只验一个模板，改 stdlib 后必须跑一次**全量** verify-templates 再提交。

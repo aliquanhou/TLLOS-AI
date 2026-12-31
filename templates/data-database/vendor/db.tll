@@ -218,7 +218,9 @@ fn db_applyMigration(handle, name, sql) {
         db_rollback(handle)
         return {error: "migration failed: " + name, name: name}
     }
-    sqlite.exec(handle.raw, "INSERT INTO _migrations (name, applied_at) VALUES ('" + name + "', datetime('now'))")
+    // The name is data: it goes through the placeholder path, not string
+    // concatenation, so a quote in a migration name cannot break the ledger.
+    db_exec(handle, "INSERT INTO _migrations (name, applied_at) VALUES (?, datetime('now'))", [name])
     db_commit(handle)
     return {applied: true, name: name}
 }
