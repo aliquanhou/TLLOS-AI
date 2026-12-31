@@ -1,0 +1,17 @@
+default-allows => true
+first-three-allowed => true
+fourth-refused => true
+retry-after => 20
+next-window-allowed => true
+next-window-refuses-again => true
+per-client-buckets => true
+zero-limit-clamped-to-one => true
+zero-window-retry-after => 1
+retry-after-range => 1..10
+key-default => 10.0.0.5
+key-trusted-proxy => 203.0.113.9
+unknown-peer-allowed => true
+bucket-keys-type => array
+bucket-table-bounded => true
+bucket-table-not-null => true
+buckets-after-spray => 3

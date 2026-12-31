@@ -593,6 +593,10 @@ static int hs_parse_range(const char *header, long long size,
 typedef struct HsConnNode {
     struct HsConnNode *next;
     HS_SOCK fd;
+    /* WEB-026: the peer address is captured at accept and carried to the
+       worker, so a rate limiter can key on the real socket peer instead of a
+       client-controlled header. 46 bytes holds an IPv4-mapped IPv6 literal. */
+    char peer[46];
 } HsConnNode;
 
 /* Headers stay in plain C until the request map is built, so parsing a request
@@ -930,12 +934,16 @@ static const char *hs_req_header(HsRequest *req, const char *name) {
     return NULL;
 }
 
-static TLLValue hs_build_req_map(HsRequest *req) {
+static TLLValue hs_build_req_map(HsRequest *req, const char *peer) {
     TLLValue map = tll_map();
     map_set(map.as.map, "method", tll_string(req->method));
     map_set(map.as.map, "path", tll_string(req->path));
     map_set(map.as.map, "rawPath", tll_string(req->raw_target));
     map_set(map.as.map, "query", tll_string(req->query));
+    /* WEB-026: the socket peer, not a header. An empty string means the address
+       was not available; a limiter must treat that as "unknown", never as "all
+       clients are the same client". */
+    map_set(map.as.map, "client", tll_string(peer ? peer : ""));
     {
         TLLValue headers = tll_map();
         for (int i = 0; i < req->header_count; i++) {
@@ -1283,7 +1291,7 @@ static int hs_handle_health(HsServer *srv, HS_SOCK fd, HsRequest *req, long long
     return 1;
 }
 
-static void hs_handle_conn(HsServer *srv, TLLVM *vm, int serialized, HS_SOCK fd) {
+static void hs_handle_conn(HsServer *srv, TLLVM *vm, int serialized, HS_SOCK fd, const char *peer) {
     char *buf = NULL;
     for (;;) {
         HsRequest req;
@@ -1311,7 +1319,7 @@ static void hs_handle_conn(HsServer *srv, TLLVM *vm, int serialized, HS_SOCK fd)
            map, running the handler and writing out the response all allocate on
            the same heap, so they cannot interleave between workers. */
         if (serialized) hs_mutex_lock(&srv->vm_lock);
-        TLLValue req_map = hs_build_req_map(&req);
+        TLLValue req_map = hs_build_req_map(&req, peer);
         TLLValue args[1] = { req_map };
         TLLValue resp = hs_invoke(srv, vm, serialized, srv->handler, args, 1);
         int reuse = hs_respond(srv, fd, &req, resp, started, vm, serialized);
@@ -1330,11 +1338,18 @@ static void hs_handle_conn(HsServer *srv, TLLVM *vm, int serialized, HS_SOCK fd)
 }
 
 /* === worker pool (spec 6) === */
-static void hs_queue_push(HsServer *srv, HS_SOCK fd) {
+static void hs_queue_push(HsServer *srv, HS_SOCK fd, const char *peer) {
     HsConnNode *node = (HsConnNode *)malloc(sizeof(HsConnNode));
     if (!node) { hs_close_socket(fd); return; }
     node->fd = fd;
     node->next = NULL;
+    node->peer[0] = 0;
+    if (peer) {
+        size_t plen = strlen(peer);
+        if (plen > sizeof(node->peer) - 1) plen = sizeof(node->peer) - 1;
+        memcpy(node->peer, peer, plen);
+        node->peer[plen] = 0;
+    }
     hs_mutex_lock(&srv->q_lock);
     if (srv->queued >= HS_QUEUE_LIMIT) {
         hs_mutex_unlock(&srv->q_lock);
@@ -1351,7 +1366,7 @@ static void hs_queue_push(HsServer *srv, HS_SOCK fd) {
 }
 
 /* Returns a connection, or HS_INVALID when the worker should exit. */
-static HS_SOCK hs_queue_pop(HsServer *srv) {
+static HS_SOCK hs_queue_pop(HsServer *srv, char *peer_out) {
     hs_mutex_lock(&srv->q_lock);
     for (;;) {
         if (srv->q_head) {
@@ -1360,6 +1375,10 @@ static HS_SOCK hs_queue_pop(HsServer *srv) {
             if (!srv->q_head) srv->q_tail = NULL;
             srv->queued--;
             HS_SOCK fd = node->fd;
+            if (peer_out) {
+                memcpy(peer_out, node->peer, sizeof(node->peer));
+                peer_out[sizeof(node->peer) - 1] = 0;
+            }
             free(node);
             hs_mutex_unlock(&srv->q_lock);
             return fd;
@@ -1420,14 +1439,15 @@ static void hs_worker_run(HsServer *srv) {
     hs_cond_broadcast(&srv->q_cond);
     hs_mutex_unlock(&srv->q_lock);
     for (;;) {
-        HS_SOCK fd = hs_queue_pop(srv);
+        char peer[46];
+        HS_SOCK fd = hs_queue_pop(srv, peer);
         if (fd == HS_INVALID) break;
 #ifdef _WIN32
         InterlockedIncrement((volatile LONG *)&srv->inflight);
 #else
         __sync_add_and_fetch(&srv->inflight, 1);
 #endif
-        hs_handle_conn(srv, vm, serialized, fd);
+        hs_handle_conn(srv, vm, serialized, fd, peer);
         hs_close_socket(fd);
 #ifdef _WIN32
         InterlockedDecrement((volatile LONG *)&srv->inflight);
@@ -1476,7 +1496,20 @@ static void hs_accept_loop(HsServer *srv) {
             continue;
         }
         hs_set_recv_timeout(fd, srv->cfg.read_timeout_ms);
-        hs_queue_push(srv, fd);
+        /* WEB-026: capture the real peer address here, where the address family
+           is still known; the worker only gets an opaque string. */
+        char peer_ip[46];
+        peer_ip[0] = 0;
+        if (peer.sin_family == AF_INET) {
+            inet_ntop(AF_INET, &peer.sin_addr, peer_ip, (int)sizeof(peer_ip));
+        } else {
+            struct sockaddr_in6 peer6;
+            socklen_t p6_len = (socklen_t)sizeof(peer6);
+            if (getpeername(fd, (struct sockaddr *)&peer6, &p6_len) == 0) {
+                inet_ntop(AF_INET6, &peer6.sin6_addr, peer_ip, (int)sizeof(peer_ip));
+            }
+        }
+        hs_queue_push(srv, fd, peer_ip);
     }
 }
 

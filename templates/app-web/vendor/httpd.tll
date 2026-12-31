@@ -695,6 +695,108 @@ fn httpd_enableGzip(router: map) -> void {
     router["gzip"] = true
 }
 
+// === Rate limiting (WEB-026) ===
+//
+// A fixed window per client key. Fixed, not sliding: a sliding window needs a
+// timestamp per request, and the criterion is "100 per minute", which a bucket
+// boundary answers exactly. The client key is the socket peer unless the
+// deployment says otherwise, because a client that can choose its own key can
+// choose a new one for every request.
+
+// Behind a reverse proxy every request arrives from 127.0.0.1, so the peer is not
+// the client. Turning this on is an explicit statement "only a proxy can reach me
+// directly" -- otherwise anyone can send X-Forwarded-For and pick their bucket.
+fn httpd_trustProxy(router: map) -> void {
+    router["trustProxy"] = true
+}
+
+// The bucket key for this request. Empty means "the peer address is unknown",
+// and an unknown peer must not share a bucket with every other unknown peer.
+fn httpd_clientKey(router: map, req: map) -> string {
+    if router["trustProxy"] == true {
+        let forwarded = httpd_header(req, "X-Forwarded-For")
+        if forwarded != "" {
+            let parts = strings.split(forwarded, ",")
+            let first = strings.trim(convert.toString(arrays.get(parts, 0)))
+            if first != "" {
+                return first
+            }
+        }
+    }
+    let peer = req["client"]
+    if peer == null {
+        return ""
+    }
+    return convert.toString(peer)
+}
+
+// Turn limiting on. A limit or window below 1 is clamped instead of rejected:
+// the caller asked for *some* limit, and a 0 limit would lock everyone out.
+fn httpd_enableRateLimit(router: map, limit: int, windowSeconds: int) -> void {
+    let capped = limit
+    if capped < 1 {
+        capped = 1
+    }
+    let window = windowSeconds
+    if window < 1 {
+        window = 1
+    }
+    router["rateLimit"] = { limit: capped, window: window, buckets: {} }
+}
+
+// Count this request against the window and say whether it may proceed.
+// Returns { allowed, retryAfter }; retryAfter is whole seconds until the window
+// that refused this request ends, so it is always 1..window.
+fn httpd_rateLimitCheck(router: map, req: map, now: int) -> map {
+    let cfg = router["rateLimit"]
+    if cfg == null {
+        return { allowed: true, retryAfter: 0 }
+    }
+    let window = convert.toInt(cfg["window"])
+    let limit = convert.toInt(cfg["limit"])
+    let key = httpd_clientKey(router, req)
+    if key == "" {
+        return { allowed: true, retryAfter: 0 }
+    }
+    let buckets = cfg["buckets"]
+    if buckets == null {
+        buckets = {}
+    }
+    // Two keys per window (one per client), so a spray from many addresses must
+    // not grow the table without limit. Resetting wholesale is deliberate: an
+    // attacker with 4096 addresses can flush the counters, but it buys them one
+    // window of unlimited traffic, not unlimited traffic.
+    // The size is kept in a counter rather than recomputed from map.keys on every
+    // request: enumerating 4096 keys per request would cost more than the limit
+    // saves.
+    let size = 0
+    if cfg["size"] != null {
+        size = convert.toInt(cfg["size"])
+    }
+    if size > 4096 {
+        buckets = {}
+        size = 0
+    }
+    let start = now - (now % window)
+    let slot = key + "|" + convert.toString(start)
+    let count = 0
+    let seen = buckets[slot]
+    if seen != null {
+        count = convert.toInt(seen)
+    } else {
+        size = size + 1
+    }
+    count = count + 1
+    buckets[slot] = count
+    cfg["buckets"] = buckets
+    cfg["size"] = size
+    router["rateLimit"] = cfg
+    if count > limit {
+        return { allowed: false, retryAfter: start + window - now }
+    }
+    return { allowed: true, retryAfter: 0 }
+}
+
 // A preflight names the resource it is about; the answer is built from that
 // resource's registered methods, never from a static list.
 fn httpd_preflight(router: map, req: map, path: string, origin: string) -> any {
@@ -790,6 +892,18 @@ fn httpd_route(req: map) -> any {
     let matchMethod = method
     if method == "HEAD" {
         matchMethod = "GET"
+    }
+
+    // WEB-026: the limiter runs before routing, so a flood of 404s and 405s is
+    // counted too. Limiting only the "real" handlers would make a scanner free.
+    let rate = httpd_rateLimitCheck(router, req, convert.toInt(time.now()))
+    if rate["allowed"] != true {
+        return httpd_finish(router, req, {
+            status: 429,
+            body: "429 Too Many Requests",
+            contentType: "text/plain; charset=utf-8",
+            headers: { "Retry-After": convert.toString(rate["retryAfter"]) }
+        }, origin)
     }
 
     // WEB-006: a preflight is answered from the resource's own method table,

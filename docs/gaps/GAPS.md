@@ -1,18 +1,18 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `a5d08d4`。
+> 源提交 `b975e82`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 85 |
-| 未关闭 | 22 |
-| 未关闭·去重后 | 14 |
+| 登记总数 | 86 |
+| 未关闭 | 23 |
+| 未关闭·去重后 | 15 |
 | P0（挡住对外可用） | 9 |
 | P0·去重后 | 1 |
-| P1（能跑但不够生产） | 11 |
+| P1（能跑但不够生产） | 12 |
 | P2（体验与生态） | 2 |
 | 已关闭（E1） | 63 |
 
@@ -34,11 +34,12 @@
 | HTTP-020 | language | 响应压缩（gzip/deflate） ≈ WEB-025 | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） | ledger:language |
 | HTTP-022 | language | 动态响应体上限 256 MiB ≈ WEB-018 | 动态生成 >256 MiB 直接 500，且大响应全量在内存 | 动态响应改分块写（依赖 HTTP-007 chunked） | ledger:language |
 
-## P1 · 能跑但不够生产 (11)
+## P1 · 能跑但不够生产 (12)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
 | AI-001 | ai | MCP server（tll_compile / tll_run / tll_check / spec_lookup） | 外部 MCP 客户端装上后可编译并运行一段 TLL，全程无人工干预 | 实现 tools/mcp 并在一个客户端里跑通 | manual |
+| CORE-010 | language | 未知内建名静默求值为 null | 未知的 namespace.function 必须在编译期报错，或在运行期抛可捕获错误，绝不允许求值为 null | 在 cg_getBuiltinIndex 返回 -1 时给出编译错误并加反向用例 | manual |
 | DATA-001 | language | `stdlib/db.tll` SQL 访问 | **不是参数绑定**，注入面靠转义 | 绑定参数 + sqlite 套件 | ledger:language |
 | DATA-002 | language | 事务 | — | 依赖 DATA-001 | ledger:language |
 | DATA-003 | language | 模板引擎（HTML 插值/布局/默认转义） | 对标 PHP 的核心优势（模板即页面）缺失；手拼 HTML 即 XSS 风险面 | `stdlib/view.tll`：`{{name}}` 插值默认转义 + 布局继承 + 局部视图 | ledger:language |

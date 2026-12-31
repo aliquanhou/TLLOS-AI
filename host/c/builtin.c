@@ -180,6 +180,20 @@ TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
     if (idx >= 210 && idx < 220) {
         return ffi_builtin_invoke(vm, idx, args, argCount);
     }
+    /* map namespace (index 236): key enumeration. Without this branch the call
+       compiled to OP_LOAD_BUILTIN of an index nothing answered, so it evaluated to
+       null and the four stdlib callers that expected a list got null instead. */
+    if (idx == 236) { /* map.keys(m) -> array<string> (unordered) */
+        if (argCount < 1 || args[0].type != TLL_MAP || !args[0].as.map) return tll_null();
+        TLLValue out = tll_array();
+        TLLMap *m = args[0].as.map;
+        for (int b = 0; b < m->bucketCount; b++) {
+            for (TLLMapEntry *e = m->buckets[b]; e; e = e->next) {
+                array_push(out.as.array, tll_string(e->key));
+            }
+        }
+        return out;
+    }
     /* bytes type (index 226-235, BYTES-TYPE-SPEC-1) */
     if (idx >= 226 && idx < 236) {
         return builtin_bytes_invoke(vm, idx, args, argCount);

@@ -6,3 +6,4 @@ TOOL-002,toolchain,示例,examples/ 目录与可运行示例,P1,E0,无,干净 cl
 TOOL-003,toolchain,分发,发布产物与版本语义,P1,E0,无,每个 tag 有可下载产物；发行版号与 bytecode 版本分开标注,定版本规则并出 release 脚本,manual
 TOOL-004,toolchain,调试,断点 / 单步 / 栈回溯,P2,E0,无,能在一个 .tll 上断点，异常时打印完整 TLL 栈帧,设计最小 CLI 调试器或 DAP,manual
 SITE-001,site,投影,主站机器可读面（llms.txt / status.json / spec）,P0,E1,publish-ai-surface.ps1 复验 10 URL 全 PASS（2026-12-30）,/llms.txt /status.json /spec/1.1.0/* 均 200 且正文 sha256 与仓库一致,台账变更后重跑 publish-ai-surface.ps1,manual
+CORE-010,language,内建,未知内建名静默求值为 null,P1,E0,"2026-12-31 实测：`map.keys(m)` 在 spec 里没有登记、宿主里没有 dispatch，编译通过、运行时求值为 null；stdlib/state.tll 的 state_keys 因此返回 null（map 里明明有 2 个键）",未知的 namespace.function 必须在编译期报错，或在运行期抛可捕获错误，绝不允许求值为 null,在 cg_getBuiltinIndex 返回 -1 时给出编译错误并加反向用例,manual

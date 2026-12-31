@@ -9,6 +9,7 @@
 "HTTP-020","language","5. HTTP 宿主与协议（`host/c/builtin.c`）","响应压缩（gzip/deflate）","P0","E0","全仓 grep 无 `gzip`/`deflate`/`Content-Encoding`","文本响应体积无优化","宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步）","WEB-025","ledger:language"
 "HTTP-022","language","5. HTTP 宿主与协议（`host/c/builtin.c`）","动态响应体上限 256 MiB","P0","E0","代码 capacity > 268435456 → 500；静态 `file_path` 走流式不受此限","动态生成 >256 MiB 直接 500，且大响应全量在内存","动态响应改分块写（依赖 HTTP-007 chunked）","WEB-018","ledger:language"
 "AI-001","ai","接入","MCP server（tll_compile / tll_run / tll_check / spec_lookup）","P1","E0","无","外部 MCP 客户端装上后可编译并运行一段 TLL，全程无人工干预","实现 tools/mcp 并在一个客户端里跑通","","manual"
+"CORE-010","language","内建","未知内建名静默求值为 null","P1","E0","2026-12-31 实测：`map.keys(m)` 在 spec 里没有登记、宿主里没有 dispatch，编译通过、运行时求值为 null；stdlib/state.tll 的 state_keys 因此返回 null（map 里明明有 2 个键）","未知的 namespace.function 必须在编译期报错，或在运行期抛可捕获错误，绝不允许求值为 null","在 cg_getBuiltinIndex 返回 -1 时给出编译错误并加反向用例","","manual"
 "DATA-001","language","6. 数据与扩展","`stdlib/db.tll` SQL 访问","P1","E0","无集成套件；实现为转义拼串","**不是参数绑定**，注入面靠转义","绑定参数 + sqlite 套件","","ledger:language"
 "DATA-002","language","6. 数据与扩展","事务","P1","E0","无","—","依赖 DATA-001","","ledger:language"
 "DATA-003","language","6. 数据与扩展","模板引擎（HTML 插值/布局/默认转义）","P1","E0","无实现；`httpd_html` 只回字符串，页面靠字符串拼接 + `string_htmlEscape` 手调","对标 PHP 的核心优势（模板即页面）缺失；手拼 HTML 即 XSS 风险面","`stdlib/view.tll`：`{{name}}` 插值默认转义 + 布局继承 + 局部视图","","ledger:language"

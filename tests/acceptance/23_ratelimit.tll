@@ -1,0 +1,128 @@
+// Acceptance: per-client request limiting (RATELIMIT-SPEC-1, ledger WEB-026).
+//
+// The wire behaviour is asserted in tests/integration/http-ratelimit; what this
+// file pins down is the arithmetic and the trust decision, because both are the
+// kind of thing that "looks right" while being off by one window or one header:
+// when the window rolls, what Retry-After is allowed to be, what a zero limit
+// means, and who counts as "the client".
+
+from "../../stdlib/httpd" import httpd_newRouter, httpd_enableRateLimit, httpd_rateLimitCheck,
+    httpd_clientKey, httpd_trustProxy
+
+fn show(label: string, value: string) {
+    io.println(label + " => " + value)
+}
+
+fn showBool(label: string, value: bool) {
+    if value {
+        io.println(label + " => true")
+    } else {
+        io.println(label + " => false")
+    }
+}
+
+fn reqWith(client: string, xff: string) -> map {
+    let headers: map = {}
+    if xff != "" {
+        headers["X-Forwarded-For"] = xff
+    }
+    return { method: "GET", path: "/ping", client: client, headers: headers }
+}
+
+fn main() {
+    // 1. No limiter configured: nothing is ever refused.
+    let quiet = httpd_newRouter()
+    let q1 = httpd_rateLimitCheck(quiet, reqWith("10.0.0.1", ""), 100)
+    showBool("default-allows", q1["allowed"] == true)
+
+    // 2. Three per minute, three requests inside one window.
+    let router = httpd_newRouter()
+    httpd_enableRateLimit(router, 3, 60)
+    let req = reqWith("10.0.0.1", "")
+    let a1 = httpd_rateLimitCheck(router, req, 100)
+    let a2 = httpd_rateLimitCheck(router, req, 100)
+    let a3 = httpd_rateLimitCheck(router, req, 100)
+    let a4 = httpd_rateLimitCheck(router, req, 100)
+    showBool("first-three-allowed", a1["allowed"] == true && a2["allowed"] == true && a3["allowed"] == true)
+    showBool("fourth-refused", a4["allowed"] == false)
+    // Window started at 60 (100 - 100%60), so the refusal is answerable in 20s.
+    show("retry-after", convert.toString(a4["retryAfter"]))
+
+    // 3. The window rolls: the same client is served again at the next boundary,
+    //    and the counter starts from zero rather than continuing.
+    let b1 = httpd_rateLimitCheck(router, req, 121)
+    let b2 = httpd_rateLimitCheck(router, req, 121)
+    let b3 = httpd_rateLimitCheck(router, req, 121)
+    let b4 = httpd_rateLimitCheck(router, req, 121)
+    showBool("next-window-allowed", b1["allowed"] == true && b3["allowed"] == true)
+    showBool("next-window-refuses-again", b4["allowed"] == false)
+
+    // 4. A different client has its own bucket.
+    let other = httpd_rateLimitCheck(router, reqWith("10.0.0.2", ""), 121)
+    showBool("per-client-buckets", other["allowed"] == true)
+
+    // 5. A zero limit or window is clamped, never "lock everyone out".
+    let zero = httpd_newRouter()
+    httpd_enableRateLimit(zero, 0, 0)
+    let z1 = httpd_rateLimitCheck(zero, reqWith("10.0.0.3", ""), 500)
+    let z2 = httpd_rateLimitCheck(zero, reqWith("10.0.0.3", ""), 500)
+    showBool("zero-limit-clamped-to-one", z1["allowed"] == true && z2["allowed"] == false)
+    show("zero-window-retry-after", convert.toString(z2["retryAfter"]))
+
+    // 6. Retry-After is always inside 1..window, at every second of a window.
+    let probe = httpd_newRouter()
+    httpd_enableRateLimit(probe, 1, 10)
+    let preq = reqWith("10.0.0.4", "")
+    httpd_rateLimitCheck(probe, preq, 1000)
+    let smallest = 100
+    let largest = 0
+    let i = 0
+    while i < 10 {
+        let r = httpd_rateLimitCheck(probe, preq, 1000 + i)
+        let wait = convert.toInt(r["retryAfter"])
+        if wait < smallest {
+            smallest = wait
+        }
+        if wait > largest {
+            largest = wait
+        }
+        i = i + 1
+    }
+    show("retry-after-range", convert.toString(smallest) + ".." + convert.toString(largest))
+
+    // 7. Who is the client: the socket peer, unless the deployment says a proxy
+    //    is the only way in. A header the client controls must not be the default.
+    let direct = httpd_newRouter()
+    let spoof = reqWith("10.0.0.5", "203.0.113.9")
+    show("key-default", httpd_clientKey(direct, spoof))
+    httpd_trustProxy(direct)
+    show("key-trusted-proxy", httpd_clientKey(direct, spoof))
+
+    // 8. An unknown peer does not become "everyone else": it is allowed and it
+    //    does not consume another client's budget.
+    let unknownRouter = httpd_newRouter()
+    httpd_enableRateLimit(unknownRouter, 1, 60)
+    let u1 = httpd_rateLimitCheck(unknownRouter, reqWith("", ""), 100)
+    let u2 = httpd_rateLimitCheck(unknownRouter, reqWith("", ""), 100)
+    showBool("unknown-peer-allowed", u1["allowed"] == true && u2["allowed"] == true)
+
+    // 9. The bucket table is bounded: past the cap it resets instead of growing
+    //    without limit, and counting starts over (one more window of traffic).
+    //    This also exercises `map.keys`, which had no host dispatch until this
+    //    change: on a TLL map it must answer an array, never null.
+    let wide = httpd_newRouter()
+    httpd_enableRateLimit(wide, 5, 60)
+    let n = 0
+    while n < 4100 {
+        let spray = reqWith("10.1." + convert.toString(n % 200) + "." + convert.toString(n / 200), "")
+        httpd_rateLimitCheck(wide, spray, 100)
+        n = n + 1
+    }
+    let cfg = wide["rateLimit"]
+    let keys = map.keys(cfg["buckets"])
+    show("bucket-keys-type", convert.typeOf(keys))
+    let live = arrays.length(keys)
+    showBool("bucket-table-bounded", live <= 4096)
+    showBool("bucket-table-not-null", live >= 1)
+    show("buckets-after-spray", convert.toString(live))
+}

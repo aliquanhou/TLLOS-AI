@@ -22,7 +22,7 @@
 //     declaring parameter types would create false positives.
 
 export fn builtinModules() -> list {
-    return ["io", "json", "math", "strings", "arrays", "convert", "fs", "http", "tcp", "coroutine", "agent", "workflow", "process", "time", "sqlite", "crypto", "password", "hmac", "sha256", "httpc", "ffi", "bytes"]
+    return ["io", "json", "math", "strings", "arrays", "convert", "fs", "http", "tcp", "coroutine", "agent", "workflow", "process", "time", "sqlite", "crypto", "password", "hmac", "sha256", "httpc", "ffi", "bytes", "map"]
 }
 
 // Return type name for mod.fn, or "" when the type is not known.
@@ -87,6 +87,11 @@ export fn builtinReturnTypeName(mod: string, name: string) -> string {
         if name == "lines" { return "List" }
         if name == "words" { return "List" }
         if name == "concatMany" { return "str" }
+    }
+    if mod == "map" {
+        // Unordered on purpose: the array is the set of keys of this map, and a
+        // caller that needs an order sorts it itself.
+        if name == "keys" { return "List" }
     }
     if mod == "bytes" {
         // The checker has no bytes type name, so construction and slicing answer

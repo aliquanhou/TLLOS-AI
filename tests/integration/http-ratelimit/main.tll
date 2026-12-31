@@ -1,0 +1,26 @@
+// WEB-026 fixture: a router with a very low limit so a test can cross it.
+//
+// Start: tllvm main.tllbc <addr>
+//   GET /ping  200 {"ok":true}
+//   anything else -> 404 (and still counted by the limiter)
+//
+// Limit is 3 requests per 2-second window, chosen so the suite can (a) exhaust
+// it quickly and (b) observe the window roll over without waiting a minute.
+// trustProxy is deliberately NOT enabled: the suite asserts that a client cannot
+// dodge the limit by inventing an X-Forwarded-For.
+
+from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_json, httpd_listen,
+    httpd_enableRateLimit
+
+fn ping(req: map) -> map {
+    return httpd_json({ ok: true }, 200)
+}
+
+fn main() {
+    let args = process.argv
+    let addr = convert.toString(arrays.get(args, 2))
+    let router = httpd_newRouter()
+    httpd_get(router, "/ping", ping)
+    httpd_enableRateLimit(router, 3, 2)
+    httpd_listen(router, addr)
+}

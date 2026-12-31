@@ -1,0 +1,120 @@
+RATELIMIT-WEB026 — 按客户端限流取证（WEB-026，含 map.keys 落地）
+====================================================
+
+时间 2026-12-31。规范 docs/spec/RATELIMIT-SPEC.md（10 节）。
+实现 stdlib/httpd.tll（限流四函数 + 出口接入）+ host/c/http_server.c（对端地址进请求 map）
++ 语言层 map.keys（索引 236，编/型/宿/注册四处）。
+验收 tests/acceptance/23_ratelimit.tll；线上一跳 tests/integration/http-ratelimit/。
+
+一、产物
+--------
+stdlib/httpd.tll              httpd_trustProxy / httpd_clientKey / httpd_enableRateLimit /
+                              httpd_rateLimitCheck；httpd_route 在路由匹配前计数，超限回 429 + Retry-After
+host/c/http_server.c          请求 map 新增第十键 client（accept 时 inet_ntop，随队列传给 worker）
+compiler/codegen.tll          cg_getBuiltinIndex: map.keys -> 236
+compiler/builtin_symbols.tll  builtinModules 加 map；builtinReturnTypeName: map.keys -> List
+host/c/builtin.c              idx == 236 派发：遍历 TLLMap 桶链，产出 array<string>（无序）
+spec/BUILTINS.json            map 模块登记（index 236）；total_defined 201 -> 202
+spec/BUILTINS.md              新增 "## map (stdlib) — idx 236" 小节与表格行；总数行更正为 202
+docs/spec/HTTP-SERVICE-SPEC.md §2.8/§2.9：请求 map 由九个键改为十个键，并写明 client 的来源与"空串=未知"
+docs/spec/RATELIMIT-SPEC.md   10 节规范（判据/开关/客户端身份/固定窗口/内存上界/未知地址/拒绝形状/计数层/边界/验收链）
+tests/acceptance/23_ratelimit.tll + 23_ratelimit.expected.txt
+tests/integration/http-ratelimit/{main.tll,test.ps1}
+
+二、单元（Windows 本机，gcc 16.2.0 / tllvm.exe）
+------------------------------------------------
+$ tllvm tools/TLLC/tllc.tllbc compile tests/acceptance/23_ratelimit.tll -o %TEMP%\23.tllbc
+$ tllvm %TEMP%\23.tllbc
+default-allows => true
+first-three-allowed => true
+fourth-refused => true
+retry-after => 20
+next-window-allowed => true
+next-window-refuses-again => true
+per-client-buckets => true
+zero-limit-clamped-to-one => true
+zero-window-retry-after => 1
+retry-after-range => 1..10
+key-default => 10.0.0.5
+key-trusted-proxy => 203.0.113.9
+unknown-peer-allowed => true
+bucket-keys-type => array
+bucket-table-bounded => true
+bucket-table-not-null => true
+buckets-after-spray => 3
+
+脚本 0.36 s；run-tests.bat 通过 .expected.txt 做二进制比对（CRLF）。
+
+三、线上一跳（真 socket，127.0.0.1:18209，limit=3 / window=2s）
+--------------------------------------------------------------
+$ pwsh -NoProfile -File tests/integration/http-ratelimit/test.ps1
+ASSERT 11 pass
+TESTS: 1 passed, 0 failed
+exit=0
+
+断言覆盖：前 3 次 200 -> 第 4 次 429 且带 Retry-After（整数，恒在 1..2）-> 超限后的 404 也是 429
+（限流在路由前，扫描器不能免费试探）-> 自带 X-Forwarded-For 不能重置桶（未声明代理信任）
+-> 窗口过去后恢复 200（制表按窗口边界对齐，不靠 sleep 碰运气）。
+
+四、反向验证（门禁真的会红）
+----------------------------
+1) 把"超过即拒绝"放宽（`count > limit` -> `count > limit + 100000`）：
+   ASSERT 4 pass / TESTS: 0 passed, 1 failed / SUITE FAILED: http-ratelimit / exit 1
+2) 把代理信任判据短路（`if router["trustProxy"] == true` -> `if true`）：
+   ASSERT 10 pass / TESTS: 0 passed, 1 failed / SUITE FAILED: http-ratelimit / exit 1
+   （证明第 4 条断言真的在挡"客户端自选桶"这条路。）
+两条都先备份再恢复；恢复后 ASSERT 11 pass / exit 0。
+
+五、过程中发现并修的第二个缺陷：`map.keys` 根本不存在
+-----------------------------------------------------
+现象：限流桶表要判上界，写 `arrays.length(map.keys(buckets))` 得 0；顺手探 stdlib：
+$ tllvm（探针：m 两个键）
+map.keys type=null len=0
+$ stdlib/state.tll 的 state_keys
+state_keys type=null len=0 count=2
+
+结论：`map.keys` 在 spec/BUILTINS.json 里没有登记、宿主里没有 dispatch、编译器的
+cg_getBuiltinIndex 也没有条目，于是调用落到 OP_LOAD_BUILTIN 的无主索引，**静默返回 null**。
+受害面是四个 stdlib 调用点：state.tll(state_keys)、tool.tll(tool_list/注册表计数)、
+events.tll(监听器枚举)、observable.tll(观察目标键)。它们都在"想要一个列表"的地方拿到了 null。
+
+修法（四处锁步）：
+- compiler/codegen.tll: `if modName == "map" { if fnName == "keys" { return 236 } }`
+- compiler/builtin_symbols.tll: 模块表加 map；返回类型 List
+- host/c/builtin.c: `if (idx == 236)` 遍历 TLLMap 的桶链产出 array<string>
+- spec/BUILTINS.json + BUILTINS.md: 登记 index 236、total_defined 202
+复验：
+$ map.keys type=array len=2
+$ state_keys len=2
+$ pwsh scripts/verify-builtin-spec-conformance.ps1
+spec entries 202 / compiler entries 202 / host indices 224
+spec -> compiler 0 / compiler -> spec 0 / spec -> host 0 / BUILTIN_SPEC_CONFORMANCE=PASS
+
+同一现象暴露的语言级隐患（本轮**不**顺手改，按台账登记）：未知 namespace.function 既不报错也不抛，
+而是求值 null —— 已作为 CORE-010（P1 / E0）写入 docs/gaps/manual.csv，并进入 register 与 GAPS.md。
+修它要动编译错误路径与既有调用面，属于独立条目，不在 WEB-026 的范围里偷偷做掉。
+
+六、全量门禁（本机，提交前）
+----------------------------
+scripts/compile-tests.bat                  Stdlib 19 modules / Compile failures 0
+scripts/run-tests.bat                      Total 55 / Passed 55 / Failed 0 / Scope 95/95 / ALL TESTS PASSED
+scripts/run-integration.ps1                Integration suites: 17 passed, 0 failed
+scripts/verify-builtin-spec-conformance.ps1 BUILTIN_SPEC_CONFORMANCE=PASS（202/202/224，三向 0 violation）
+scripts/verify-build-parity.ps1            BUILD LIST PARITY OK
+scripts/verify-ledger.ps1                  LEDGER GATE PASSED
+scripts/verify-deploy.ps1                  DEPLOY GATE PASSED（52/52）
+scripts/verify-gaps.ps1                    GAP REGISTER OK（86 登记 / 23 未关闭）
+templates/verify-templates.ps1             TEMPLATES: 6/6 PASS（httpd 已带入 vendor）
+
+七、边界（写进 RATELIMIT-SPEC §9，不得被读成"已支持"）
+------------------------------------------------------
+- 单进程内存：多副本不共享计数（与 DEPLOY-SPEC"不做多副本会话"同口径）。
+- 固定窗口有边界突发（跨边界允许 2N）；不做令牌桶/滑动日志/按 token 限流。
+- 不做封禁与自动拉黑；宿主层解析失败（400/413/431/414/501）不计数。
+- client 为空串时不计数也不拒绝（见规范 §6 的取舍说明）。
+
+八、结论
+--------
+WEB-026 达到 E1：判据（limit / window）、拒绝形状（429 + Retry-After 恒在 1..window）、
+客户端身份不可伪（默认 socket 对端，XFF 需显式信任）、窗口滚动、内存上界、计数层位置
+六条都有可失败断言，且两条反向验证实跑红过。M4 因此 8/8。

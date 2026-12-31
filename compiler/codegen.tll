@@ -2422,6 +2422,15 @@ fn cg_getBuiltinIndex(modName: string, fnName: string) -> int {
         if fnName == "fill" { return 70 }
         if fnName == "range" { return 71 }
     }
+    if modName == "map" {
+        // Key enumeration. Until this existed the call had no implementation, so
+        // `map.keys(m)` compiled to a call of nothing and evaluated to null: every
+        // caller that wanted a list (state_keys, tool_list, events listeners,
+        // observable) silently got null instead of a list. Kept to one entry on
+        // purpose - a map is otherwise read through index syntax, so a wider
+        // namespace would only duplicate the language own surface.
+        if fnName == "keys" { return 236 }
+    }
     if modName == "bytes" {
         // BYTES-TYPE-SPEC-1 §2/§3/§4/§6: no literal form, so these ten are the
         // only way to obtain or inspect a bytes value.
