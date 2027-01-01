@@ -102,4 +102,9 @@ tests/fixtures/compile-diagnostics/ 里原有的 4 个夹具，只有注释写"�
   2. `map.keys` 这类"规范未登记 + 宿主无 dispatch"的名字，现在只在编译期被拒，
      功能本身仍未实现 —— 拒绝是底线，不是实现。
 
-CI：本提交推送后的 gates run 结论见本文件末尾回填。
+七、CI 认证
+-----------
+run 53091399700（head 87787ed，workflow_dispatch，作业 gates (windows-latest)）：success
+  含新增步骤 "Compile diagnostics (refusals must have a position, passes must still pass)" success，
+  其后 Integration suites / Concurrency stability / Protocol semantics 亦 success。
+  同一 run 里 Self-host the compiler (must be deterministic) 通过 —— 新规则本身可自举、且两次产物一致。
