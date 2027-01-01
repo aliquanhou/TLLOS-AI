@@ -68,7 +68,12 @@ tests/integration/http-timeout/test.ps1 —— 14 条断言，全部落在 socke
 
 五、远端 CI 认证
 ----------------
-（占位：由本轮推送后的 gates run 结论回填）
+run 53071671223（提交 bb41b8f，workflow_dispatch，作业 gates (windows-latest)）：success
+  作业内关键行：TYPE-CHECK GATE 7/7、ALL TESTS PASSED（56）、Integration suites 20 passed 0 failed、
+  INTEGRATION GATE PASSED、并发稳定性 success、VERDICT: READY (P0 all E1)。
+  说明：本轮推送时 CI 先红过一次（run 53071203998，07fa975）——不是代码问题，是我改了台账
+  HTTP-008 却没有重跑 build-gaps.ps1，`Gap register consistency` 这一步如实拦住了。
+  补提交 bb41b8f（重生成的 register.csv / GAPS.md）后同一 gates 全绿。
 
 六、明确未做
 ------------
