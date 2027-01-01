@@ -67,7 +67,12 @@ TOOL-002 examples/ 目录与可运行示例 —— 关闭证据（2027-01-01）
 五、CI
 -----
 新增步骤 "Examples (fresh clone, zero edits, pinned output)"，位置在 Compile diagnostics 之后
-（它需要 tllc，所以必须排在自举之后）。run 结论见本文件末尾回填。
+（它需要 tllc，所以必须排在自举之后）。
+run 53118070822（head fd061d9，workflow_dispatch，作业 gates (windows-latest)）：success
+  新增步骤 "Examples (fresh clone, zero edits, pinned output)"：success
+  同一 run 里 Self-host the compiler (must be deterministic)、Compile test suites、
+  Compile diagnostics、双台账、type-check 门禁、gaps、run-tests、20 套集成、并发稳定性、
+  协议语义全部 success —— 2 vCPU runner 上 05 的端口与 6 个请求也一次过。
 
 六、残余
 --------
