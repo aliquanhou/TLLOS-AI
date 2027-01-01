@@ -81,6 +81,16 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-debug.ps1
 
+      # AI-001: the MCP server is only useful if an outside client can drive it,
+      # so the gate speaks JSON-RPC over the same stdio pipes a real client uses
+      # and never calls the server's functions directly. It also pins the two
+      # ways this breaks in practice: a single non-JSON line on stdout kills the
+      # whole connection, and tool failures must arrive as result.isError rather
+      # than as protocol errors.
+      - name: MCP server (stdio JSON-RPC, four tools)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-mcp.ps1
+
       # TOOL-001: the harness has to run, and the committed baseline has to be
       # internally true. CI deliberately does NOT judge the 5% reproducibility
       # here - a 2 vCPU runner cannot hold 5% for a microbenchmark, so a red

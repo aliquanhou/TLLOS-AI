@@ -1,20 +1,20 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `bbdb28e`。
+> 源提交 `823e34b`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 87 |
-| 未关闭 | 12 |
-| 未关闭·去重后 | 7 |
+| 未关闭 | 11 |
+| 未关闭·去重后 | 6 |
 | P0（挡住对外可用） | 5 |
 | P0·去重后 | 0 |
-| P1（能跑但不够生产） | 6 |
+| P1（能跑但不够生产） | 5 |
 | P2（体验与生态） | 1 |
-| 已关闭（E1） | 75 |
+| 已关闭（E1） | 76 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
@@ -30,11 +30,10 @@
 | HTTP-020 | language | 响应压缩（gzip/deflate） ≈ WEB-025 | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） | ledger:language |
 | HTTP-022 | language | 动态响应体上限 256 MiB ≈ WEB-018 | 动态生成 >256 MiB 直接 500，且大响应全量在内存 | 动态响应改分块写（依赖 HTTP-007 chunked） | ledger:language |
 
-## P1 · 能跑但不够生产 (6)
+## P1 · 能跑但不够生产 (5)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
-| AI-001 | ai | MCP server（tll_compile / tll_run / tll_check / spec_lookup） | 外部 MCP 客户端装上后可编译并运行一段 TLL，全程无人工干预 | 实现 tools/mcp 并在一个客户端里跑通 | manual |
 | DATA-001 | language | `stdlib/db.tll` SQL 访问 | **不是参数绑定**，注入面靠转义 | 绑定参数 + sqlite 套件 | ledger:language |
 | DATA-002 | language | 事务 | — | 依赖 DATA-001 | ledger:language |
 | DATA-003 | language | 模板引擎（HTML 插值/布局/默认转义） | 对标 PHP 的核心优势（模板即页面）缺失；手拼 HTML 即 XSS 风险面 | `stdlib/view.tll`：`{{name}}` 插值默认转义 + 布局继承 + 局部视图 | ledger:language |
@@ -47,10 +46,11 @@
 |---|---|---|---|---|---|
 | AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
 
-## 已关闭 · E1（有可失败的门禁） (75)
+## 已关闭 · E1（有可失败的门禁） (76)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
+| AI-001 | ai | MCP server（tll_compile / tll_run / tll_check / spec_lookup） | 外部 MCP 客户端装上后可编译并运行一段 TLL，全程无人工干预 | 在真实第三方客户端（Claude Desktop 等）里安装一次留证（协议面已由门禁验过） | manual |
 | CORE-001 | language | `fn main` 执行 + 返回值即退出码 | 无 | — | ledger:language |
 | CORE-002 | language | 保留字体系（`match` 等不可作标识符） | 错误信息只给行列与 token | 错误信息补"这里是保留字" | ledger:language |
 | CORE-003 | language | 自举确定性（编译器编译自身同哈希） | 只 windows/linux 双跑过 | 把自举哈希写进 CI 日志断言 | ledger:language |

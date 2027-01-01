@@ -1,0 +1,75 @@
+AI-001 MCP server 取证卷
+========================
+日期：2027-01-01
+台账判据：外部 MCP 客户端装上后可编译并运行一段 TLL，全程无人工干预。
+
+一、动手前的现状
+----------------
+tools/ 下只有 TLLC、tllhttp、bench 相关内容，没有任何 MCP 或 JSON-RPC 代码；
+仓库里没有 package.json / node_modules，也没有把 Node 当运行时的先例。
+spec/ 下已有 OPCODES.json（每个 opcode 的 name/value/operands/desc/frozen）与
+BUILTINS.json（每个模块/函数的 index/params/return/category）——spec_lookup 用它们，
+不再另造一份规范数据，避免"工具口里的规范和仓库里的规范各说一套"。
+
+二、两个设计选择及其理由
+------------------------
+1. **用 PowerShell 写服务端，不用 Node。**
+   仓库每一道门禁本来就是 pwsh（scripts/*.ps1 二十多个），说明目标机器上必有 pwsh；
+   为了一个几百行的 stdin/stdout 封装再要求装一个运行时，会把"装上就能用"变成
+   "先装个运行时再装上就能用"。服务端零第三方依赖：readline + 转调
+   tllvm.exe / tllc.tllbc。
+2. **一行一条 JSON，不用 Content-Length 头。**
+   MCP 的 stdio transport 就是换行分隔的 JSON-RPC；照 Content-Length 那套（LSP 风格）
+   实现，能连自己写的客户端，连不上真实客户端。
+
+三、做了什么
+------------
+tools/mcp/tll-mcp.ps1        服务端：initialize / notifications.* / ping / tools/list /
+                             tools/call / shutdown / exit。
+                             stdout 只放协议消息，日志一律 stderr——
+                             stdout 脏一行，客户端整条连接就解析失败。
+tools/mcp/README.md          客户端配置片段（command=pwsh, args=[-NoProfile,-File,...]）、
+                             协议面、四个工具的入参与返回、边界。
+tools/mcp 的四个工具：
+  tll_compile  source 或 path -> .tllbc；回 {ok, container, exit_code, stdout, diagnostics}
+  tll_run      container，或 source/path 一次完成编译+运行；回 {ok, exit_code, stdout, stderr}
+  tll_check    source 或 path，只检查不落盘；失败时 diagnostics 里带 line:column
+  spec_lookup  kind=opcode|builtin + name（CALL / OP_CALL / io.println / println）
+scripts/verify-mcp.ps1       门禁：扮演外部客户端跑整轮，31 条断言（详见下）
+.github/workflows/ci.yml     新增 `MCP server (stdio JSON-RPC, four tools)` 步
+
+失败语义分两层，这是门禁专门钉住的一点：
+  - **工具执行失败**（源码编不过、规范里查不到、路径越界）= result.isError=true，
+    模型看得见、能自己改；
+  - **协议层失败**（方法不存在 -32601、整行不是 JSON -32700）= JSON-RPC error。
+  混用会让客户端把"你写错了源码"当成"服务器坏了"。
+
+四、本机实测（2027-01-01，Windows 10.0.19045）
+---------------------------------------------
+verify-mcp.ps1：VERDICT: PASS (31 checks passed, 0 failed)
+覆盖：initialize 三字段 / tools/list 四个工具且都有 JSON schema / ping /
+一次到位的 tll_run（源码 -> 编译 -> 运行 -> 拿到 "mcp-probe 42"）/
+两步走的 compile -> container -> run / tll_check 好源码与坏源码（坏源码诊断带 line:column）/
+spec_lookup 的 CALL(21) 与 io.println(index 0) 与未知条目 /
+未知工具走 isError、未知方法走 -32601、坏 JSON 走 -32700 且之后连接仍活 /
+越界路径被拒 / shutdown 回 null、exit 后进程真的退出 /
+stdout 每一行都能解析成 JSON / 只在 stderr 有日志。
+
+五、过程中被自己抓到的错
+------------------------
+1. **参数名用了 `$args`**：PowerShell 里 `$args` 是函数自己的参数数组，同名参数写进去
+   拿不到调用方的对象，四个工具全部报"give either source or path"。改名 `$ta` 后正常。
+   同时还有一处调用点仍写 `Read-SourceArg $args ...`，是同一次改动的漏改。
+2. 探针源码里既写 `fn main()` 又在末尾调 `main()`，运行输出被打印两次（编译器会自动跑
+   main）。门禁用例只留 `fn main()`，并在证据卷里记下这个坑，免得以后把它当成 MCP 的 bug。
+
+六、没做 / 做不到的部分（如实列出）
+----------------------------------
+- **没有在真实的第三方客户端里装过**（Claude Desktop、Cline、Continue 之类）。
+  门禁是协议级客户端：真的起了子进程、真的走 stdin/stdout、真的按 JSON-RPC 交互，
+  但它不是别人的 GUI 应用。台账判据里"外部 MCP 客户端装上"这一半，严格说只做到了
+  "协议面与真实客户端一致 + 提供可粘贴的配置片段"，还需要一次人工安装留证。
+- **没有 resources / prompts / sampling**：只实现了 tools 这一面。
+- **没有流式输出**：tll_run 等程序结束才回，长驻服务（http.serve 这类）会撞 120s 超时。
+- **并发不设上限**：每次调用独立临时目录，客户端并行调用能跑，但会同时起多个 tllvm 进程。
+- 工具只接受仓库内或系统临时目录内的路径，这是有意的边界，不是遗漏。
