@@ -1,0 +1,202 @@
+// bench/call_dispatch.tll — TOOL-001 的负载本体。
+//
+// 五个指标，每一个测的都是一条**真实存在的分发路径**，不是凑出来的空循环：
+//
+//   direct-call       OP_CALL 到直接函数（最省的一条路）
+//   indirect-call     函数值装在变量里再调（first-class function）
+//   map-member-call   函数值装在 map 里、用 `box.f(x)` 调（TLL 唯一的多态调用写法）
+//   builtin-call      LOAD_BUILTIN + CALL（strings.length 走宿主）
+//   order-book        8 档订单簿：每轮向 i%8 档插 1，再从 (i+1)%8 档撤 1（有货才撤）
+//
+// 计时方法与自校准
+// ----------------
+// 时间源是 time.nowMs()（整数毫秒）。每个指标不是"跑固定次数"，而是**跑到累计 ≥ target
+// 毫秒为止**，批次 FIXED_BATCH。这样同一份代码在 8 核桌面和 2 vCPU runner 上都能拿到
+// 足够长的测量窗口，不会被启动开销和计时精度吃掉。
+//
+// 为什么要采多次、取最小值（不是平均值）
+// --------------------------------------
+// 第一次实现是"每个指标测一次、两遍之间比"。实测两遍差 13%~26%：两次都落在 300 ms，
+// 但 ops 差了 20% —— 那是这台机器上别的进程抢 CPU 造成的，不是被测代码变了。
+// 平均值会把别人的噪音算进来；最小值不会：最小 ns/op 是"这台机器在最好的一次里能做到多少"，
+// 这才是可以跨运行比较的量。所以每个指标在一个进程里采 $SAMPLES 次，门禁取其中最小值。
+// （这也解释了为什么树上不该出现"平均吞吐"这种数字。）
+//
+// 见证值（witness）
+// -----------------
+// 每个样本在循环里累一个 acc，最后打印。acc 是 ops 的确定函数，门禁独立重算并比对，
+// 用来证明"这 N 次操作真的执行了"，而不是被优化掉或跑歪了：
+//
+//   direct-call / indirect-call / map-member-call : witness = ops % 1000003
+//   builtin-call                                  : witness = (7 * ops) % 1000003
+//   order-book                                    : witness = 终态总库存（门禁按同一规则重算）
+//
+// 输出（每行一个样本，门禁按这个格式解析）：
+//   SAMPLE name=<名字> k=<第几个样本> ops=<次数> ms=<毫秒> witness=<数值>
+//
+// 用法：
+//   host/c/tllvm.exe <bench.tllbc> [target_ms] [samples]     # 默认 300 ms、每指标 3 个样本
+
+let MOD = 1000003
+let FIXED_BATCH = 2000
+let DEFAULT_TARGET_MS = 300
+let DEFAULT_SAMPLES = 3
+
+fn inc(v: int) -> int {
+    return v + 1
+}
+
+// acc 始终保持在 [0, MOD)：用减法归位，不用取模 —— 取模本身是一次内置调用，
+// 会把"测分发"测成"测取模"。
+fn norm(v: int) -> int {
+    if v >= MOD {
+        return v - MOD
+    }
+    return v
+}
+
+fn emit(name: string, k: int, ops: int, ms: int, witness: int) -> void {
+    io.println("SAMPLE name=" + name + " k=" + convert.toString(k) + " ops=" + convert.toString(ops) + " ms=" + convert.toString(ms) + " witness=" + convert.toString(witness))
+}
+
+fn runDirect(targetMs: int, samples: int) -> void {
+    let k = 0
+    while k < samples {
+        let acc = 0
+        let ops = 0
+        let t0 = time.nowMs()
+        let now = t0
+        while now - t0 < targetMs {
+            let i = 0
+            while i < FIXED_BATCH {
+                acc = norm(inc(acc))
+                i = i + 1
+            }
+            ops = ops + FIXED_BATCH
+            now = time.nowMs()
+        }
+        emit("direct-call", k, ops, now - t0, acc)
+        k = k + 1
+    }
+}
+
+fn runIndirect(targetMs: int, samples: int) -> void {
+    let f = inc
+    let k = 0
+    while k < samples {
+        let acc = 0
+        let ops = 0
+        let t0 = time.nowMs()
+        let now = t0
+        while now - t0 < targetMs {
+            let i = 0
+            while i < FIXED_BATCH {
+                acc = norm(f(acc))
+                i = i + 1
+            }
+            ops = ops + FIXED_BATCH
+            now = time.nowMs()
+        }
+        emit("indirect-call", k, ops, now - t0, acc)
+        k = k + 1
+    }
+}
+
+fn runMapMember(targetMs: int, samples: int) -> void {
+    let box: map = { f: inc }
+    let k = 0
+    while k < samples {
+        let acc = 0
+        let ops = 0
+        let t0 = time.nowMs()
+        let now = t0
+        while now - t0 < targetMs {
+            let i = 0
+            while i < FIXED_BATCH {
+                acc = norm(box.f(acc))
+                i = i + 1
+            }
+            ops = ops + FIXED_BATCH
+            now = time.nowMs()
+        }
+        emit("map-member-call", k, ops, now - t0, acc)
+        k = k + 1
+    }
+}
+
+fn runBuiltin(targetMs: int, samples: int) -> void {
+    let probe = "abcdefg"
+    let k = 0
+    while k < samples {
+        let acc = 0
+        let ops = 0
+        let t0 = time.nowMs()
+        let now = t0
+        while now - t0 < targetMs {
+            let i = 0
+            while i < FIXED_BATCH {
+                acc = norm(acc + strings.length(probe))
+                i = i + 1
+            }
+            ops = ops + FIXED_BATCH
+            now = time.nowMs()
+        }
+        emit("builtin-call", k, ops, now - t0, acc)
+        k = k + 1
+    }
+}
+
+// 订单簿：8 档库存存在 list 里，用下标赋值更新（TLL 的列表唯一可变入口）。
+// 撤单不是白拿：它逼着代码读一档、判空、再写回，是订单簿最常走的那条路。
+fn runOrderBook(targetMs: int, samples: int) -> void {
+    let k = 0
+    while k < samples {
+        let book: list = [0, 0, 0, 0, 0, 0, 0, 0]
+        let total = 0
+        let ops = 0
+        let t0 = time.nowMs()
+        let now = t0
+        while now - t0 < targetMs {
+            let i = 0
+            while i < FIXED_BATCH {
+                let level = ops % 8
+                book[level] = convert.toInt(convert.toString(book[level])) + 1
+                total = total + 1
+                let other = (ops + 1) % 8
+                let have = convert.toInt(convert.toString(book[other]))
+                if have > 0 {
+                    book[other] = have - 1
+                    total = total - 1
+                }
+                ops = ops + 1
+                i = i + 1
+            }
+            now = time.nowMs()
+        }
+        emit("order-book", k, ops, now - t0, total)
+        k = k + 1
+    }
+}
+
+fn main() {
+    let args = process.argv
+    let targetMs = DEFAULT_TARGET_MS
+    let samples = DEFAULT_SAMPLES
+    if arrays.length(args) > 2 {
+        targetMs = convert.toInt(convert.toString(arrays.get(args, 2)))
+    }
+    if arrays.length(args) > 3 {
+        samples = convert.toInt(convert.toString(arrays.get(args, 3)))
+    }
+    if targetMs <= 0 || samples <= 0 {
+        io.println("usage: call_dispatch [target_ms] [samples]   (defaults 300 / 3)")
+        return
+    }
+    io.println("BENCH target_ms=" + convert.toString(targetMs) + " batch=" + convert.toString(FIXED_BATCH) + " samples=" + convert.toString(samples))
+    runDirect(targetMs, samples)
+    runIndirect(targetMs, samples)
+    runMapMember(targetMs, samples)
+    runBuiltin(targetMs, samples)
+    runOrderBook(targetMs, samples)
+    io.println("BENCH done")
+}
