@@ -91,6 +91,18 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-mcp.ps1
 
+      # EXT-001: 22 names are registered in the spec as deferred and implemented by
+      # nobody. They used to print one stderr line, return null and exit 0 - a
+      # program that "ran fine" while doing nothing, with `if (null)` always taking
+      # the false branch. Now the call raises a catchable error. The gate ties the
+      # 98..119 boundary to spec/BUILTINS.json instead of trusting the constants in
+      # the host, and checks both directions: caught (program continues, exit 0) and
+      # uncaught (non-zero, clean stdout, position on stderr). It also proves the
+      # guard did not widen over the ordinary builtins below 98.
+      - name: Deferred builtins (catchable, not silent null)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-deferred-builtins.ps1
+
       # AI-002: an anchor URL is only worth citing if the fragment lands on that
       # entry and the entry still says what the JSON says. This exports twice
       # (anchors that drift are worse than no anchors), then compares every

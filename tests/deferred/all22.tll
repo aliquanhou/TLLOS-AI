@@ -1,0 +1,30 @@
+// EXT-001: every agent.* / workflow.* builtin is registered in spec/BUILTINS.json
+// and implemented by nobody. Used to be: one stderr line, return null, exit 0.
+// Now each call must raise a catchable error, and the program must still be able
+// to catch it and keep going - which is what this fixture proves, 22 times.
+// The "idx|" prefix is what scripts/verify-deferred-builtins.ps1 matches on.
+fn main() -> void {
+  try { let r = agent.run("x") } catch e { io.println("98|" + convert.toString(e)) }
+  try { let r = agent.chat("x") } catch e { io.println("99|" + convert.toString(e)) }
+  try { let r = agent.setApiKey("x") } catch e { io.println("100|" + convert.toString(e)) }
+  try { let r = agent.setBaseUrl("x") } catch e { io.println("101|" + convert.toString(e)) }
+  try { let r = agent.setModel("x") } catch e { io.println("102|" + convert.toString(e)) }
+  try { let r = agent.getModel() } catch e { io.println("103|" + convert.toString(e)) }
+  try { let r = agent.runWithTools("x") } catch e { io.println("104|" + convert.toString(e)) }
+  try { let r = agent.saveMemory("x") } catch e { io.println("105|" + convert.toString(e)) }
+  try { let r = agent.loadMemory("x") } catch e { io.println("106|" + convert.toString(e)) }
+  try { let r = agent.hasMemory("x") } catch e { io.println("107|" + convert.toString(e)) }
+  try { let r = agent.clearMemory("x") } catch e { io.println("108|" + convert.toString(e)) }
+  try { let r = agent.clearAllMemory() } catch e { io.println("109|" + convert.toString(e)) }
+  try { let r = agent.listMemory() } catch e { io.println("110|" + convert.toString(e)) }
+  try { let r = agent.getMemoryCount() } catch e { io.println("111|" + convert.toString(e)) }
+  try { let r = workflow.define("x") } catch e { io.println("112|" + convert.toString(e)) }
+  try { let r = workflow.start("x") } catch e { io.println("113|" + convert.toString(e)) }
+  try { let r = workflow.getState("x") } catch e { io.println("114|" + convert.toString(e)) }
+  try { let r = workflow.transition("x") } catch e { io.println("115|" + convert.toString(e)) }
+  try { let r = workflow.canTransition("x") } catch e { io.println("116|" + convert.toString(e)) }
+  try { let r = workflow.list() } catch e { io.println("117|" + convert.toString(e)) }
+  try { let r = workflow.getHistory("x") } catch e { io.println("118|" + convert.toString(e)) }
+  try { let r = workflow.getStates("x") } catch e { io.println("119|" + convert.toString(e)) }
+  io.println("after-all")
+}

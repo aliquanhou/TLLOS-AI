@@ -56,7 +56,7 @@
 | STD-003 | `strings.fromCharCode`（内置 225） | E1 | 三向一致性 + 验收 17 | 只收 0–0x10FFFF 之外的拒绝策略已定 | — |
 | STD-004 | `stdlib/string.tll` 可编译 | E1 | `compile-tests.bat` 的 stdlib 阶段（此前从未编译过，见 §7.2） | 曾因 `let match = true` 编译不过 | — |
 | STD-005 | `stdlib/events.tll` 可编译 | E1 | 同上 | 曾带 UTF-8 BOM，词法第 1 行即报错 | — |
-| STD-006 | `stdlib/tool.tll` + `stdlib/capability.tll` | **E1** | `stdlib/capability.tll` 已实现（拒绝优先、通配符止于冒号边界、畸形能力拒绝、null/裸 list 失败即关），`stdlib/tool.tll` 去掉 SKIP 后编译通过；`tests/acceptance/24_tool_capability.tll` 29 行断言 + `.expected.txt` 字节比对（`run-tests` 56/56）；契约见 docs/spec/CAPABILITY-CONTRACT-SPEC.md | `inputSchema` 仅描述性、不校验；能力集不持久化、不继承；`agent.*`/`workflow.*`（EXT-001）编译过但运行静默返回 null（不崩、退出码 0） | 实现 schema 校验；把能力集接进模板；EXT-001 要么实现要么撤下 |
+| STD-006 | `stdlib/tool.tll` + `stdlib/capability.tll` | **E1** | `stdlib/capability.tll` 已实现（拒绝优先、通配符止于冒号边界、畸形能力拒绝、null/裸 list 失败即关），`stdlib/tool.tll` 去掉 SKIP 后编译通过；`tests/acceptance/24_tool_capability.tll` 29 行断言 + `.expected.txt` 字节比对（`run-tests` 56/56）；契约见 docs/spec/CAPABILITY-CONTRACT-SPEC.md | `inputSchema` 仅描述性、不校验；能力集不持久化、不继承；`agent.*`/`workflow.*`（EXT-001）2027-01-02 起调用即抛可捕获错误，不再静默返回 null（见 ext001-catchable） | 实现 schema 校验；把能力集接进模板；EXT-001 要么实现要么撤下 |
 | STD-007 | `stdlib/httpd.tll` 路由/静态/JSON | E1 | `tests/integration/http-{static,crud,response,request}` | 静态服务有可配 `Cache-Control`，但无 `ETag`/`Last-Modified`、无 `Range`；路由匹配要求段数严格相等 | 见 §5 |
 | STD-008 | 具名长度 API：`string_byteLength` / `string_charLength` | E1 | 同 CORE-006 | `charLength` 为 O(n)；非法字节按消耗字节计，不造替换字符 | 压测长文本 |
 
@@ -95,7 +95,7 @@
 | DATA-002 | 事务 | **E0** | 无 | — | 依赖 DATA-001 |
 | DATA-003 | 模板引擎（HTML 插值/布局/默认转义） | **E0** | 无实现；`httpd_html` 只回字符串，页面靠字符串拼接 + `string_htmlEscape` 手调 | 对标 PHP 的核心优势（模板即页面）缺失；手拼 HTML 即 XSS 风险面 | `stdlib/view.tll`：`{{name}}` 插值默认转义 + 布局继承 + 局部视图 |
 | EXT-002 | 官方 Web 站模板（session/auth/upload/CRUD-UI） | **E0** | `spec/templates/TEMPLATE_REGISTRY.json` 只有 `app-http` 等 READY 模板，无 Web 站形态 | "开箱即用"叙事没有物证；目前首个 Web 应用仍要从 `app-http` 手改 | 依赖 HTTP-015/016/017 后再出 `app-web` |
-| EXT-001 | `agent.*`（98–111）/ `workflow.*`（112–119）内置 | **E0** | 编译可发；2027-01-01 实测运行**不报错也不返回值**：每次调用往 stderr 打一行后返回 null，程序照常跑完、退出码 0，`if (null)` 静默取假分支（取证见 docs/study/evidence/ext001-preflight.txt） | 只登记在 spec 的 deferred | 三选一：实现 / 从 spec 撤下 / 先改成抛可捕获错误 |
+| EXT-001 | `agent.*`（98–111）/ `workflow.*`（112–119）内置 | **E0** | 编译可发；2027-01-02 方案 C 已落地：调用即抛**可捕获错误**（`vm.c` 的 `deferred_builtin_module` + `do_call` 守卫，消息写明"规范里标了 deferred"）；`tests/deferred/all22.tll` 22 个 catch 全部拿到消息且退出 0，`uncaught.tll` 退出 1 且 stderr 带 文件:行:列；门禁 `scripts/verify-deferred-builtins.ps1` 15/15；取证 docs/study/evidence/ext001-catchable.txt | 22 个名字仍只在 spec 登记、宿主无实现（C 只把静默 null 换成可捕获错误，没实现能力）；`builtin.c` 旧静默分支保留为不可达兜底 | A 实现 / B 从 spec 撤下 待业主拍板；C 可随时回退（只动 `vm.c` 一处） |
 
 ## 7. 门禁史：三次"假门禁"（本台账存在的理由）
 

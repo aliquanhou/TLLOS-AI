@@ -1,19 +1,19 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `c848377`。
+> 源提交 `10520b6`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 87 |
-| 未关闭 | 10 |
-| 未关闭·去重后 | 1 |
+| 登记总数 | 88 |
+| 未关闭 | 11 |
+| 未关闭·去重后 | 2 |
 | P0（挡住对外可用） | 5 |
 | P0·去重后 | 0 |
 | P1（能跑但不够生产） | 5 |
-| P2（体验与生态） | 0 |
+| P2（体验与生态） | 1 |
 | 已关闭（E1） | 77 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
@@ -37,8 +37,14 @@
 | DATA-001 | language | `stdlib/db.tll` SQL 访问 ≈ WEB-022 | **不是参数绑定**，注入面靠转义 | 绑定参数 + sqlite 套件 | ledger:language |
 | DATA-002 | language | 事务 ≈ WEB-022 | — | 依赖 DATA-001 | ledger:language |
 | DATA-003 | language | 模板引擎（HTML 插值/布局/默认转义） ≈ WEB-021 | 对标 PHP 的核心优势（模板即页面）缺失；手拼 HTML 即 XSS 风险面 | `stdlib/view.tll`：`{{name}}` 插值默认转义 + 布局继承 + 局部视图 | ledger:language |
-| EXT-001 | language | `agent.*`（98–111）/ `workflow.*`（112–119）内置 | 只登记在 spec 的 deferred | 三选一：实现 / 从 spec 撤下 / 先改成抛可捕获错误（取证与代价见 docs/study/evidence/ext001-preflight.txt） | ledger:language |
+| EXT-001 | language | `agent.*`（98–111）/ `workflow.*`（112–119）内置 | 22 个名字仍只在 spec 登记、宿主无实现（C 只把静默 null 换成可捕获错误，没有实现任何能力）；builtin.c 旧静默分支保留为不可达兜底 | A 实现 / B 从 spec 撤下 两条待业主拍板；C 可随时回退（只动 vm.c 一处） | ledger:language |
 | EXT-002 | language | 官方 Web 站模板（session/auth/upload/CRUD-UI） ≈ WEB-023 | "开箱即用"叙事没有物证；首个 Web 应用仍要从 `app-http` 手改 | 依赖 HTTP-015/016/017 后再出 `app-web` | ledger:language |
+
+## P2 · 体验与生态 (1)
+
+| id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
+|---|---|---|---|---|---|
+| CORE-011 | language | 内建函数当值取用静默得到 null | 把内建函数当值存进变量后调用必须在编译期拒绝、或得到可调用的函数值 绝不允许求值为 null | 定要不要支持内建一等公民 不支持就编译期报错 支持就走函数值 | manual |
 
 ## 已关闭 · E1（有可失败的门禁） (77)
 
@@ -78,7 +84,7 @@
 | STD-003 | language | `strings.fromCharCode`（内置 225） | 只收 0–0x10FFFF 之外的拒绝策略已定 | — | ledger:language |
 | STD-004 | language | `stdlib/string.tll` 可编译 | 曾因 `let match = true` 编译不过 | — | ledger:language |
 | STD-005 | language | `stdlib/events.tll` 可编译 | 曾带 UTF-8 BOM，词法第 1 行即报错 | — | ledger:language |
-| STD-006 | language | stdlib/tool.tll + stdlib/capability.tll | inputSchema 仅描述性不校验；能力集不持久化不继承；agent./workflow. 内置（EXT-001）编译过但运行静默返回 null（不崩、退出码 0；见 ext0… | 实现 schema 校验；把能力集接进模板；EXT-001 要么实现要么撤下 | ledger:language |
+| STD-006 | language | stdlib/tool.tll + stdlib/capability.tll | inputSchema 仅描述性不校验；能力集不持久化不继承；agent./workflow. 内置（EXT-001）2027-01-02 起调用即抛可捕获错误、不再静默返回 nu… | 实现 schema 校验；把能力集接进模板；EXT-001 要么实现要么撤下 | ledger:language |
 | STD-007 | language | `stdlib/httpd.tll` 路由/静态/JSON | 静态服务有可配 `Cache-Control`，但无 `ETag`/`Last-Modified`、无 `Range`；路由匹配要求段数严格相等 | 见 §5 | ledger:language |
 | STD-008 | language | 具名长度 API：`string_byteLength` / `string_charLength` | `charLength` 为 O(n)；非法字节按消耗字节计，不造替换字符 | 压测长文本 | ledger:language |
 | SITE-001 | site | 主站机器可读面（llms.txt / status.json / spec） | /llms.txt /status.json /spec/1.1.0/* 均 200 且正文 sha256 与仓库一致 | 台账变更后重跑 publish-ai-surface.ps1 | manual |

@@ -1164,6 +1164,23 @@ static void throw_exception(TLLVM *vm, TLLFrame *frame, TLLValue error) {
 /* Forward declaration */
 TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount);
 
+/* EXT-001: spec/BUILTINS.json registers agent.* (98-111) and workflow.* (112-119),
+   and the host implements none of them. Falling through to tll_call_builtin
+   printed one line to stderr and returned null, so a program that used them ran
+   to completion with exit code 0 having done nothing, and `if (null)` silently
+   took the false branch - the same silent-null defect CORE-010 closed for names
+   that do not exist at all, only here the names are known and registered.
+   Raise a catchable error on the same channel as "modulo by zero" instead: the
+   position and the TLL stack come from the machinery the debugger already
+   prints, and a program can still catch it and carry on.
+   Nothing under stdlib/, templates/, tests/ or examples/ calls these, so this
+   changes nobody's working code - it only stops the silence. */
+static const char *deferred_builtin_module(int idx) {
+    if (idx >= 98 && idx <= 111) return "agent";
+    if (idx >= 112 && idx <= 119) return "workflow";
+    return NULL;
+}
+
 static void do_call(TLLVM *vm, TLLFrame *frame, int resultReg, int fnIdx, int argCount) {
     /* WEB-035: recursion used to be bounded only by memory. Past a few tens of
        thousands of frames the frame allocator ran out, and the call returned a
@@ -1203,7 +1220,23 @@ static void do_call(TLLVM *vm, TLLFrame *frame, int resultReg, int fnIdx, int ar
             }
         }
         if (possibleFn.type == TLL_BUILTIN) {
-            TLLValue result = tll_call_builtin(vm, possibleFn.as.builtin.idx, args, argCount);
+            int builtinIdx = possibleFn.as.builtin.idx;
+            const char *deferredModule = deferred_builtin_module(builtinIdx);
+            if (deferredModule) {
+                /* EXT-001: see deferred_builtin_module(). */
+                char message[192];
+                snprintf(message, sizeof message,
+                         "%s builtin (index %d) is declared deferred in the spec but not implemented",
+                         deferredModule, builtinIdx);
+                throw_exception(vm, frame, tll_string(message));
+                /* Do not touch resultReg here: throw_exception() hands the value
+                   to the handler through registers[0] and jumps to the catch pc,
+                   so a write afterwards can land on the register the catch
+                   binding is about to read - the caught value then looks like
+                   null (measured: e == "" was false, printing printed nothing). */
+                return;
+            }
+            TLLValue result = tll_call_builtin(vm, builtinIdx, args, argCount);
             frame->registers[resultReg] = result;
             return;
         }

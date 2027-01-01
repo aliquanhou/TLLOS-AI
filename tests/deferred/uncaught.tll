@@ -1,0 +1,8 @@
+// EXT-001: the same call with no try/catch around it. The point of this fixture
+// is the exit code: it used to be 0 with the program having done nothing, which
+// is indistinguishable from success. Now it must be non-zero, with the message
+// and the call position on stderr and an empty stdout.
+fn main() -> void {
+  let r = agent.run("x")
+  io.println("this line must never be printed")
+}
