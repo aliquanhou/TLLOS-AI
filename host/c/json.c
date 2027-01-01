@@ -230,7 +230,8 @@ TLLProgram *tll_load_program(const char *filename) {
         return NULL;
     }
 
-    /* Bytecode container version negotiation (spec/BYTECODE.md).
+    /* Bytecode container version negotiation (docs/spec/RELEASE-SPEC.md §4;
+       this comment used to cite spec/BYTECODE.md, a file that never existed).
      * - field absent            -> a pre-1.2 artifact, treated as 1.1, accepted
      * - major > engine major    -> refuse: the engine cannot know the semantics
      * - major == engine major   -> accept (the format is append-only)

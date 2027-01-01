@@ -95,3 +95,25 @@ CI 负责保证"提交的基线本身是真的、可复算、且与源码同步"
    （大小写不敏感），赋值时会试图把哈希表/数组塞进 int，报"无法将 Hashtable 转换为 Int32"。
    本脚本内一律用 $byMetric / $batchData 之类的别名。
 2. `1..($n-1)` 在 $n=1 时**倒序枚举 1,0**，取 $a[1] 得到 $null。循环一律用 for 显式判界。
+
+八、CI 当场抓到的一个跨平台 bug（2027-01-01 补记）
+-----------------------------------------------
+第一次推送后 gates CI（run 53125700166）在 `Bench harness smoke + baseline integrity` 步红了：
+
+  FAIL  bench_sha256 64d6a7f8… != 8e29d73d… - the baseline is stale, re-run scripts/bench.ps1
+
+这不是基线过期，是**哈希算错了对象**：git 的 autocrlf 让同一个 bench/call_dispatch.tll
+在 Windows 检出成 CRLF、在 CI runner 上检出成 LF（或反之），对字节直接求 sha256，
+同一棵树就有了两个值。这种红跟代码、跟基线都无关，纯粹是行尾。
+
+修法：四个脚本（bench.ps1 / verify-bench.ps1 / release.ps1 / verify-release.ps1）都加
+Get-CanonicalHash：文本类扩展名（.tll/.json/.md/.txt/.bat/.sh/.yml/.yaml/.csv/.c/.h）
+先按 UTF-8 解码、把 CRLF 归一成 LF、再求 sha256；二进制（.exe/.tllbc）仍按原始字节求。
+release 清单里的逐文件哈希同样走这条路径，否则包在另一台机器上会整片验不过。
+
+修完后重跑基线（同一配置 2 批 × 21 进程 × 200 ms × 2 样本）：
+  batch 1: direct 555.25  indirect 528.95  map-member 576.15  builtin 423.73  order-book 1442.49
+  batch 2: direct 566.58  indirect 552.49  map-member 578.03  builtin 416.67  order-book 1456.52
+  最差 4.35% → verdict pass；verify-bench 19/19 PASS。
+注意本次数字整体比第四节那次低（direct 555 vs 639）——宿主负载不同，绝对值不可跨次比较，
+能比的只有"同一批次内两批的一致性"。第四节那份 1.49% 基线已被这份取代。

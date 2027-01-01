@@ -85,6 +85,17 @@ jobs:
           pwsh -NoProfile -File scripts/bench.ps1 -Smoke
           pwsh -NoProfile -File scripts/verify-bench.ps1
 
+      # TOOL-003: the release path has to work on every commit, not only on the
+      # day someone cuts a tag. This packs the release and runs the release gate
+      # here (it is cheap: the binaries are already built above), so a broken
+      # VERSION.json or a bytecode/release version drift fails today rather than
+      # on release day.
+      - name: Release pack + gate (two version numbers, hashes, runs standalone)
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File scripts/release.ps1 -SkipBuild
+          pwsh -NoProfile -File scripts/verify-release.ps1
+
       - name: Builtin spec conformance (spec <-> compiler <-> host)
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-builtin-spec-conformance.ps1

@@ -1,20 +1,20 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `3902071`。
+> 源提交 `2b03f54`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 87 |
-| 未关闭 | 14 |
-| 未关闭·去重后 | 9 |
+| 未关闭 | 13 |
+| 未关闭·去重后 | 8 |
 | P0（挡住对外可用） | 5 |
 | P0·去重后 | 0 |
-| P1（能跑但不够生产） | 7 |
+| P1（能跑但不够生产） | 6 |
 | P2（体验与生态） | 2 |
-| 已关闭（E1） | 73 |
+| 已关闭（E1） | 74 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
@@ -30,7 +30,7 @@
 | HTTP-020 | language | 响应压缩（gzip/deflate） ≈ WEB-025 | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） | ledger:language |
 | HTTP-022 | language | 动态响应体上限 256 MiB ≈ WEB-018 | 动态生成 >256 MiB 直接 500，且大响应全量在内存 | 动态响应改分块写（依赖 HTTP-007 chunked） | ledger:language |
 
-## P1 · 能跑但不够生产 (7)
+## P1 · 能跑但不够生产 (6)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -40,7 +40,6 @@
 | DATA-003 | language | 模板引擎（HTML 插值/布局/默认转义） | 对标 PHP 的核心优势（模板即页面）缺失；手拼 HTML 即 XSS 风险面 | `stdlib/view.tll`：`{{name}}` 插值默认转义 + 布局继承 + 局部视图 | ledger:language |
 | EXT-001 | language | `agent.*`（98–111）/ `workflow.*`（112–119）内置 | 只登记在 spec 的 deferred | 要么实现，要么从 spec 移除 | ledger:language |
 | EXT-002 | language | 官方 Web 站模板（session/auth/upload/CRUD-UI） | "开箱即用"叙事没有物证；首个 Web 应用仍要从 `app-http` 手改 | 依赖 HTTP-015/016/017 后再出 `app-web` | ledger:language |
-| TOOL-003 | toolchain | 发布产物与版本语义 | 每个 tag 有可下载产物；发行版号与 bytecode 版本分开标注 | 定版本规则并出 release 脚本 | manual |
 
 ## P2 · 体验与生态 (2)
 
@@ -49,7 +48,7 @@
 | AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
 | TOOL-004 | toolchain | 断点 / 单步 / 栈回溯 | 能在一个 .tll 上断点，异常时打印完整 TLL 栈帧 | 设计最小 CLI 调试器或 DAP | manual |
 
-## 已关闭 · E1（有可失败的门禁） (73)
+## 已关闭 · E1（有可失败的门禁） (74)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -91,6 +90,7 @@
 | SITE-001 | site | 主站机器可读面（llms.txt / status.json / spec） | /llms.txt /status.json /spec/1.1.0/* 均 200 且正文 sha256 与仓库一致 | 台账变更后重跑 publish-ai-surface.ps1 | manual |
 | TOOL-001 | toolchain | 基准 harness（调用分发 / order-book） | bench/results.json 两次运行偏差 <5%，且被 check 门禁引用 | 基线变更只在升级 gcc/VM 或改基准代码时重跑 scripts/bench.ps1 并提交 results.json；CI 只跑 -Smoke 验 harness | manual |
 | TOOL-002 | toolchain | examples/ 目录与可运行示例 | 干净 clone 下 5 个示例零改动跑通 | 新增示例 = 建目录 + README 表格一行 + 期望表一行；产物型目录必须有 README | manual |
+| TOOL-003 | toolchain | 发布产物与版本语义 | 每个 tag 有可下载产物；发行版号与 bytecode 版本分开标注 | 真推一次 v* tag 走通 release.yml；补 linux/macos 产物 | manual |
 | WEB-001 | web | keep-alive 与连接复用 | 同一 socket 连发 3 个请求均 200 且 Connection: keep-alive（含 1 个 HEAD）；显式 Connection: close 后连接被关闭；H… | M0 | ledger:web |
 | WEB-002 | web | HEAD 语义（复用 GET + 不发自 body） | HEAD /api/ping → 200、body 0 字节、Content-Length 与 GET 一致；HEAD /index.html 同且长度为文件大小 | M0 | ledger:web |
 | WEB-003 | web | 405 Allow 按真实注册方法生成 + 尾斜杠归一 | POST 仅注册 GET 的路径 → Allow: GET, HEAD（HEAD 由 GET 隐含）；GET /ping/ 与 /ping 等价返回 200 | M0 | ledger:web |

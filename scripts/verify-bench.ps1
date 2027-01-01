@@ -39,6 +39,20 @@ function Ok([string]$msg) { Write-Host "  PASS  $msg" -ForegroundColor Green; $s
 function Bad([string]$msg) { Write-Host "  FAIL  $msg" -ForegroundColor Red; $script:fail++ }
 
 $MOD = 1000003
+# 文本文件的哈希必须先把行尾归一化：git 的 autocrlf 会让同一份源码在 Linux 检出成 LF、
+# 在 Windows 检出成 CRLF。直接对字节求哈希，同一棵树在两个平台上就是两个值——
+# 基线一到 CI 上就报"stale"，而这种红跟代码一点关系都没有。
+function Get-CanonicalHash([string]$path) {
+    $bytes = [System.IO.File]::ReadAllBytes($path)
+    $ext = [System.IO.Path]::GetExtension($path).ToLowerInvariant()
+    if ($ext -in @('.tll', '.json', '.md', '.txt', '.bat', '.sh', '.yml', '.yaml', '.csv', '.c', '.h', '.gitignore')) {
+        $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes(($text -replace "`r`n", "`n"))
+    }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return ([System.BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
 function Get-ExpectedWitness([string]$name, [long]$ops) {
     switch ($name) {
         'direct-call' { return $ops % $MOD }
@@ -81,7 +95,7 @@ if (@($r.procs).Count -eq $r.batches * $r.per_batch) { Ok "$(@($r.procs).Count) 
 else { Bad "procs=$(@($r.procs).Count), expected $($r.batches * $r.per_batch)" }
 if ($r.target_ms -gt 0 -and $r.samples -ge 1) { Ok "target_ms=$($r.target_ms), samples=$($r.samples) per process" } else { Bad 'target_ms/samples not recorded' }
 
-$benchHash = (Get-FileHash -LiteralPath $benchFile -Algorithm SHA256).Hash.ToLower()
+$benchHash = (Get-CanonicalHash $benchFile)
 if ($r.bench_sha256 -eq $benchHash) { Ok 'bench_sha256 matches the bench source in this tree' }
 else { Bad "bench_sha256 $($r.bench_sha256) != $benchHash - the baseline is stale, re-run scripts/bench.ps1" }
 

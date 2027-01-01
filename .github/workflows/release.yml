@@ -1,0 +1,70 @@
+name: Release
+
+# TOOL-003: "每个 tag 有可下载产物". A tag that produces nothing is a tag that
+# forces everyone to build from source locally, which is exactly what a release
+# is supposed to spare them.
+#
+# The artifact is the release directory itself (bin/ + compiler/ + stdlib/ +
+# VERSION.json + VERSION.txt), zipped and attached to the run. It is *not*
+# published as a GitHub Release, because that is a separate, user-visible act
+# (notes, signatures, pinning) and should stay a deliberate decision.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (defaults to tll.json version)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: release (windows-latest)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install mingw gcc
+        shell: pwsh
+        run: |
+          choco install mingw --no-progress -y
+          "C:\ProgramData\chocolatey\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Build the VM
+        shell: pwsh
+        run: scripts\build.bat
+
+      - name: Self-host the compiler
+        shell: pwsh
+        run: scripts\bootstrap-tllc.bat
+
+      - name: Pack the release
+        shell: pwsh
+        run: |
+          $v = '${{ inputs.version }}'
+          if ([string]::IsNullOrWhiteSpace($v)) { pwsh -NoProfile -File scripts/release.ps1 -SkipBuild }
+          else { pwsh -NoProfile -File scripts/release.ps1 -SkipBuild -Version $v }
+
+      - name: Verify the release (two version numbers, hashes, and it actually runs)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-release.ps1
+
+      - name: Show the version banner
+        shell: pwsh
+        run: |
+          $dir = Get-ChildItem dist/releases -Directory | Sort-Object Name | Select-Object -Last 1
+          Get-Content (Join-Path $dir.FullName 'VERSION.txt')
+
+      - name: Upload the release directory
+        uses: actions/upload-artifact@v4
+        with:
+          name: tllos-release
+          path: dist/releases/*
+          if-no-files-found: error

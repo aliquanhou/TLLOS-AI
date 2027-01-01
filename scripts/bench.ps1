@@ -91,6 +91,20 @@ if ($AffinityMask -eq 0) {
 
 # 见证值规则：与 bench/call_dispatch.tll 头部注释一一对应。这里算错，门禁会红——
 # 那不是噪音，是规则漂移，必须当场修。
+# 文本文件的哈希必须先把行尾归一化：git 的 autocrlf 会让同一份源码在 Linux 检出成 LF、
+# 在 Windows 检出成 CRLF。直接对字节求哈希，同一棵树在两个平台上就是两个值——
+# 基线一到 CI 上就报"stale"，而这种红跟代码一点关系都没有。
+function Get-CanonicalHash([string]$path) {
+    $bytes = [System.IO.File]::ReadAllBytes($path)
+    $ext = [System.IO.Path]::GetExtension($path).ToLowerInvariant()
+    if ($ext -in @('.tll', '.json', '.md', '.txt', '.bat', '.sh', '.yml', '.yaml', '.csv', '.c', '.h', '.gitignore')) {
+        $text = [System.Text.Encoding]::UTF8.GetString($bytes)
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes(($text -replace "`r`n", "`n"))
+    }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return ([System.BitConverter]::ToString($sha.ComputeHash($bytes))).Replace('-', '').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+}
 function Get-ExpectedWitness([string]$name, [long]$ops) {
     $MOD = 1000003
     switch ($name) {
@@ -258,7 +272,7 @@ try {
         }
         tllvm_sha256   = (Get-FileHash -LiteralPath $tllvm -Algorithm SHA256).Hash.ToLower()
         bench_file     = $benchRel
-        bench_sha256   = (Get-FileHash -LiteralPath $benchFile -Algorithm SHA256).Hash.ToLower()
+        bench_sha256   = (Get-CanonicalHash $benchFile)
         batches        = $Batches
         per_batch      = $PerBatch
         samples        = $Samples

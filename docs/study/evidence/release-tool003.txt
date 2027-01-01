@@ -1,0 +1,90 @@
+TOOL-003 发布产物与版本语义（scripts/release.ps1 + scripts/verify-release.ps1 + docs/spec/RELEASE-SPEC.md）
+==========================================================================================================
+日期：2027-01-01
+仓库：F:\TLLOS-AI-study   分支：fix/host-single-exit-channel
+
+一、台账判据
+------------
+  每个 tag 有可下载产物；发行版号与 bytecode 版本分开标注
+
+二、动手前先查的现状（三条，两条是真的问题）
+--------------------------------------------
+1. 版本号现状：tll.json 只有 `version: 0.1.0`；字节码版本写在
+   compiler/codegen.tll:812 `bytecodeVersion: "1.2"`，引擎侧在 host/c/tllvm.h:31-32
+   `TLL_BYTECODE_MAJOR 1` / `TLL_BYTECODE_MINOR 2`。**同一个事实写了两处，没有任何东西比对它们。**
+   两处漂移的后果不是编译报错，而是"编译器产出的容器，引擎读不了"，只有运行期才炸。
+
+2. 加载器其实已经有协商逻辑（host/c/json.c:233-261）：缺字段视为 1.1、major 大则拒绝并提示
+   upgrade、major 相同而 minor 大则 warning + best-effort。**但这段代码的注释引用的是
+   `spec/BYTECODE.md` —— 那个文件在仓库里从来不存在**（docs/spec 下 12 个规范，没有它）。
+   一条指向不存在规范的注释，比没有注释更坏：它让人以为规则有人写过。
+
+3. 完全没有发行通路：没有 release 脚本、没有 tag 触发的 workflow、没有 VERSION 清单，
+   `--version` 也不是 tllvm 支持的参数（`tllvm --version` 会当文件名去打开并报错）。
+   也就是说"每个 tag 有可下载产物"这条，当时是 0。
+
+三、做了什么
+------------
+docs/spec/RELEASE-SPEC.md
+  把两个号的定义、三处真源、什么时候动哪个号、加载器协商表写成规范；json.c 的失效引用
+  改为指向本文件 §4。
+
+scripts/release.ps1
+  打包 dist/releases/release-<release_version>/：
+    bin/tllvm.exe、bin/tllc.tllbc、compiler/**、stdlib/**、tll.json、
+    VERSION.json（两个号 + git 提交 + git_dirty + 逐文件 size/sha256）、
+    VERSION.txt（第 1 行 `tllos 0.1.0`，第 2 行 `bytecode 1.2`）
+  打包前先做三处真源比对：codegen.tll 的字符串 vs tllvm.h 的宏，不一致直接抛错、拒绝发行。
+  源码随包发：拿到包的人可以自己重编译，不必只信二进制。
+
+scripts/verify-release.ps1
+  不透传 release.ps1 的结论，自己重开一遍：
+    1. 两个号格式对（semver / major.minor）且**不是同一个值**
+    2. tll.json version == release_version；codegen 字符串 == 引擎宏 == 发布的 bytecode_version
+    3. 清单内每个文件存在、字节数、sha256 全对；目录里不许有清单外文件
+    4. 把包**单独**拿出来用：bin/tllvm.exe bin/tllc.tllbc compile 临时写的 .tll，再跑，
+       输出必须是 `release-probe 42`；并从产物 .tllbc 里读出 bytecodeVersion 与发布值比对
+  第 4 条是重点：只验哈希不验可用性，等于验了一个压缩包。
+
+.github/workflows/release.yml
+  push tag `v*`（或手动 workflow_dispatch）→ 装 gcc → build → bootstrap → release.ps1 →
+  verify-release.ps1 → 打印版本横幅 → 上传 `tllos-release` 制品。
+  刻意**不**自动创建 GitHub Release：发行说明、签名、钉版本是人做的决定，不该被一个 tag 悄悄代劳。
+
+.github/workflows/ci.yml
+  新增 `Release pack + gate`：每个提交都打一次包并过门禁（二进制上一步已经建好，成本约 10 s），
+  这样 VERSION.json 坏掉、或两个版本号漂移，当天就红，而不是等到发行日。
+
+四、本机实测
+------------
+  pwsh -NoProfile -File scripts/release.ps1 -SkipBuild
+    → release 0.1.0 (bytecode 1.2) -> F:\TLLOS-AI-study\dist\releases\release-0.1.0
+      34 files, 3,879.7 KB
+  pwsh -NoProfile -File scripts/verify-release.ps1
+    → 14 PASS / 0 FAIL：
+      release_version '0.1.0' is semver
+      bytecode_version '1.2' is major.minor
+      the two version numbers are tracked separately (0.1.0 vs 1.2)
+      tll.json version matches release_version
+      codegen writes bytecodeVersion '1.2' (same as the release says)
+      engine header reads bytecode 1.2
+      git_commit 2b03f54c recorded / git_dirty recorded
+      VERSION.txt line 1 names the release / line 2 names the bytecode format
+      all 34 listed files match their recorded size and sha256 (3,879.7 KB)
+      no unlisted files in the release dir
+      packaged compiler + engine build and run a fresh .tll (release-probe 42)
+      the compiled container declares bytecodeVersion 1.2
+
+五、过程中被自己抓到的一个 bug
+------------------------------
+第一版 release.ps1 用相对路径拼 $outDir，再用 `$_.FullName.Substring($outDir.Length + 1)` 求清单里的
+相对路径，结果把绝对路径从错误偏移切下去，得出一堆 `ses/release-0.1.0/compiler/...`。
+门禁当场把这些判成"清单内文件缺失 + 目录里有 34 个清单外文件"而红。
+修法：$outDir 先用仓库绝对路径拼好。**门禁先红一次，比事后发现清单全是错的要好。**
+
+六、仍然没做的（写明，不假装）
+------------------------------
+1. 没有真的推过 tag，所以 release.yml 只在本地被 review 过、没有被一次真实 tag 触发过。
+   真跑一次需要业主允许推 `v*` tag（属于对外可见的动作）。
+2. 只打 Windows 产物。tll.json 的 targets 里还有 linux-x64 / macos-x64，
+   这两个平台的发行包要等各自平台上的构建跑通再补。
