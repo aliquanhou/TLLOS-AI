@@ -1,0 +1,27 @@
+// HTTP-008 fixture: a router with nothing special on it.
+//
+// The point of this suite is the host's connection lifecycle, not the router, so
+// the business code is one healthy route. Every assertion lives on the wire.
+//
+// Start: tllvm main.tllbc <addr>
+//   GET /ping -> 200 {"ok":true}
+//
+// The suite starts the server with
+//   TLL_HTTP_READ_TIMEOUT_MS=1500      one wait for the next byte
+//   TLL_HTTP_REQUEST_DEADLINE_MS=2500  budget for the whole request
+// so a per-read timeout and the request budget are far apart and the suite can
+// tell which one fired by measuring how long the answer took.
+
+from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_json, httpd_listen
+
+fn ping(req: map) -> map {
+    return httpd_json({ ok: true }, 200)
+}
+
+fn main() {
+    let args = process.argv
+    let addr = convert.toString(arrays.get(args, 2))
+    let router = httpd_newRouter()
+    httpd_get(router, "/ping", ping)
+    httpd_listen(router, addr)
+}

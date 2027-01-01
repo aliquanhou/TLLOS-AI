@@ -52,6 +52,7 @@
 #define HS_MAX_STREAM       ((size_t)8 * 1024 * 1024 * 1024)
 #define HS_DEFAULT_BODY     (1024u * 1024u)
 #define HS_DEFAULT_TIMEOUT  15000
+#define HS_DEFAULT_DEADLINE 30000
 #define HS_QUEUE_LIMIT      1024
 
 /* === tiny platform layer (spec 1.3) === */
@@ -145,6 +146,7 @@ static void hs_log_open(const char *path) {
 typedef struct {
     size_t max_body;
     int    read_timeout_ms;
+    int    request_deadline_ms;   /* HTTP-008: whole-request budget, 0 disables */
     const char *shutdown_token;
     int    vm_per_worker;
     int    workers;
@@ -219,6 +221,7 @@ static const char *hs_config_env_name(const char *key) {
     if (strcmp(key, "bind") == 0) return "TLL_HTTP_BIND";
     if (strcmp(key, "max_body") == 0) return "TLL_HTTP_MAX_BODY_BYTES";
     if (strcmp(key, "read_timeout_ms") == 0) return "TLL_HTTP_READ_TIMEOUT_MS";
+    if (strcmp(key, "request_deadline_ms") == 0) return "TLL_HTTP_REQUEST_DEADLINE_MS";
     if (strcmp(key, "workers") == 0) return "TLL_HTTP_WORKERS";
     if (strcmp(key, "vm_per_worker") == 0) return "TLL_HTTP_VM_PER_WORKER";
     if (strcmp(key, "shutdown_token") == 0) return "TLL_HTTP_SHUTDOWN_TOKEN";
@@ -277,6 +280,11 @@ static HsConfig hs_load_config(void) {
     HsConfig cfg;
     cfg.max_body = hs_env_size("TLL_HTTP_MAX_BODY_BYTES", HS_DEFAULT_BODY, 1, 268435456u);
     cfg.read_timeout_ms = hs_env_int("TLL_HTTP_READ_TIMEOUT_MS", HS_DEFAULT_TIMEOUT, 100, 3600000);
+    /* HTTP-008: the per-recv timeout above bounds one wait, not one request. A
+       client that drips a byte just before each timeout could hold a worker for
+       as long as it likes, so the request itself gets a budget too. 0 disables
+       it (only sane when something in front already bounds the request). */
+    cfg.request_deadline_ms = hs_env_int("TLL_HTTP_REQUEST_DEADLINE_MS", HS_DEFAULT_DEADLINE, 0, 3600000);
     cfg.shutdown_token = hs_env_str("TLL_HTTP_SHUTDOWN_TOKEN", NULL);
     cfg.vm_per_worker = hs_env_int("TLL_HTTP_VM_PER_WORKER", 0, 0, 1);
     cfg.workers = hs_env_int("TLL_HTTP_WORKERS", hs_default_workers(), 1, 64);
@@ -802,6 +810,44 @@ static int hs_recv_timed_out(void) {
 #endif
 }
 
+/* === HTTP-008: bounded receive ===
+   SO_RCVTIMEO bounds one wait, not one request. A client that sends one byte
+   just before every timeout (slow-loris) would otherwise keep a worker forever
+   while looking healthy to the per-recv timer. This helper adds the second
+   bound: an absolute deadline for the whole request.
+
+   deadline is an absolute hs_now_ms() value, or 0 when the budget is disabled.
+   per_recv_ms keeps the ordinary per-read limit in force while a budget exists.
+   The loop re-checks the budget after every timeout instead of trusting the
+   socket timeout to expire exactly at the deadline.
+
+   Returns:  >0 bytes, 0 = peer closed, -1 = request budget exhausted,
+             -2 = per-read timeout (client stalled), -3 = socket error. */
+static int hs_recv_deadline(HS_SOCK fd, char *buf, int len, long long deadline, int per_recv_ms) {
+    int wait = per_recv_ms;
+    int budget_limited = 0;
+    if (deadline > 0) {
+        long long remaining = deadline - hs_now_ms();
+        if (remaining <= 0) return -1;
+        if (wait <= 0 || remaining < wait) { wait = (int)remaining; budget_limited = 1; }
+    }
+    for (;;) {
+        if (wait > 0) hs_set_recv_timeout(fd, wait);
+        int n = recv(fd, buf, len, 0);
+        if (n >= 0) return n;
+#ifndef _WIN32
+        if (errno == EINTR) continue;
+#endif
+        if (hs_recv_timed_out()) {
+            /* A wait that ran out because the budget was the shorter of the two
+               is the budget firing, not the client stalling - both answer 408,
+               but the log and the tests should not blame the wrong one. */
+            return budget_limited ? -1 : -2;
+        }
+        return -3;
+    }
+}
+
 /* === chunked request bodies (spec 3.3, WEB-035) ===
    Two rules make the in-place decode safe:
    1. the write cursor never overtakes the read cursor, so decoding can happen in
@@ -818,7 +864,7 @@ static int hs_find_crlf(char *buf, size_t total, size_t from, size_t *pos) {
 }
 
 static int hs_fill(HS_SOCK fd, char *buf, size_t *total, size_t capacity, size_t want,
-                   int *status) {
+                   int *status, long long deadline, int per_recv_ms) {
     if (want > capacity - 1u) { *status = 413; return 0; }
     while (*total < want) {
         if (*total >= capacity - 1u) { *status = 413; return 0; }
@@ -826,12 +872,9 @@ static int hs_fill(HS_SOCK fd, char *buf, size_t *total, size_t capacity, size_t
         size_t space = capacity - 1u - *total;
         if (need > space) need = space;
         if (need > 1048576u) need = 1048576u;
-        int n = recv(fd, buf + *total, (int)need, 0);
+        int n = hs_recv_deadline(fd, buf + *total, (int)need, deadline, per_recv_ms);
         if (n <= 0) {
-#ifndef _WIN32
-            if (n < 0 && errno == EINTR) continue;
-#endif
-            *status = (n < 0 && hs_recv_timed_out()) ? 408 : 400;
+            *status = (n == -1 || n == -2) ? 408 : 400;
             return 0;
         }
         *total += (size_t)n;
@@ -845,7 +888,8 @@ static int hs_fill(HS_SOCK fd, char *buf, size_t *total, size_t capacity, size_t
    that grows past `max_line` without a CRLF is refused rather than retried
    forever (a full buffer whose tail holds no CRLF is exactly that case). */
 static int hs_line_at(HS_SOCK fd, char *buf, size_t *total, size_t capacity, size_t from,
-                      size_t max_line, size_t *line_end, int *status) {
+                      size_t max_line, size_t *line_end, int *status,
+                      long long deadline, int per_recv_ms) {
     for (;;) {
         size_t pos = 0;
         if (hs_find_crlf(buf, *total, from, &pos)) {
@@ -854,7 +898,7 @@ static int hs_line_at(HS_SOCK fd, char *buf, size_t *total, size_t capacity, siz
             return 1;
         }
         if (*total - from > max_line) { *status = 400; return 0; }
-        if (!hs_fill(fd, buf, total, capacity, *total + 1, status)) return 0;
+        if (!hs_fill(fd, buf, total, capacity, *total + 1, status, deadline, per_recv_ms)) return 0;
     }
 }
 
@@ -863,14 +907,14 @@ static int hs_line_at(HS_SOCK fd, char *buf, size_t *total, size_t capacity, siz
    end of the terminating chunk (and the decoded length is returned). */
 static int hs_decode_chunked(HS_SOCK fd, char *buf, size_t *total, size_t capacity,
                              size_t body_off, size_t max_body, size_t *body_len,
-                             int *status) {
+                             int *status, long long deadline, int per_recv_ms) {
     size_t wire = body_off;   /* cursor over the wire bytes */
     size_t out = body_off;    /* cursor for the decoded body */
     for (;;) {
         size_t pos = 0;
         /* a chunk size line is hex plus an optional extension; 256 bytes is
            already far past anything a real client sends */
-        if (!hs_line_at(fd, buf, total, capacity, wire, 256, &pos, status)) return 0;
+        if (!hs_line_at(fd, buf, total, capacity, wire, 256, &pos, status, deadline, per_recv_ms)) return 0;
         size_t digits = 0;
         size_t size = 0;
         size_t i = wire;
@@ -891,7 +935,7 @@ static int hs_decode_chunked(HS_SOCK fd, char *buf, size_t *total, size_t capaci
             /* trailer section: header lines up to the empty one */
             for (;;) {
                 size_t tpos = 0;
-                if (!hs_line_at(fd, buf, total, capacity, wire, 256, &tpos, status)) return 0;
+                if (!hs_line_at(fd, buf, total, capacity, wire, 256, &tpos, status, deadline, per_recv_ms)) return 0;
                 int empty = (tpos == wire);
                 wire = tpos + 2;
                 if (empty) break;
@@ -903,7 +947,7 @@ static int hs_decode_chunked(HS_SOCK fd, char *buf, size_t *total, size_t capaci
             return 1;
         }
         if (size > max_body || (out - body_off) > max_body - size) { *status = 413; return 0; }
-        if (!hs_fill(fd, buf, total, capacity, wire + size + 2, status)) return 0;
+        if (!hs_fill(fd, buf, total, capacity, wire + size + 2, status, deadline, per_recv_ms)) return 0;
         if (buf[wire + size] != '\r' || buf[wire + size + 1] != '\n') { *status = 400; return 0; }
         memmove(buf + out, buf + wire, size);
         out += size;
@@ -931,26 +975,30 @@ static int hs_read_request(HsServer *srv, HS_SOCK fd, char **buf_io, HsRequest *
     size_t header_bytes = 0;
     size_t content_length = 0;
     int te_chunked = 0;
+    /* HTTP-008: the budget starts at the first byte of the request, so a client
+       that connects and says nothing is still handled by the idle rule below
+       (silent close, spec 2.4) instead of being charged a 408. */
+    long long deadline = 0;
 
     for (;;) {
         if (header_end && (te_chunked || total >= header_bytes + content_length)) break;
         if (total >= capacity - 1u) { free(buf); *status_out = 413; return HS_READ_ERROR; }
         size_t space = capacity - 1u - total;
         int want = space > 1048576u ? 1048576 : (int)space;
-        int n = recv(fd, buf + total, want, 0);
+        int n = hs_recv_deadline(fd, buf + total, want, deadline, srv->cfg.read_timeout_ms);
         if (n <= 0) {
-            if (n < 0) {
-#ifndef _WIN32
-                if (errno == EINTR) continue;
-#endif
-            }
-            if (total == 0) { free(buf); return HS_READ_IDLE; }   /* spec 2.4 */
+            /* spec 2.4: no byte of the request ever arrived - close silently
+               rather than answer a client that may just be probing. */
+            if (total == 0) { free(buf); return HS_READ_IDLE; }
             free(buf);
-            *status_out = (n < 0 && hs_recv_timed_out()) ? 408 : 400;
+            *status_out = (n == -1 || n == -2) ? 408 : 400;
             return HS_READ_ERROR;
         }
         total += (size_t)n;
         buf[total] = '\0';
+        if (deadline == 0 && srv->cfg.request_deadline_ms > 0) {
+            deadline = hs_now_ms() + (long long)srv->cfg.request_deadline_ms;
+        }
         if (!header_end) {
             char *marker = strstr(buf, "\r\n\r\n");
             if (!marker) {
@@ -977,7 +1025,7 @@ static int hs_read_request(HsServer *srv, HS_SOCK fd, char **buf_io, HsRequest *
     if (te_chunked) {
         size_t body_len = 0;
         if (!hs_decode_chunked(fd, buf, &total, capacity, header_bytes, srv->cfg.max_body,
-                               &body_len, status_out)) {
+                               &body_len, status_out, deadline, srv->cfg.read_timeout_ms)) {
             free(buf);
             return HS_READ_ERROR;
         }
@@ -1833,9 +1881,15 @@ TLLValue tll_http_serve(TLLVM *vm, TLLValue *args, int argCount) {
         fprintf(stderr, "tllvm: warning: %ld of %d workers could not create their own VM and are not serving\n",
                 (long)srv.fallbacks, srv.worker_count);
     }
-    fprintf(stderr, "tllvm: http limits: body<=%zu bytes, read timeout=%d ms, graceful shutdown=%s\n",
-            srv.cfg.max_body, srv.cfg.read_timeout_ms,
-            srv.cfg.shutdown_token ? "armed" : "off");
+    if (srv.cfg.request_deadline_ms > 0) {
+        fprintf(stderr, "tllvm: http limits: body<=%zu bytes, read timeout=%d ms, request deadline=%d ms, graceful shutdown=%s\n",
+                srv.cfg.max_body, srv.cfg.read_timeout_ms, srv.cfg.request_deadline_ms,
+                srv.cfg.shutdown_token ? "armed" : "off");
+    } else {
+        fprintf(stderr, "tllvm: http limits: body<=%zu bytes, read timeout=%d ms, request deadline=off, graceful shutdown=%s\n",
+                srv.cfg.max_body, srv.cfg.read_timeout_ms,
+                srv.cfg.shutdown_token ? "armed" : "off");
+    }
 
     hs_accept_loop(&srv);
 

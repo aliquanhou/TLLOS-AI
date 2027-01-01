@@ -11,8 +11,17 @@ bind = 0.0.0.0:8080
 # Largest accepted request body in bytes (1 MiB .. 256 MiB is the useful range).
 max_body = 1048576
 
-# Per-connection read timeout in milliseconds.
+# Per-connection read timeout in milliseconds. Bounds ONE wait for the next byte,
+# so it closes idle keep-alive connections and cuts off a client that stops mid
+# request.
 read_timeout_ms = 15000
+
+# Whole-request budget in milliseconds (HTTP-008), counted from the first byte of
+# the request. read_timeout_ms alone cannot stop a slow-loris client: one byte
+# every (read_timeout_ms - 1) keeps every single read inside its limit while the
+# worker stays occupied forever. 0 disables the budget — only correct when a
+# proxy in front already bounds the request.
+request_deadline_ms = 30000
 
 # Worker threads. Only sizes the pool when vm_per_worker = 1 (spec 6.7).
 workers = 4

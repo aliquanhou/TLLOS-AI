@@ -31,6 +31,7 @@
 | `bind` | `TLL_HTTP_BIND` | 用 `http.serve(addr)` 的实参 | `host:port`，端口 1–65535 |
 | `max_body` | `TLL_HTTP_MAX_BODY_BYTES` | 1 MiB | 1–268435456 |
 | `read_timeout_ms` | `TLL_HTTP_READ_TIMEOUT_MS` | 15000 | 100–3600000 |
+| `request_deadline_ms` | `TLL_HTTP_REQUEST_DEADLINE_MS` | 30000 | 0–3600000，0=关闭预算（HTTP-008） |
 | `workers` | `TLL_HTTP_WORKERS` | CPU 数（2–8） | 1–64，仅每 worker 一 VM 时生效（§6.7） |
 | `vm_per_worker` | `TLL_HTTP_VM_PER_WORKER` | 0 | 0/1 |
 | `shutdown_token` | `TLL_HTTP_SHUTDOWN_TOKEN` | 空（关闭该端点） | 任意非空串 |

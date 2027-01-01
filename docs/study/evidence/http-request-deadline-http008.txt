@@ -1,0 +1,79 @@
+HTTP-008 整请求预算（每连接生命周期）证据卷
+=============================================
+台账条目：docs/ledger/LANGUAGE-LEDGER.md §5 HTTP-008（E0 → E1）
+日期：2027-01-01
+构建：host/c/tllvm.exe（gcc 16.2.0，仓库内 toolchain/mingw64）
+
+一、开案时的真实状态（不是"没有实现"，是"实现了一个不等价的界"）
+--------------------------------------------------------------
+勘查 host/c/http_server.c 得到：
+  · HS_DEFAULT_TIMEOUT 15000；accept 后 hs_set_recv_timeout(fd, read_timeout_ms)（SO_RCVTIMEO）；
+  · 读到部分字节后超时 → 408；一个字节都没读到 → HS_READ_IDLE，静默关闭（spec 2.4）；
+  · env TLL_HTTP_READ_TIMEOUT_MS，范围 100..3600000。
+因此"先加读超时"这条 next_action 已经过时。真正的缺口是：
+  SO_RCVTIMEO 只约束"一次等待"。客户端每 (读超时-1) 秒送 1 个字节，每次等待都合法，
+  请求永远不会完成，worker 被占住直到客户端自己松手（slow-loris）。零测试断言过这条路径。
+
+二、改动
+--------
+1. HsConfig 增 request_deadline_ms；env TLL_HTTP_REQUEST_DEADLINE_MS、配置文件键
+   request_deadline_ms（经 hs_config_env_name 走同一条注入路径，不另写解析器）；
+   默认 30000，范围 0..3600000，0=关闭。
+2. 新增 static int hs_recv_deadline(fd, buf, len, deadline, per_recv_ms)：
+   每次等待上限取 min(读超时, 预算剩余)，并把"哪一边先到头"区分开返回：
+     >0 字节 / 0 对端关闭 / -1 预算耗尽 / -2 单次读超时 / -3 socket 错误。
+   预算以绝对 hs_now_ms() 计，首字节到达时才起算（之前归 IDLE 静默关闭管）。
+3. 该函数下沉到三条读路径：hs_read_request 主 recv、hs_fill、hs_line_at（hs_decode_chunked
+   经两者读，所以 chunked 入站解码共用同一份预算，不另开一份额度）。
+4. 状态码按 spec 2.6：-1/-2 → 408；对端关闭/其他 → 400；total==0 → IDLE 不变。
+5. 启动日志打印实际生效的预算值（"request deadline=2500 ms" / "off"），
+   避免"键被静默忽略、测试却因为别的原因通过"。
+
+三、现场测量（本机，tests/integration/http-timeout 夹具，读超时 1500 ms、预算 2500 ms）
+----------------------------------------------------------------------------------
+healthy: status-line='HTTP/1.1 200 OK' elapsed=32ms
+idle:    read=0 bytes (0 = silent close) elapsed=1504ms
+stall:   status-line='HTTP/1.1 408 Request Timeout' elapsed=1553ms (per-read timeout 1500)
+drip:    sent=7 of 58 bytes, answer='HTTP/1.1 408 Request Timeout', read=70, elapsed=2613ms
+         (budget 2500, would need ~17.4s to finish)
+after:   status-line='HTTP/1.1 200 OK'
+
+server stderr：
+tllvm: HTTP server listening on 127.0.0.1:18241 (workers=1, mode=serialized)
+tllvm: http limits: body<=1048576 bytes, read timeout=1500 ms, request deadline=2500 ms, graceful shutdown=off
+[http] GET /ping 200 11 15ms id=1e83517200000001
+[http] - - 408 0 1516ms id=-
+[http] - - 408 0 2516ms id=-
+[http] GET /ping 200 ...
+
+读法：408 出现在 1516 ms 的那行是"停住"（单次读超时），2516 ms 的那行是"还在挪"（预算）。
+两行都在，说明两条判据没有互相吞掉——这点是首版实现做错的：第一版在单次读超时后继续等预算，
+把停止的客户端也算成预算到期，半行请求从 1.5 s 拖到 2.5 s（现场实测 2510 ms）。改法是
+"哪边先到头按哪边判"，不是把两个界合成一个大致正确的数。
+
+四、验收
+--------
+tests/integration/http-timeout/test.ps1 —— 14 条断言，全部落在 socket 上：
+  1-2  启动日志确实报出读超时与预算值（键没被静默忽略）
+  3-5  /ping 仍 200、body 是夹具的 JSON、耗时不逼近预算（预算不是健康流量的天花板）
+  6-8  空闲连接：静默关闭（0 字节）、耗时 ~读超时（1.0–8.0 s 窗口）
+  9-10 半行请求：408，且在 8 s 内
+  11   慢滴（1 字节/300 ms）：整条请求送不完（sent < 全长）——确实有东西在拦它
+  12   慢滴被切断的耗时落在预算附近（1.8–8.0 s），而完整滴完需 ~15 s
+  13   慢滴拿到的状态是 408（若 408 被 close 后的 reset 冲掉，退化为打印 NOTE，
+       时间断言仍独立成立；本机三次运行均读到 408）
+  14   以上全部发生后，服务器仍答 200——worker 没有因超时泄漏
+
+本机运行：ASSERT 14 pass / TESTS: 1 passed, 0 failed
+
+五、远端 CI 认证
+----------------
+（占位：由本轮推送后的 gates run 结论回填）
+
+六、明确未做
+------------
+1. 不按 Agent 做速率整形，也不做连接数上限：那是 WEB-026 的领域，本条只保证"一个请求有界"。
+2. 预算不区分"读头部"与"读主体"阶段，也不给上传大文件开例外——需要长上传的部署应把
+   request_deadline_ms 调大或置 0（置 0 的正确前提是有前置代理兜底，这一点写进了
+   tllweb.conf.example 的注释）。
+3. 408 之后连接直接关闭，不放回连接池（规范 §2.11.4）。
