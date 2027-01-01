@@ -80,3 +80,18 @@ and compared byte-for-byte, NOT that the agent runtime is usable end to end -
 inputSchema validation is still descriptive-only, and EXT-001 (agent.* /
 workflow.*) still compiles and then fails at runtime. Both are named in the spec's
 §5/§7 and in the ledger's known_limit, not hidden.
+CI certification (remote, not local)
+------------------------------------
+  run 53064538255, workflow_dispatch, commit 96f2da3, gates (windows-latest): success
+    OK:   24_tool_capability.tll          (compile-tests stdlib phase)
+    Stdlib: 21 modules, 0 failures
+    PASS: 24_tool_capability.tllbc        (fc-compared against .expected.txt)
+    Passed: 56
+    TYPE-CHECK GATE: PASSED (7 assertions)
+    Integration suites: 18 passed, 0 failed.
+    INTEGRATION GATE PASSED
+    VERDICT: READY (P0 all E1)
+
+So STD-006 is E1 on a machine that is not this one: the contract's 29 assertions
+ran there byte-for-byte, and removing the tool.tll SKIP did not break the stdlib
+phase (21/21 modules compile).
