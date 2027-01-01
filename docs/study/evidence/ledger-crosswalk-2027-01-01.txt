@@ -1,0 +1,96 @@
+语言台账 × Web 台账 交叉核对（2027-01-01）
+==========================================
+背景：docs/ledger/LANGUAGE-LEDGER.md §5 仍有 10 行标 **E0**（"无运行级证据"）。
+逐条对照本仓库里**真实存在的实现与可复跑的用例**后发现：其中 7 行已经具备运行级证据，
+只是语言台账没跟着改；剩下 3 行是真缺口。
+
+本文件只做核对与取证，**不改台账**。改档需要业主点头（见文末待确认项），
+因为改档意味着"语言台账引用另一份台账的条目/用例作为证据"，这是流程决定，不是技术决定。
+
+核对方法：每行给出实体（实现文件/规范/用例路径），并给出可复跑的复现命令；
+不以"文档里写过"为证据，只以"仓库里有这个东西 + 用例能在本机与 CI 跑绿"为证据。
+
+一、已具备运行级证据、但语言台账仍标 E0 的 7 行
+----------------------------------------------
+HTTP-015 二进制安全 body（NUL 字节）
+  实体：docs/spec/BYTES-TYPE-SPEC.md（8 660 B）；`bytes` 为语言层类型（WEB-013）
+  用例：tests/integration/http-binary（含 0x00 的 PNG 头、CL 等于字节长度）
+  Web 台账：WEB-013（E1，P0，M2）、WEB-015（E1）
+  复跑：pwsh -NoProfile -File tests/integration/http-binary/test.ps1
+  → 语言台账原行写"含 NUL 的请求体 → 400"，那是 bytes 类型落地**之前**的观察，已过期。
+
+HTTP-016 Cookie / Session
+  实体：stdlib/session.tll（8 194 B）；httpd 提供 `httpd_cookies` / `httpd_cookie`
+  用例：tests/integration/http-session、http-session-store、http-csrf
+  Web 台账：WEB-010（Cookie）、WEB-011（Session 存储与签名）、WEB-012（CSRF）均 E1
+  复跑：pwsh -NoProfile -File tests/integration/http-session/test.ps1（另两个同理）
+
+HTTP-017 请求体表单解析（urlencoded / multipart）
+  实体：httpd 的 `httpd_formMap`（urlencoded）、`httpd_multipartParts/Value/File/Boundary`
+  用例：tests/integration/http-session（urlencoded 三字段）、http-multipart（1 文件 + 2 字段）
+  Web 台账：WEB-009（E1）、WEB-014（E1）
+  复跑：pwsh -NoProfile -File tests/integration/http-multipart/test.ps1
+
+HTTP-020 响应压缩（gzip）
+  实体：docs/spec/GZIP-SPEC.md（10 823 B）、stdlib/gzip.tll（20 016 B）、`httpd_gzip`
+  用例：tests/integration/http-gzip
+  Web 台账：WEB-025（E1，P1，M4）
+  复跑：pwsh -NoProfile -File tests/integration/http-gzip/test.ps1
+
+HTTP-022 动态响应体上限 256 MiB
+  实体/用例：动态大响应走流式分块写出（tests/integration/http-core 的 200 MiB 不 OOM 断言）
+  Web 台账：WEB-020（E1，"200 MiB 动态响应不 OOM，峰值工作集 < 100 MiB"）
+  复跑：pwsh -NoProfile -File tests/integration/http-core/test.ps1
+  → 原行"动态生成 >256 MiB 直接 500，且全量在内存"是 WEB-020 之前的观察。
+
+DATA-003 模板引擎
+  实体：docs/spec/TEMPLATE-SPEC.md（5 025 B）、stdlib/template.tll（10 269 B，编译进
+        `Stdlib: 21 modules, 0 failures`）、tests/acceptance/20_template.tll + expected.txt
+  Web 台账：WEB-021（E1，"插值默认转义、XSS 载荷被转义、布局继承可用"）
+  复跑：scripts\run-tests.bat（20_template 属 run-tests 管辖，56/56）
+
+EXT-002 官方 Web 站模板（session/auth/upload/CRUD-UI）
+  实体：spec/templates/TEMPLATE_REGISTRY.json 里 `app-web` = READY，evidence 指向
+        templates/VERIFICATION.md#app-web + docs/templates/data/verification_report.csv
+  Web 台账：WEB-023（E1，P1，"生成项目 → 一条命令起服务 → 注册/登录/发帖/上传全流程"）
+  → 原行"注册表只有 app-http 等 READY 模板，无 Web 站形态"已过期。
+
+二、仍是真缺口的 3 行
+--------------------
+DATA-001 `stdlib/db.tll` SQL 访问 —— **事实与台账不符，需更正措辞**
+  台账写"无集成套件；实现为转义拼串"，但仓库里：
+    · stdlib/db.tll 有 db_buildSQL(sql, params) 与 db_query/exec/insert(handle, sql, params)，
+      即**参数化入口**（值经 db_escapeValue 转义后拼入，不是裸拼串）；
+    · tests/acceptance/21_db_params.tll + .expected.txt 逐例断言"用户输入不能改变查询形状"；
+    · Web 台账 WEB-022（E1）就是这一条。
+  所以这一行**不是 E0**，而是"措辞过期的 E1"。仍属真缺口的只有下面这句限定：
+  转义式参数绑定不是数据库原生 prepared statement，遇到非转义场景（二进制、方言差异）仍有风险。
+
+DATA-002 事务 —— 同上，事实已有
+  stdlib/db.tll 提供 db_begin / db_commit / db_rollback / db_transaction(handle, callback)；
+  tests/acceptance/21_db_params.tll 覆盖提交与回滚（WEB-022 E1）。
+
+EXT-001 `agent.*`(98–111) / `workflow.*`(112–119) 内置 —— **真缺口，且是"占位即失败"**
+  实体：host/c/builtin.c 第 1093–1097 行：
+      if (idx >= 98 && idx <= 119) { fprintf(stderr, "tllvm: agent/workflow builtin %d not available\n", idx); return tll_null(); }
+  即：调用不报编译错，运行时打一行 stderr 并返回 null —— 程序继续跑，拿到 null 继续算。
+  这是最坏的一种"未实现"：调用方看不出失败，直到 null 传播到业务逻辑里才崩。
+  两条出路都必须由业主拍板：
+    (a) 实现这 22 个内置（需要先有 agent/workflow 的语义规范，目前只有编号）；
+    (b) 从 spec 与编译器内置表里撤下，让调用在编译期报"未知内置"，而不是运行时静默 null。
+  在拍板前，建议至少把运行期行为改成**抛错并中止**（而不是返回 null），因为静默 null 会把
+  "没实现"伪装成"返回空值"。这一改动本身需要业主同意（会改变现有程序的运行结果）。
+
+三、本次核对附带的一个真实教训
+------------------------------
+上一轮 HTTP-008 的台账改动让 CI 的 `Gap register consistency` 变红（run 53071203998）：
+台账升档后没有重跑 build-gaps.ps1，派生文件与源不一致。这是门禁在干正事，不是误报。
+因此本文件**不动台账**，改动留待业主确认后一次做完（含 build-gaps 重生成）。
+
+四、待业主确认（一句话即可）
+----------------------------
+1. 语言台账是否允许把本仓库内 tests/integration/* 与 tests/acceptance/* 的绿用例
+   直接作为 E1 证据（本轮核对的对象就是这些用例，它们在本仓库、本 CI 里跑）。
+   → 允许：我把上面 7 行（实为 9 行，含 DATA-001/002）改档，并同步 gaps。
+   → 不允许：这些行继续留 E0，我把本文件当作"待办清单"挂在台账 next_action 里。
+2. EXT-001 选 (a) 实现 还是 (b) 撤下？在拍板前是否允许把"运行时返回 null"改为"抛错中止"？

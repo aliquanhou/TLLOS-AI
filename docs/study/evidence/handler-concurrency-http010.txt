@@ -64,4 +64,10 @@ vm-per-worker 改成共享状态（或改成每请求新 VM），这条会先红
 
 六、远端 CI 认证
 ----------------
-（占位：由本轮推送后的 gates run 结论回填）
+run 53074738759（提交 ef822a6，workflow_dispatch，作业 gates (windows-latest)）：success
+  逐步结论：Build the VM / Self-host the compiler（确定性）/ Compile test suites /
+  Builtin spec conformance / Language ledger consistency / Web production ledger consistency /
+  Type check gate / Gap register consistency / Build source-list parity / Production readiness /
+  Run test suites / **Integration suites（真实 socket，含 http-concurrency 与 http-timeout）** /
+  Concurrency stability / Protocol semantics —— 全 success。
+  CI 上是 2 vCPU runner：并发用例按 500 ms 单位 + 1.5× 地板判定，不按绝对毫秒。
