@@ -1,0 +1,34 @@
+// HTTP-010 fixture: two routes, one stateless and one stateful.
+//
+//   GET /slow  -> 200 after sleeping 100 ms (concurrency probe)
+//   GET /bump  -> 200 {"count":N}, N from a module-level counter
+//
+// The counter exists because "parallel handlers" and "handlers see the same
+// program state" are NOT the same promise, and the host offers them as two
+// different modes. The suite asserts both sides of that trade-off instead of
+// letting one of them be discovered in production.
+//
+// Start: tllvm main.tllbc <addr>
+
+from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_json, httpd_listen
+
+let counter: int = 0
+
+fn slow(req: map) -> map {
+    time.sleep(500)
+    return httpd_json({ ok: true }, 200)
+}
+
+fn bump(req: map) -> map {
+    counter = counter + 1
+    return httpd_json({ count: counter }, 200)
+}
+
+fn main() {
+    let args = process.argv
+    let addr = convert.toString(arrays.get(args, 2))
+    let router = httpd_newRouter()
+    httpd_get(router, "/slow", slow)
+    httpd_get(router, "/bump", bump)
+    httpd_listen(router, addr)
+}

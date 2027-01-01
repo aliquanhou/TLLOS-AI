@@ -176,7 +176,7 @@ try {
     } -ThrottleLimit 8
     $par.Stop()
     $ratio = [math]::Round($par.ElapsedMilliseconds / [math]::Max($single.ElapsedMilliseconds, 1), 1)
-    Write-Output ("concurrency           -> 1 req: $($single.ElapsedMilliseconds) ms   8 req: $($par.ElapsedMilliseconds) ms   ratio=$($ratio)x  [gap HTTP-010: ratio ~1 means parallel, ~8 means serialised by g_vm_lock]")
+    Write-Output ("concurrency           -> 1 req: $($single.ElapsedMilliseconds) ms   8 req: $($par.ElapsedMilliseconds) ms   ratio=$($ratio)x  [HTTP-010: this line measures the DEFAULT serialized mode (one worker, one VM), so a ~8x ratio is the mode working as specified, not a lock bug; vm-per-worker overlap is asserted in tests/integration/http-concurrency]")
 
     Write-Output '=== end (observation only; no assertions) ==='
 }
