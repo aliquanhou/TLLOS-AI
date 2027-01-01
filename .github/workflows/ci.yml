@@ -91,6 +91,15 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-mcp.ps1
 
+      # AI-002: an anchor URL is only worth citing if the fragment lands on that
+      # entry and the entry still says what the JSON says. This exports twice
+      # (anchors that drift are worse than no anchors), then compares every
+      # rendered section field for field against the registry it claims to come
+      # from, and checks each anchors.json fragment really exists as an id.
+      - name: Spec anchors (one URL per opcode and builtin)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-spec-anchors.ps1
+
       # TOOL-001: the harness has to run, and the committed baseline has to be
       # internally true. CI deliberately does NOT judge the 5% reproducibility
       # here - a 2 vCPU runner cannot hold 5% for a microbenchmark, so a red

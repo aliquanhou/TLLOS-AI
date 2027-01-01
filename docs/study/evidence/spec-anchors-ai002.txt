@@ -1,0 +1,68 @@
+AI-002 规范条目锚点 取证卷
+==========================
+日期：2027-01-01
+台账判据：/spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致。
+
+一、动手前查到的三件事
+----------------------
+1. 导出器 `scripts/export-ai-surface.ps1` 已经在产出 `/spec/<ver>/<file>.json` +
+   `manifest.sha256` + `index.json` + `status.json` + `llms.txt` / `llms-full.txt`，
+   但**没有任何"单个条目"的地址**：只能给整个 OPCODES.json 或整份 OPCODES.md。
+   引用 `OP_CALL` 时只能写"见 OPCODES.json"，读的人得自己在 63 条里翻。
+2. `spec/OPCODES.md` / `spec/BUILTINS.md` 是给人读的表格，也没有条目级 id。
+3. 注册表本身够用：OPCODES.json 63 条（frozen 46），BUILTINS.json 24 个模块、
+   合计 202 个函数，每条都有 name/value/operands/arity 或 module/index/params/return，
+   以及模块级 category。所以锚点页没有任何"另写一份描述"的必要——全部从这两份 JSON 渲染。
+
+二、做了什么
+------------
+导出器新增一节（`concept anchors`），产出到 `/spec/<ver>/`：
+  opcodes.html   每个 opcode 一个 `<section id="OP_CALL">`，data-* 属性逐字段等于 JSON
+                 （data-value / data-operands / data-frozen / data-arity），正文另有人读的
+                 h2 + 定义表 + 描述段。
+  builtins.html  每个函数一个 `<section id="io.println">`，data-module / data-index /
+                 data-params / data-return / data-category。
+  anchors.json   条目 -> URL 的索引：`{"OP_CALL": "/spec/1.1.0/opcodes#OP_CALL", ...}`。
+两页页头都写着"由谁生成 + 源注册表路径 + 该注册表的 sha256"，页面与字节绑定，
+不是手写的。llms.txt 的"先读这个"一节也加了一行，指向 anchors.json 并给出
+`/spec/1.1.0/opcodes#OP_CALL` 的实例——否则爬虫只会去读整份 JSON。
+
+门禁 `scripts/verify-spec-anchors.ps1`，22 条断言：
+  - 真导出两次（临时目录），三个文件两次哈希相同 —— 锚点会漂的话，引用它毫无意义；
+  - 页头 sha256 == `spec/OPCODES.json` / `spec/BUILTINS.json` 的实际哈希；
+  - 条目数 == 注册表条数（少一条就是静默丢条目，这是最容易发生且最难发现的坏法）；
+  - id 唯一（重复 id 会让 #fragment 落到第一个，引用就指错人）；
+  - 每个条目逐字段比对 JSON；
+  - `anchors.json` 里每个 URL 的形状是 `/spec/<ver>/opcodes#<id>`，且该 fragment 真的在页面里
+    存在——这一条直接对应"可直接定位"，浏览器跳 #fragment 就是按 id 找的；
+  - 台账判据点名的那个 URL：`/spec/1.1.0/opcodes#OP_CALL`，且 value=21、三个操作数；
+  - llms.txt 里有 anchors.json 与一条具体条目 URL。
+
+三、本机实测（2027-01-01）
+--------------------------
+verify-spec-anchors.ps1：VERDICT: PASS (22 checks passed, 0 failed)
+导出规模：opcodes.html 24.7 KiB / builtins.html 80.1 KiB / anchors.json 15.6 KiB；
+`/spec/1.1.0/` 下共 63 个 OP_* 锚点与 202 个 module.function 锚点。
+
+四、过程中被门禁抓到的错（也正是这条门禁存在的理由）
+----------------------------------------------------
+1. 渲染 `array<string>` 这类带尖括号的类型时，属性值被 HTML 编码成
+   `array&lt;string&gt;`。门禁一开始按原始字符串比对，直接红了 3 条
+   （strings.split data-return、strings.join data-params、strings.lines data-return）。
+   修的是**门禁**不是导出器：属性里出现裸 `<` 是非法 HTML，浏览器读属性时本来就会解码；
+   门禁改成与浏览器一致，先 HtmlDecode 再比对。顺手把这条记下来——用正则从 HTML 里抓
+   属性值的人必须解码实体，否则会以为页面写错了。
+2. 导出器里一句话拼接写在数组字面量里（`@( 'x' + $a + '/' + $b )`）。PowerShell 里
+   逗号的优先级高于 `+`，于是这句话被拆成多个数组元素，页面上出现
+   "/spec/ / 1.1.0 / opcodes" 断成四行的怪状。改成先算好一个变量再入数组。
+
+五、没做 / 边界
+--------------
+- **没有发布**：只产出到本地 `dist/ai-surface`（且 dist/ 在 .gitignore 里），
+  没有调 `publish-ai-surface.ps1`，站点上目前还没有这些锚点页。要不要发、什么时候发，
+  涉及对外可见动作，等拍板。
+- **只做了 opcode 与 builtin 两类条目**。ERRORS.json / HOST_ABI.json 里的条目还没有锚点；
+  判据只要求 opcode 与 builtin，其余按需再加。
+- **没有做 HTML 校验器级别的验证**（没跑 Nu HTML checker）。生成的是手写模板，
+  结构简单；真要在浏览器里看效果，需要人工打开一次。
+- 锚点页没有导航与搜索，只有平铺的条目；条目多了（比如 builtins 202 条）翻起来靠浏览器查找。

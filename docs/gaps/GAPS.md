@@ -1,20 +1,20 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `823e34b`。
+> 源提交 `92597f3`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 87 |
-| 未关闭 | 11 |
-| 未关闭·去重后 | 6 |
+| 未关闭 | 10 |
+| 未关闭·去重后 | 5 |
 | P0（挡住对外可用） | 5 |
 | P0·去重后 | 0 |
 | P1（能跑但不够生产） | 5 |
-| P2（体验与生态） | 1 |
-| 已关闭（E1） | 76 |
+| P2（体验与生态） | 0 |
+| 已关闭（E1） | 77 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
@@ -40,17 +40,12 @@
 | EXT-001 | language | `agent.*`（98–111）/ `workflow.*`（112–119）内置 | 只登记在 spec 的 deferred | 要么实现，要么从 spec 移除 | ledger:language |
 | EXT-002 | language | 官方 Web 站模板（session/auth/upload/CRUD-UI） | "开箱即用"叙事没有物证；首个 Web 应用仍要从 `app-http` 手改 | 依赖 HTTP-015/016/017 后再出 `app-web` | ledger:language |
 
-## P2 · 体验与生态 (1)
-
-| id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
-|---|---|---|---|---|---|
-| AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
-
-## 已关闭 · E1（有可失败的门禁） (76)
+## 已关闭 · E1（有可失败的门禁） (77)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
 | AI-001 | ai | MCP server（tll_compile / tll_run / tll_check / spec_lookup） | 外部 MCP 客户端装上后可编译并运行一段 TLL，全程无人工干预 | 在真实第三方客户端（Claude Desktop 等）里安装一次留证（协议面已由门禁验过） | manual |
+| AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 发布锚点页到站点（对外动作，等拍板） | manual |
 | CORE-001 | language | `fn main` 执行 + 返回值即退出码 | 无 | — | ledger:language |
 | CORE-002 | language | 保留字体系（`match` 等不可作标识符） | 错误信息只给行列与 token | 错误信息补"这里是保留字" | ledger:language |
 | CORE-003 | language | 自举确定性（编译器编译自身同哈希） | 只 windows/linux 双跑过 | 把自举哈希写进 CI 日志断言 | ledger:language |
