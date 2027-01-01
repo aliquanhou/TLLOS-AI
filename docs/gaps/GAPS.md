@@ -1,30 +1,29 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `1dd66cc`。
+> 源提交 `07fa975`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 87 |
-| 未关闭 | 19 |
+| 未关闭 | 18 |
 | 未关闭·去重后 | 12 |
-| P0（挡住对外可用） | 7 |
+| P0（挡住对外可用） | 6 |
 | P0·去重后 | 0 |
 | P1（能跑但不够生产） | 10 |
 | P2（体验与生态） | 2 |
-| 已关闭（E1） | 68 |
+| 已关闭（E1） | 69 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
 去重规则：同一件事在语言台账与 web 台账各记一次时，`docs/gaps/aliases.csv` 指定唯一主条目；带 `≈` 的行是被主条目覆盖的重复登记，只用于追溯，不计入"去重后"。
 
-## P0 · 挡住"能对外用" (7)
+## P0 · 挡住"能对外用" (6)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
-| HTTP-008 | language | 连接超时 / 每连接生命周期控制 ≈ WEB-017 | 慢连接会占线程 | 先加读超时 | ledger:language |
 | HTTP-010 | language | handler 并发执行 ≈ WEB-016 | `WORKER_POOL_SIZE = 8`，但每次 `tll_vm_invoke` 都包在全局 `g_vm_lock`，有效并发度 = 1；一个慢 handler 阻塞全部请求 | 分区锁（读写分离/按会话）或每 worker 独立 VM | ledger:language |
 | HTTP-015 | language | 二进制安全 body（NUL 字节） ≈ WEB-013 | multipart 上传、图片/PDF/zip 动态生成、二进制下载全部做不了（静态文件例外，走 `file_path`） | 引入 bytes 类型（长度+指针）或 base64 通道由宿主解码 | ledger:language |
 | HTTP-016 | language | Cookie / Session ≈ WEB-011 | 无登录态，无 `$_SESSION` 等价；用户态只能靠 query 或自定义头 | `stdlib/cookie.tll` + `stdlib/session.tll`（内存/文件后端，HMAC 签名） | ledger:language |
@@ -54,7 +53,7 @@
 | AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
 | TOOL-004 | toolchain | 断点 / 单步 / 栈回溯 | 能在一个 .tll 上断点，异常时打印完整 TLL 栈帧 | 设计最小 CLI 调试器或 DAP | manual |
 
-## 已关闭 · E1（有可失败的门禁） (68)
+## 已关闭 · E1（有可失败的门禁） (69)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -74,6 +73,7 @@
 | HTTP-005 | language | `req` 映射字段（`method`/`path`/`rawPath`/`query`/`queryKeys`/`queryValues`/`headers`/`body`） | `queryMap` 已移除（解码下沉），字段未进正式 ABI 页 | 写 `docs/language/host-abi.md` | ledger:language |
 | HTTP-006 | language | 集成套件**挂在 CI 上** | 套件依赖本地端口 18191/18193/18195/18197/18199 | 端口从环境变量取，便于并行 | ledger:language |
 | HTTP-007 | language | chunked 传输编码 ≈ WEB-020 | 块数据后 CRLF 的检查是纵深防御（删掉它仍会因下一行解析失败被拒，无独立用例）；未知内容编码仍 501；trailer 不并入请求头 | 未知内容编码（gzip/deflate）若要做，另立条目 | ledger:language |
+| HTTP-008 | language | 连接超时 / 每连接生命周期控制 ≈ WEB-017 | budget is not phase-aware and has no large-upload exception (0=off needs a proxy in front)… | per-route budgets would be a separate item | ledger:language |
 | HTTP-009 | language | ETag / HEAD 响应体抑制 / 缓存头 ≈ WEB-004 | 静态响应带校验器与 Cache-Control | — | ledger:language |
 | HTTP-011 | language | `HEAD` 语义 | HEAD 与 GET 共用 handler，无独立 HEAD handler | — | ledger:language |
 | HTTP-012 | language | keep-alive / 连接复用 | 无读超时（见 HTTP-008）；不支持 pipelining | 读超时归 HTTP-017（WEB-017） | ledger:language |
