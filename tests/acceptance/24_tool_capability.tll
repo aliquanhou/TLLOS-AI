@@ -1,0 +1,149 @@
+// Acceptance Test 1.24: capability contract + tool registry (STD-006).
+//
+// The capability layer is a guard, so every line here is about a guard property
+// rather than about a happy path: deny beats grant, a wildcard stops at the colon
+// boundary, a malformed capability is rejected instead of stored, a missing set is
+// empty rather than unrestricted, and a denied call throws before the executor
+// runs. The registry half proves the executor is actually invoked with the caller's
+// context, and that the capability check happens first.
+from "../../stdlib/capability" import capability_create, capability_grant, capability_deny,
+    capability_has, capability_require, capability_parse, capability_list
+from "../../stdlib/tool" import tool_createRegistry, tool_register, tool_has, tool_list,
+    tool_get, tool_call, tool_unregister, tool_count
+
+fn show(label: string, value: bool) -> void {
+    io.println(label + "=" + convert.toString(value))
+}
+
+fn echo(input, context) {
+    let who = "anon"
+    if context != null {
+        if context["agent"] != null { who = convert.toString(context["agent"]) }
+    }
+    return who + ":" + convert.toString(input["text"])
+}
+
+fn main() -> void {
+    // --- 1. grant / has -----------------------------------------------------
+    let s = capability_create(["fs:read", "fs:write"])
+    show("has_granted", capability_has(s, "fs:read"))
+    show("has_absent_denied", capability_has(s, "fs:delete") == false)
+    show("granted_count", arrays.length(capability_list(s)) == 2)
+
+    // --- 2. wildcard stops at the colon boundary ----------------------------
+    let wild = capability_create(["net:*"])
+    show("wild_covers", capability_has(wild, "net:connect"))
+    show("wild_not_adjacent", capability_has(wild, "netx:connect") == false)
+    show("wild_empty_action_denied", capability_has(wild, "net:") == false)
+
+    // --- 3. deny wins -------------------------------------------------------
+    let mixed = capability_create(["fs:*"])
+    capability_deny(mixed, "fs:delete")
+    show("deny_keeps_other", capability_has(mixed, "fs:read"))
+    show("deny_blocks_one", capability_has(mixed, "fs:delete") == false)
+
+    // --- 4. fail closed -----------------------------------------------------
+    show("null_set_denies", capability_has(null, "fs:read") == false)
+    let malformed = false
+    try {
+        capability_create(["fs"])
+    } catch e {
+        malformed = true
+    }
+    show("malformed_rejected", malformed)
+    let whisper = false
+    try {
+        capability_grant(capability_create(null), "a b:c")
+    } catch e {
+        whisper = true
+    }
+    show("space_rejected", whisper)
+
+    // --- 5. require ---------------------------------------------------------
+    let allowed = false
+    try {
+        capability_require(capability_create(["tool:exec"]), "tool:exec")
+        allowed = true
+    } catch e {
+        allowed = false
+    }
+    show("require_grants", allowed)
+    let message = ""
+    try {
+        capability_require(capability_create(["tool:exec"]), "tool:admin")
+    } catch e {
+        message = convert.toString(e)
+    }
+    io.println("require_message=" + message)
+
+    // --- 6. parse / bare list ----------------------------------------------
+    io.println("parse_count=" + convert.toString(arrays.length(capability_parse(" a:b , c:d ,, "))))
+    show("bare_list_accepted", capability_has(["fs:read"], "fs:read"))
+
+    // --- 7. registry basics -------------------------------------------------
+    let reg = tool_createRegistry()
+    let def = {
+        name: "echo",
+        description: "returns the text it was given",
+        inputSchema: { text: "str" },
+        outputSchema: { text: "str" },
+        capabilityRequired: "tool:exec",
+        executor: echo
+    }
+    tool_register(reg, def)
+    tool_register(reg, { name: "open", description: "no capability", capabilityRequired: null, executor: echo })
+    show("registered", tool_has(reg, "echo"))
+    show("count_is_two", tool_count(reg) == 2)
+    let names = tool_list(reg)
+    arrays.sort(names)
+    io.println("names=" + strings.join(names, ","))
+    show("get_returns_def", tool_get(reg, "echo")["description"] == "returns the text it was given")
+
+    // --- 8. executor runs with the caller's context -------------------------
+    let caps = capability_create(["tool:exec"])
+    io.println("call_result=" + convert.toString(tool_call(reg, caps, "echo", { text: "hello" }, { agent: "a1" })))
+    io.println("call_no_context=" + convert.toString(tool_call(reg, caps, "echo", { text: "hi" }, null)))
+
+    // --- 9. the guard runs before the executor ------------------------------
+    let denied = false
+    let deniedText = ""
+    try {
+        tool_call(reg, capability_create(["fs:read"]), "echo", { text: "x" }, null)
+    } catch e {
+        denied = true
+        deniedText = convert.toString(e)
+    }
+    show("denied_call_threw", denied)
+    show("denied_names_capability", strings.startsWith(deniedText, "capability denied: tool:exec"))
+
+    // A tool with no capabilityRequired is callable with an empty set.
+    show("no_cap_tool_runs", convert.toString(tool_call(reg, capability_create(null), "open", { text: "ok" }, null)) == "anon:ok")
+
+    // --- 10. errors on unknown tools and bad definitions --------------------
+    let unknown = ""
+    try {
+        tool_call(reg, caps, "nope", {}, null)
+    } catch e {
+        unknown = convert.toString(e)
+    }
+    io.println("unknown_tool=" + unknown)
+    let noName = false
+    try {
+        tool_register(reg, { executor: echo })
+    } catch e {
+        noName = true
+    }
+    show("register_needs_name", noName)
+    let noExec = false
+    try {
+        tool_register(reg, { name: "broken" })
+    } catch e {
+        noExec = true
+    }
+    show("register_needs_executor", noExec)
+
+    // --- 11. unregister -----------------------------------------------------
+    tool_unregister(reg, "echo")
+    show("unregistered", tool_has(reg, "echo") == false)
+    show("count_after_removal", tool_count(reg) == 1)
+}

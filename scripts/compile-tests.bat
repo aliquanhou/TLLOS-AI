@@ -94,11 +94,10 @@ for %%F in ("%STDLIB_DIR%\*.tll") do (
     REM The extension guard is load-bearing: "*.tll" also matches "*.tllbc"
     REM through 8.3 short names, which would compile stale bytecode as source.
     if /i "%%~xF"==".tll" (
-    set "STDLIB_SKIP=0"
-    if /i "%%~nxF"=="tool.tll" set "STDLIB_SKIP=1"
-    if "!STDLIB_SKIP!"=="1" (
-        echo   SKIP: stdlib\%%~nxF ^(registered: imports stdlib/capability.tll, which does not exist^)
-    ) else (
+        REM No skips any more: tool.tll used to be skipped because it imported
+        REM stdlib/capability.tll, which did not exist. That file now exists
+        REM (STD-006), so every module is compiled and an unimported module can no
+        REM longer rot unnoticed.
         set /a STDLIB_COUNT+=1
         "%TLLVM_EXE%" "%TLLC_BC%" compile "%%F" -o "%TEMP%\stdlib_%%~nF.tllbc" >nul 2>&1
         if errorlevel 1 (
@@ -107,7 +106,6 @@ for %%F in ("%STDLIB_DIR%\*.tll") do (
         ) else (
             echo   OK:   stdlib\%%~nxF
         )
-    )
     )
 )
 echo   Stdlib: !STDLIB_COUNT! modules, !STDLIB_FAIL! failures

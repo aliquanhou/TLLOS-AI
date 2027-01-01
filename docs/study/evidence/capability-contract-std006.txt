@@ -1,0 +1,82 @@
+STD-006 capability contract — evidence (local, 2027-01-01)
+=========================================================
+Repo: F:\TLLOS-AI-study, branch fix/host-single-exit-channel, mingw gcc 16.2.0
+(repo-local toolchain). Commands run in this tree; output copied, not retyped.
+
+1. The hole this closes
+-----------------------
+stdlib/tool.tll has existed since P0-15.17 but imports stdlib/capability.tll,
+which did not exist. compile-tests.bat therefore carried:
+
+    if /i "%%~nxF"=="tool.tll" set "STDLIB_SKIP=1"
+    echo   SKIP: stdlib\%%~nxF ^(registered: imports stdlib/capability.tll, which does not exist^)
+
+So the "capability guard" of the agent runtime had never been parsed, let alone
+run. STD-006 was E0 with next_action "先定 capability 契约再实现".
+
+2. Contract-first, then probe the language (before writing the real test)
+-----------------------------------------------------------------------
+Scratch probe (_probe_capability.tll, deleted) asked the language four questions
+the contract depends on. Observed:
+
+  has fs:read = true
+  has fs:delete = false
+  wellformed fs:read = true
+  wellformed fs = false
+  parse = [a:b, c:d]
+  wild net:connect = true
+  wild netx = false
+  deny wins fs:read = true
+  deny wins fs:delete = false
+  require granted ok = true
+  denied message: capability denied: tool:admin (granted: [tool:exec], denied: [])
+  require denied threw = true
+  map-fn call = HI        <- a function stored in a map is callable via m["k"](args)
+
+3. Two language facts found while implementing (now in code comments)
+--------------------------------------------------------------------
+(a) A map key survives null assignment. tool.tll's original
+    `registry.tools[name] = null` left the name in map.keys, so tool_has said
+    false while tool_count still counted it. tool_unregister now rebuilds the map
+    (walk map.keys, skip the target, copy the rest into a fresh json.parse("{}")).
+(b) Function values in maps are callable, so the executor needs no dispatch layer.
+
+4. First defect the acceptance test caught (real, now fixed)
+-----------------------------------------------------------
+capability_wellFormed("a b:c") returned true: the check only trimmed the ends of
+resource/action, so an internal space passed and was stored as a capability that
+can never match anything - a configuration typo disguised as a permission denial.
+Now any space/tab/newline rejects the string. Two other labels were also wrong
+(capability_has returns false is the whole point); every label is now a positive
+property so a `true` column reads as "the guard holds".
+
+5. Acceptance (tests/acceptance/24_tool_capability.tll, 29 lines, fc-compared)
+---------------------------------------------------------------------------
+  $ scripts\compile-tests.bat
+    OK:   stdlib\capability.tll
+    ...
+    OK:   stdlib\tool.tll
+    Stdlib: 21 modules, 0 failures          <- no SKIP left
+    Compile failures across all suites: 0
+
+  $ scripts\run-tests.bat
+    PASS: 24_tool_capability.tllbc
+    Passed: 56   Failed: 0   ALL TESTS PASSED     <- was 55, this item adds 1
+
+  $ pwsh -NoProfile -File scripts/verify-builtin-spec-conformance.ps1
+    BUILTIN_SPEC_CONFORMANCE=PASS
+
+  $ pwsh -NoProfile -File scripts/verify-typecheck-gate.ps1
+    TYPE-CHECK GATE: PASSED (7 assertions)
+
+6. Ledger and gap register
+--------------------------
+  verify-ledger.ps1   LEDGER GATE PASSED   (E1 = 32, was 31)
+  build-gaps.ps1      87 registered / 19 open (was 20), 68 closed E1
+  verify-gaps.ps1     GAP REGISTER OK: 87 条登记，19 条未关闭
+
+Scope note: E1 here means the capability semantics and the registry are executed
+and compared byte-for-byte, NOT that the agent runtime is usable end to end -
+inputSchema validation is still descriptive-only, and EXT-001 (agent.* /
+workflow.*) still compiles and then fails at runtime. Both are named in the spec's
+§5/§7 and in the ledger's known_limit, not hidden.

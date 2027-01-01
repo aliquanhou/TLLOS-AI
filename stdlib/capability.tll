@@ -1,0 +1,159 @@
+// TLL Standard Library - Capability set (STD-006)
+//
+// A capability is a string of the form "<resource>:<action>", e.g. "fs:read",
+// "net:connect", "tool:exec". A set holds two lists: granted and denied. Deny
+// wins, because a set that can only widen is not a guard.
+//
+// Matching is exact, or by a prefix wildcard: "fs:*" covers every "fs:..."
+// capability, and the single "*" covers everything (tests use it; real callers
+// should not). Matching is decided on the colon boundary, so "fs:*" does not
+// accidentally cover "fsx:read".
+//
+// Everything fails closed: a malformed capability string is rejected at
+// create/grant/deny time with an error instead of being stored and ignored, a
+// missing set is not "unrestricted" but empty, and require() throws. A guard
+// that silently allows what it does not understand is worse than no guard.
+
+// True when s looks like "<resource>:<action>": non-empty on both sides, no
+// whitespace, and (when it ends in '*') nothing but the single '*' wildcard.
+fn capability_wellFormed(s: string) -> bool {
+    if s == null { return false }
+    if s == "" { return false }
+    // No whitespace anywhere: "a b:c" and "fs:re ad" are typos that would
+    // otherwise be stored and never match, i.e. a silent deny that looks like a
+    // configuration mistake rather than a guard decision.
+    if strings.contains(s, " ") { return false }
+    if strings.contains(s, "\t") { return false }
+    if strings.contains(s, "\n") { return false }
+    let colon = strings.indexOf(s, ":")
+    if colon <= 0 { return false }
+    let res = strings.substring(s, 0, colon)
+    let act = strings.substring(s, colon + 1, strings.length(s))
+    if strings.trim(res) != res { return false }
+    if strings.trim(act) != act { return false }
+    if res == "" || act == "" { return false }
+    if strings.indexOf(res, "*") >= 0 && res != "*" { return false }
+    if act == "*" { return true }
+    if strings.indexOf(act, "*") >= 0 { return false }
+    return true
+}
+
+fn capability_fail(message: string) -> void {
+    throw message
+}
+
+// A fresh set. caps may be null/empty.
+fn capability_create(caps: list) -> map {
+    let set = { __capabilityset: true, granted: [], denied: [] }
+    if caps != null {
+        let i = 0
+        while i < arrays.length(caps) {
+            capability_grant(set, convert.toString(arrays.get(caps, i)))
+            i = i + 1
+        }
+    }
+    return set
+}
+
+// Accept either a real set or a bare list of capabilities, so a caller that has
+// only a list still gets guarded instead of crashing on a missing method.
+fn capability_normalize(capSet) -> map {
+    if capSet == null { return capability_create(null) }
+    if capSet["__capabilityset"] == true { return capSet }
+    return capability_create(capSet)
+}
+
+fn capability_grant(capSet: map, cap: string) -> map {
+    if capability_wellFormed(cap) == false {
+        capability_fail("capability_grant: malformed capability: " + convert.toString(cap))
+    }
+    if arrays.indexOf(capSet["granted"], cap) < 0 {
+        arrays.push(capSet["granted"], cap)
+    }
+    return capSet
+}
+
+fn capability_deny(capSet: map, cap: string) -> map {
+    if capability_wellFormed(cap) == false {
+        capability_fail("capability_deny: malformed capability: " + convert.toString(cap))
+    }
+    if arrays.indexOf(capSet["denied"], cap) < 0 {
+        arrays.push(capSet["denied"], cap)
+    }
+    return capSet
+}
+
+// Does one pattern cover one concrete capability?
+fn capability_covers(pattern: string, cap: string) -> bool {
+    if pattern == "*" { return true }
+    if pattern == cap { return true }
+    if strings.endsWith(pattern, ":*") {
+        let prefix = strings.substring(pattern, 0, strings.length(pattern) - 1)
+        return strings.startsWith(cap, prefix)
+    }
+    return false
+}
+
+// True when cap is granted and not denied. Unknown shape -> false (closed).
+fn capability_has(capSet, cap) -> bool {
+    let set = capability_normalize(capSet)
+    let want = convert.toString(cap)
+    if capability_wellFormed(want) == false { return false }
+    let denied = set["denied"]
+    let i = 0
+    while i < arrays.length(denied) {
+        if capability_covers(convert.toString(arrays.get(denied, i)), want) { return false }
+        i = i + 1
+    }
+    let granted = set["granted"]
+    let j = 0
+    while j < arrays.length(granted) {
+        if capability_covers(convert.toString(arrays.get(granted, j)), want) { return true }
+        j = j + 1
+    }
+    return false
+}
+
+// The mandatory guard: throws when the set does not carry the capability. The
+// message names the capability and the set's contents, because "denied" without
+// "what do I hold" is a support ticket, not a diagnosis.
+fn capability_require(capSet, cap) {
+    let want = convert.toString(cap)
+    if capability_has(capSet, want) { return null }
+    let set = capability_normalize(capSet)
+    capability_fail("capability denied: " + want + " (granted: " + convert.toString(set["granted"]) + ", denied: " + convert.toString(set["denied"]) + ")")
+    return null
+}
+
+// Convenience: require and return the set, for chaining.
+fn capability_must(capSet: map, cap: string) -> map {
+    capability_require(capSet, cap)
+    return capSet
+}
+
+fn capability_list(capSet) -> list {
+    return capability_normalize(capSet)["granted"]
+}
+
+fn capability_deniedList(capSet) -> list {
+    return capability_normalize(capSet)["denied"]
+}
+
+// Parse "a:b,c:d" into a list, trimming blanks. Empty input -> empty list.
+fn capability_parse(text: string) -> list {
+    let out: list = []
+    if text == null { return out }
+    let parts = strings.split(text, ",")
+    let i = 0
+    while i < arrays.length(parts) {
+        let one = strings.trim(convert.toString(arrays.get(parts, i)))
+        if one != "" { arrays.push(out, one) }
+        i = i + 1
+    }
+    return out
+}
+
+// "a:b,c:d" -> set, via parse + create.
+fn capability_fromText(text: string) -> map {
+    return capability_create(capability_parse(text))
+}

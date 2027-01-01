@@ -64,8 +64,26 @@ fn tool_call(registry: map, capSet: map, name: string, input, context) {
 }
 
 // Remove a tool from the registry.
+//
+// Rebuilt rather than assigned to null: in this runtime setting a map key to null
+// keeps the key, so `registry.tools[name] = null` would leave the name visible to
+// map.keys (and therefore to tool_list/tool_count) while tool_has said false.
+// That mismatch is exactly the kind of thing a registry must not have.
 fn tool_unregister(registry: map, name: string) -> map {
-    registry.tools[name] = null
+    let tools = registry["tools"]
+    let names = map.keys(tools)
+    let rebuilt = json.parse("{}")
+    let i = 0
+    while i < arrays.length(names) {
+        let key = convert.toString(arrays.get(names, i))
+        if key != name {
+            if tools[key] != null {
+                rebuilt[key] = tools[key]
+            }
+        }
+        i = i + 1
+    }
+    registry["tools"] = rebuilt
     return registry
 }
 

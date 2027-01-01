@@ -56,7 +56,7 @@
 | STD-003 | `strings.fromCharCode`（内置 225） | E1 | 三向一致性 + 验收 17 | 只收 0–0x10FFFF 之外的拒绝策略已定 | — |
 | STD-004 | `stdlib/string.tll` 可编译 | E1 | `compile-tests.bat` 的 stdlib 阶段（此前从未编译过，见 §7.2） | 曾因 `let match = true` 编译不过 | — |
 | STD-005 | `stdlib/events.tll` 可编译 | E1 | 同上 | 曾带 UTF-8 BOM，词法第 1 行即报错 | — |
-| STD-006 | `stdlib/tool.tll` | **E0** | 显式 `SKIP`：import `stdlib/capability.tll` 但该文件不存在 | 无法编译，任何模板都不会用到 | 先定 capability 契约再实现 |
+| STD-006 | `stdlib/tool.tll` + `stdlib/capability.tll` | **E1** | `stdlib/capability.tll` 已实现（拒绝优先、通配符止于冒号边界、畸形能力拒绝、null/裸 list 失败即关），`stdlib/tool.tll` 去掉 SKIP 后编译通过；`tests/acceptance/24_tool_capability.tll` 29 行断言 + `.expected.txt` 字节比对（`run-tests` 56/56）；契约见 docs/spec/CAPABILITY-CONTRACT-SPEC.md | `inputSchema` 仅描述性、不校验；能力集不持久化、不继承；`agent.*`/`workflow.*`（EXT-001）仍是编译过运行崩 | 实现 schema 校验；把能力集接进模板；EXT-001 要么实现要么撤下 |
 | STD-007 | `stdlib/httpd.tll` 路由/静态/JSON | E1 | `tests/integration/http-{static,crud,response,request}` | 静态服务有可配 `Cache-Control`，但无 `ETag`/`Last-Modified`、无 `Range`；路由匹配要求段数严格相等 | 见 §5 |
 | STD-008 | 具名长度 API：`string_byteLength` / `string_charLength` | E1 | 同 CORE-006 | `charLength` 为 O(n)；非法字节按消耗字节计，不造替换字符 | 压测长文本 |
 
