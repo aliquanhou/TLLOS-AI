@@ -1,0 +1,111 @@
+EXT-001 开工前取证（`agent.*` 98–111 / `workflow.*` 112–119）
+===========================================================
+日期：2027-01-01
+台账条目：EXT-001，layer 6. 数据与扩展，P1，E0，判据「只登记在 spec 的 deferred」，
+next_action「要么实现，要么从 spec 移除」。
+
+这份文件不是实现，是把"要不要做、做了动什么"摊开给业主拍板。三条路线的代价都用
+本机实测与仓库里真实存在的文件说话，不用估计。
+
+一、这 22 个到底是什么
+----------------------
+spec/BUILTINS.json 的 agent 与 workflow 两个模块，与 host/c/builtin.c 里
+`if (idx >= 98 && idx <= 119)` 那一段一一对应，数字完全吻合：
+
+| 模块 | idx | 函数 | 条数 |
+|---|---|---|---|
+| agent | 98–111 | run、chat、setApiKey、setBaseUrl、setModel、getModel、runWithTools、saveMemory、loadMemory、hasMemory、clearMemory、clearAllMemory、listMemory、getMemoryCount | 14 |
+| workflow | 112–119 | define、start、getState、transition、canTransition、list、getHistory、getStates | 8 |
+
+`spec/BUILTINS.json` 里它们的 `total_defined` 计入这 22 个（202 总数含它们）。
+也就是说：**spec 承诺了名字，host 没做**，而编译器不拦。
+
+二、实测：现在的行为不是"运行必失败"，是"静默什么都不做"
+--------------------------------------------------------
+台账原来写"编译可发，**运行必失败**"。实测不成立，真实情况更糟：
+
+探针（`%TEMP%\ext001\probe.tll`）：
+
+    fn main() {
+      let r = agent.run("hello")
+      io.println("agent.run -> ", convert.toString(r))
+      let m = agent.getModel()
+      io.println("agent.getModel -> ", convert.toString(m))
+      let h = agent.hasMemory("k")
+      io.println("agent.hasMemory -> ", convert.toString(h))
+      if (h) { io.println("branch taken") } else { io.println("branch NOT taken (silent)") }
+      let w = workflow.define("flow")
+      io.println("workflow.define -> ", convert.toString(w))
+    }
+
+    > tllvm.exe tools\TLLC\tllc.tllbc check probe.tll        -> === Check Passed ===  (exit 0)
+    > tllvm.exe tools\TLLC\tllc.tllbc compile probe.tll ...  -> exit 0
+    > tllvm.exe probe.tllbc
+    tllvm: agent/workflow builtin 98 not available
+    tllvm: agent/workflow builtin 103 not available
+    tllvm: agent/workflow builtin 107 not available
+    tllvm: agent/workflow builtin 112 not available
+    agent.run ->
+    agent.getModel ->
+    agent.hasMemory ->
+    branch NOT taken (silent)
+    workflow.define ->
+    run exit = 0
+
+四个结论：
+1. 编译期零告警（连"deferred 未实现"的警告都没有）。
+2. 运行期只在 **stderr** 打一行，stdout 干净，退出码 **0**。
+3. 返回值是 null；`convert.toString(null)` 是空串，所以界面上看起来像"没有输出"。
+4. `if (null)` 静默走假分支——用 `hasMemory` 做判断的程序会**永远判定失败**，
+   而且没有任何错误可捕获。这正是 CORE-010 关掉的那类缺陷（"绝不允许求值为 null"），
+   只是 CORE-010 管的是**未知**名字，这 22 个是**已知但未实现**的名字，同一类洞没堵。
+
+大范围反查：stdlib/、templates/、tests/、examples/ 下 **没有任何一处调用 agent.* 或
+workflow.**。所以现在改成抛错，仓库内没有任何既有用例会红。
+
+三、三条路线，代价与影响面
+--------------------------
+**A. 实现 22 个**
+- 真做不是补 12 行 C：`agent.run/chat` 要真发 HTTP 到模型服务（host 已有 httpc 与 tcp），
+  `setApiKey/setBaseUrl/setModel/getModel` 要一个进程级配置层，
+  8 个 memory 函数要一个带 key 的存储层（内存 + 可选落盘），
+  workflow 的 8 个是状态机（纯数据，最便宜）。
+- 前置缺口：`spec/BUILTINS.json` 对这 22 个只有 name/index，**没有 params 也没有 return**；
+  语义（prompt 形状、错误返回、并发下的 memory 可见性）一律没写。要先补 spec，再写实现。
+- 影响面：新增 host 依赖（外网调用）、新增配置与密钥管理、`verify-builtin-spec-conformance`
+  的三向校验要从"deferred 只登记"变成"真校验 params/return"。
+- 结论：这不是一轮能收口的活，且牵扯"要不要让语言内置直接连模型服务"这个产品口径。
+
+**B. 从 spec 撤下**
+- 动的地方：`spec/BUILTINS.json` 删两条模块（total_defined 202 → 180）、
+  `spec/BUILTINS.md`、编译器里内建名表（`compiler/*`，名字没了之后 `agent.run(...)`
+  要么编译报错，要么落进 CORE-010 的未知名字通道）、`host/c/builtin.c` 删 98–119 分支、
+  `stdlib/tool.tll`、`stdlib/capability.tll` 里若引用了这些名字要一起清（本次反查：无引用）。
+- 影响面：**对外可见的减法**——已经写在公开 spec 与 BUILTINS.md 上的 22 个名字消失，
+  版本号得动（v1.1.0 是 frozen 的，撤下属于破坏性变更，要么进 v1.2，要么明确写"deferred 撤销"）。
+- 结论：干净，但是对外的契约变更，必须业主点头。
+
+**C. 先改成抛可捕获错误（推荐先做这一步）**
+- 动的地方只有一处：`host/c/builtin.c` 那 12 行（现在 fprintf + return tll_null()），
+  把 `return tll_null()` 换成抛一个结构化异常，消息里带模块名与 index。
+- 用现成机制：CORE-010 已经建立了"未知内建名 → 运行期抛可捕获错误"的通道与错误文案形状，
+  这里复用同一条通道即可，不新增机制。
+- 影响面：spec 不动、字节码不动、版本号不动、仓库内零调用者。
+  使用者的程序从"静默无效、退出码 0"变成"要么被 catch 住、要么带明确消息中止"——
+  **对任何人都是变好**，且可回退（12 行）。
+- 门禁：一条 fixture 断言"调 agent.run 必抛、消息含 agent.run 与 98"，再断言 catch 住之后
+  程序能继续跑（证明是可捕获而不是整机崩）。可以挂进现有 `scripts/verify-*` 里的诊断门。
+- 这一条不解决 EXT-001（它仍是 deferred、仍未实现），只是把"静默"消灭掉；
+  台账等级不动，还是 E0。
+
+四、建议顺序
+------------
+先 C（一轮收口、12 行、零外部依赖），再在 A 与 B 之间拍板。C 做完之后，
+EXT-001 的判据从"只登记在 spec 的 deferred"变成"调用即明确报错"，写台账时是加分的证据；
+A/B 无论怎么选，C 都不用回退。
+
+五、这一轮没有动的东西
+----------------------
+- 没有改 `host/c/builtin.c`（等 C 被批准）。
+- 没有改 `spec/BUILTINS.json`（等 A/B 拍板）。
+- 没有给这 22 个补 params/return（属于 A 的前置）。

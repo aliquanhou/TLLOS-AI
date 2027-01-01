@@ -84,6 +84,14 @@ if (Test-Path -LiteralPath $aliasPath) {
 } else { Ok "无去重表（未启用）" }
 
 Write-Host ''
+$openCount = @($reg | Where-Object grade -ne 'E1').Count
+# 未关闭里有多少条已经被一个主条目覆盖：报"未关闭"不报"去重后"，会让人以为缺口比实际多。
+$openUnique = @($reg | Where-Object { $_.grade -ne 'E1' -and -not $_.duplicate_of }).Count
+Write-Host "[7] 未关闭项的去重覆盖"
+Write-Host "  未关闭 $openCount 条，其中被 aliases.csv 指向主条目的 $($openCount - $openUnique) 条；去重后 $openUnique 条"
+$uniqueList = @($reg | Where-Object { $_.grade -ne 'E1' -and -not $_.duplicate_of } | ForEach-Object { "$($_.id) [$($_.severity)/$($_.domain)] $($_.subject)" })
+if ($uniqueList.Count -gt 0) { foreach ($u in $uniqueList) { Write-Host "  真缺口：$u" } }
+
 if ($fail -gt 0) { Write-Host "GAP REGISTER INVALID: $fail problem(s)" -ForegroundColor Red; exit 1 }
-Write-Host "GAP REGISTER OK: $($reg.Count) 条登记，$(($reg | Where-Object grade -ne 'E1').Count) 条未关闭" -ForegroundColor Green
+Write-Host "GAP REGISTER OK: $($reg.Count) 条登记，$openCount 条未关闭（去重后 $openUnique 条）" -ForegroundColor Green
 exit 0
