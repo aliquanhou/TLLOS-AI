@@ -1,0 +1,125 @@
+CORE-016 — 泛型不属于 TLL 1.1：从"能跑但不在规范"改为"编译期拒绝"
+================================================================
+取证日期 2027-01-02 · 仓库 TLLOS-AI 分支 fix/host-single-exit-channel
+复现平台 Windows 10/11 + PowerShell 7 · toolchain/mingw64 (gcc 16.2.0)
+
+1. 问题：规范说没有，编译器说有
+------------------------------
+spec/LANGUAGE.json 第 27 行写得很清楚：generics.supported = false、"Not in v1.1"；
+spec/LANGUAGE.md 第 57 行同一结论（Generics | NOT IN v1.1）。
+但 compiler/parser.tll 一直把泛型语法认下来、收进节点、然后什么都不做：
+  · parseFnDeclaration  收集 <T> 到 node.typeParams，全仓无一处读它
+  · parseEnumDeclaration 同样收集、同样没人读
+  · parsePrimaryType     List<int> 的 typeArgs 记在节点上，typechecker 不看
+  · parsePostfix         name<int>(args) 的 typeArgs 直接丢弃
+这不是"未实现"，是"实现了语法、但没有语义"，属于五条收敛里第 1 条的第三态。
+
+2. 关闭前实测（三种写法，全部可编译）
+------------------------------------
+夹具内容见第 5 节；三份都在 %TEMP%\core016a\ 下现场编译（修复前）：
+
+  fn id<T>(x: T) -> T { return x }
+  let a = id<int>(7)
+  → 编译 exit=0，输出 1 条 type warning：argument 1: expected T, got int
+  → 运行 exit=0，打印 a=7
+  说明：<T> 没被当成类型参数，'T' 只是留在注解里当普通类型名；调用点 <int> 被丢掉。
+
+  let xs: List<int> = [1, 2, 3]
+  → 编译 exit=0，零警告零诊断（连一条 warning 都没有）
+
+  enum Box<T> { Empty Full }
+  let b = Box.Empty
+  → 编译 exit=0，1 条 warning：undefined identifier 'Box'
+  → 运行 exit=0，打印 ok（b 从未被用到，取到的是 null）
+  说明：这条最坏——类型参数让整个枚举名失效，但编译仍然成功。
+
+3. 判据
+--------
+台账原文：泛型语法必须在编译期拒绝，且消息区别于"打错字"，并且不得误伤 < 比较运算。
+已在关闭时加入第二条判据（消息必须写明这是规范之外，不是拼写错误），理由见第 4 节。
+
+4. 改法（只在 compiler/parser.tll 一处文件，共四处调用点）
+----------------------------------------------------------
+新增错误码 TLL-E003 "Unsupported syntax"：语法认得出，但不属于 TLL 1.1。
+与 TLL-E002（expected X, got Y）分开——若是 E002，作者会去查一个并不存在的笔误。
+
+  fn parse_rejectGenerics(t: map, form: string) -> void {
+      throw "TLL-E003 Unsupported syntax at line <L> column <C>: <form> - generics are not in TLL 1.1; use concrete types or a runtime list/map"
+  }
+
+四处拒绝（位置取 '<' 这个 token 本身，作者在那里提出了我们没有的东西）：
+  1. fn 类型参数列表          parseFnDeclaration   form = the type parameter list on function 'id'
+  2. enum 类型参数列表        parseEnumDeclaration form = the type parameter list on enum 'Box'
+  3. 类型注解里的类型实参     parsePrimaryType     form = the type arguments on type 'List'
+  4. 调用点显式类型实参       parsePostfix         form = the explicit type arguments on the call to 'id'
+
+第 4 处为什么挂在 Call 节点上、而不是挂在 lookahead 上：
+parsePostfix 的 <...> 前瞻与比较运算共用 '<'。前瞻只有在 IDENT (,IDENT)* '>' 这个形状
+成立时才认，否则 parse_pos 回滚。若在前瞻命中时就抛，`if a < b` 这类比较会被误杀。
+所以 lookahead 只记下 '<' 的位置（typeArgsAt），等 parse_match("LPAREN") 成立、
+确实构造 Call 节点时才抛。这条边界由正例夹具 comparison-not-generics 钉住。
+
+5. 门禁（scripts/verify-compile-diagnostics.ps1，7 → 13 个夹具）
+---------------------------------------------------------------
+新增 kind = 'failUnsupported'，每条断言四件事：
+  · 退出码非 0；
+  · 出现精确的 "TLL-E003 Unsupported syntax at line L column C: <form>"；
+  · 消息里必须含 "generics are not in TLL 1.1"（说清缺的是什么）；
+  · 不得出现 TLL-E002（不许退化成"打错字"）；不得留下 .tllbc。
+
+  夹具 generic-fn            ← fn id<T>(x: T) -> T          期望 1:6
+  夹具 generic-type-args     ← let xs: List<int>            期望 2:17
+  夹具 generic-enum          ← enum Box<T>                  期望 1:9
+  夹具 comparison-not-generics（正例）← a < b、2 > 1、xs[i]  期望输出 lt / gt / 30
+
+实测：13/13 PASS，COMPILE DIAGNOSTICS OK。
+
+6. 连带改动（同一次提交）
+------------------------
+  · spec/LANGUAGE.md §2.2 原写 `array<T>` / `map<K,V>`，与 §1 的 "NOT IN v1.1" 自相矛盾，
+    且编译器从来没认过这两个名字——改为 `list` / `map` 并注明无泛型类型语法、元素类型不可表达属 CORE-013。
+  · docs/quality/typecheck-allow.txt 表头基线：219 → 222。重测原因不是这次改动：
+    parser.tll 仍是 4 处；linker.tll 60 → 63 是 CORE-010/011 的诊断代码带进来的，冻结时没重测。
+    此处按实测改写，并把按文件分布写进注释，避免继续拿旧数字当基线。
+  · 台账：CORE-016 记为 E1；CORE-012/013/014/015 记为 E0（判据与下一步齐备）。
+    build-gaps.ps1 会把语言台账里的 E0 行直接生成缺口条目，所以**不需要**再写进
+    docs/gaps/manual.csv（先前写进去会产生同 id 重复，verify-gaps 会判 10 条 problem）。
+
+7. 未做 / 边界
+--------------
+  · 这是暂态决定，不是终局：v1.2 若要做泛型，必须先写规范、再实现、最后才解禁语法。
+  · 没有实现"内建一等公民"那类函数值承载（CORE-011 的将来项），与泛型无关。
+  · TLL-E003 是第一个"认得出但不属于规范"的错误码；spec 里尚无错误码表，
+    目前只由门禁强度保证（第 5 节），补错误码表属 CORE-012 的下一步。
+
+复现
+====
+  $env:PATH="F:\TLLOS-AI-study\toolchain\mingw64\bin;C:\Program Files\Git\cmd;C:\Windows\System32;C:\Windows"
+  cd F:\TLLOS-AI-study
+  cmd /c scripts\bootstrap-tllc.bat
+  pwsh -NoProfile -File scripts\verify-compile-diagnostics.ps1     # 期望 13/13
+  pwsh -NoProfile -File scripts\verify-ledger.ps1                  # 期望 md=49 csv=49 E0=14 E1=35
+  pwsh -NoProfile -File scripts\verify-gaps.ps1                    # 期望 93 条登记 / 14 未关闭 / 去重 5 条
+
+附录 A — 本轮跑集成套件时发现的两个夹具侧问题（不是产品缺陷）
+=============================================================
+A1. http-chunked 挂死（已修）
+   现象：本机跑 http-chunked 时永远停在第二条断言之后，不报错、不退出。
+   定位：tests/integration/http-chunked/test.ps1 的 Invoke-RawHttp 用
+        $Header.LastIndexOf(CRLF+CRLF) 找头尾边界——而这些请求把 chunk 数据也拼在
+        $Header 里，LastIndexOf 命中的是 body 末尾的终止块 "0\r\n\r\n"，于是
+        "Connection: close" 被插到 trailer 区（请求实际没带 close），随后的
+        read-to-EOF 无超时地一直等。等于夹具自己构造了一个畸形请求。
+   独立取证：手工用正确放置在头部边界的同三种请求（两块、带扩展、再来一次）
+        打本机服务，三次都是 HTTP/1.1 200 OK 且连接正常关闭。产品侧无缺陷。
+   修法：边界改用 IndexOf（头部第一处 CRLFCRLF）+ 保留标记之后的尾部（原来
+        Substring 把尾部整段丢掉，会把 chunk 数据一起丢）；并给客户端加
+        ReceiveTimeout=15000，超时抛 "no EOF from the server within 15s"，
+        把"挂死"变成"可读的失败"。
+   结果：chunked 22 条断言全过；跑全套 20 个套件 0 失败。
+
+A2. http-target 第一次 exit 1（socket 重置），RETRY 一次后通过
+   现象：日志里 test.ps1 抛 "Unable to read data from the transport connection:
+        远程主机强迫关闭了一个现有的连接"（RST），脚本按既有 RETRY 逻辑重跑一次即过。
+   判断：这是传输层重置，不是断言失败；但"失败一次后重跑通过"是否算掩盖缺陷，
+        仍是待业主拍板的未决项（台账 OPEN 项）。本轮未改 RETRY 逻辑，如实记录。

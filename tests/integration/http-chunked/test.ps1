@@ -26,10 +26,21 @@ $Server = Start-Process -FilePath $Vm -ArgumentList @($Output) -PassThru -Window
 # pipelining case turns it off because it wants two responses on one socket.
 function Invoke-RawHttp([string]$Header, [byte[]]$Body = @(), [bool]$WithClose = $true) {
     if ($WithClose -and $Header -notmatch '(?i)connection:') {
-        $Mark = $Header.LastIndexOf($CRLF + $CRLF)
-        if ($Mark -ge 0) { $Header = $Header.Substring(0, $Mark) + $CRLF + 'Connection: close' + $CRLF + $CRLF }
+        # First CRLFCRLF ends the headers. LastIndexOf would land on the chunked
+        # terminator at the end of the body and inject "Connection: close" after
+        # it - inside the trailer area. The request then carries no close, the
+        # server keeps the socket alive, and the read-to-EOF below blocks with no
+        # error at all (a hang, not a failure). The tail must be kept as well:
+        # these requests carry their chunks inside $Header, so dropping what
+        # follows the marker leaves "Transfer-Encoding: chunked" with no body.
+        $Mark = $Header.IndexOf($CRLF + $CRLF)
+        if ($Mark -ge 0) {
+            $Header = $Header.Substring(0, $Mark) + $CRLF + 'Connection: close' + $CRLF + $CRLF +
+                $Header.Substring($Mark + 2 * $CRLF.Length)
+        }
     }
     $Client = [System.Net.Sockets.TcpClient]::new()
+    $Client.ReceiveTimeout = 15000
     $Client.Connect('127.0.0.1', $Port)
     $Stream = $Client.GetStream()
     $HeaderBytes = [System.Text.Encoding]::ASCII.GetBytes($Header)
@@ -37,7 +48,15 @@ function Invoke-RawHttp([string]$Header, [byte[]]$Body = @(), [bool]$WithClose =
     if ($Body.Length -gt 0) { $Stream.Write($Body, 0, $Body.Length) }
     $Memory = [System.IO.MemoryStream]::new()
     $Buffer = New-Object byte[] 8192
-    while (($Read = $Stream.Read($Buffer, 0, $Buffer.Length)) -gt 0) { $Memory.Write($Buffer, 0, $Read) }
+    try {
+        while (($Read = $Stream.Read($Buffer, 0, $Buffer.Length)) -gt 0) { $Memory.Write($Buffer, 0, $Read) }
+    }
+    catch {
+        # A missing EOF is a defect worth naming: the connection outlived the
+        # response, so keep-alive handling is what is under test.
+        $Client.Close()
+        throw "no EOF from the server within 15s ($($Memory.Length) bytes read) - the response was not followed by a connection close"
+    }
     $Client.Close()
     $Raw = [System.Text.Encoding]::UTF8.GetString($Memory.ToArray())
     $Parts = $Raw.Split([string[]]@($CRLF + $CRLF), 2, [System.StringSplitOptions]::None)

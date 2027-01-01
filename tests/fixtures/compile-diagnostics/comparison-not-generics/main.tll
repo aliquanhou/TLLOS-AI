@@ -1,0 +1,16 @@
+// Negative control for CORE-016: `<` in a comparison must stay a comparison.
+// The generic-call lookahead in parsePostfix consumes `<`, tries IDENT (,IDENT)*
+// then `>`; when that shape does not match it restores the position. If the guard
+// ever threw on the lookahead instead of on a real Call node, this file would be
+// refused, so it is here to keep "refuse generics" from turning into "refuse `<`".
+fn less(a: int, b: int) -> bool {
+    return a < b
+}
+
+fn main() -> void {
+    let xs = [10, 20, 30]
+    let i = 2
+    if less(1, 2) { io.println("lt") }
+    if 2 > 1 { io.println("gt") }
+    io.println(convert.toString(xs[i]))
+}

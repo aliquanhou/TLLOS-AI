@@ -9,6 +9,15 @@
 #   compiler/typechecker.tll 18, tools/TLLC/cli.tll 7, compiler/parser.tll 4,
 #   tools/TLLC/compiler_driver.tll 4, tools/TLLC/main.tll 2,
 #   tools/TLLC/formatter.tll 1.
+# Remeasured 2027-01-02 (TLL_TYPE_REPORT): 222 sites total — same files, but
+#   compiler/linker.tll 60 -> 63. That growth came from the CORE-010 / CORE-011
+#   diagnostics code, not from a new blind spot, and it went unnoticed because the
+#   freeze is per file: a file already on this list can grow freely. Numbers are
+#   restated here so the next reader is not comparing against a stale count.
+#   Per-file: codegen.tll 123, linker.tll 63, typechecker.tll 18, cli.tll 7,
+#   parser.tll 4, compiler_driver.tll 4, main.tll 2, formatter.tll 1.
+#   A per-file-only cap cannot catch this; a total-count assertion in CI can, and
+#   that assertion is CORE-013.
 # Reasons: arrays.get 191, json.parse 24, arrays.pop 3, op-add 1 — i.e. dynamic
 # container reads, which cannot be proven without element types.
 #

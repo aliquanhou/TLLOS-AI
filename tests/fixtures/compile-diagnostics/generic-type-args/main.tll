@@ -1,0 +1,4 @@
+fn main() -> void {
+    let xs: List<int> = [1, 2, 3]
+    io.println(convert.toString(arrays.length(xs)))
+}

@@ -47,6 +47,14 @@ $cases = @(
     @{ name = 'builtin-call';       kind = 'pass'; expect = @('TLLOS!', '42') }
     @{ name = 'indirect-call';      kind = 'pass'; expect = @('5') }
     @{ name = 'member-call-on-value'; kind = 'pass'; expect = @('via-var=5', 'via-member=5') }
+    # CORE-016: generics are not in spec 1.1. Three shapes used to compile (two of
+    # them silently, one with a warning) while meaning nothing; position is the '<'
+    # token because that is where the author asked for something we do not have.
+    @{ name = 'generic-fn';        kind = 'failUnsupported'; form = "the type parameter list on function 'id'"; line = 1; col = 6 }
+    @{ name = 'generic-type-args'; kind = 'failUnsupported'; form = "the type arguments on type 'List'";       line = 2; col = 17 }
+    @{ name = 'generic-enum';      kind = 'failUnsupported'; form = "the type parameter list on enum 'Box'";   line = 1; col = 9 }
+    # 负向对照：< 是比较运算时不许被误拒（守卫挂在 Call 节点上，不挂在 lookahead 上）
+    @{ name = 'comparison-not-generics'; kind = 'pass'; expect = @('lt', 'gt', '30') }
 )
 
 # 4. 夹具目录与期望表一一对应（双向）。
@@ -111,6 +119,29 @@ try {
                 continue
             }
             Ok "$($c.name): rejected at $($c.line):$($c.col) as '$($c.symbol)', no bytecode written"
+        }
+        elseif ($c.kind -eq 'failUnsupported') {
+            # CORE-016：这个语法被认出来了，但规范里没有。消息必须是"不支持"，
+            # 不能退化成 "expected X, got Y"——作者会以为是自己打错了字。
+            if ($code -eq 0) { Bad "$($c.name): compiled successfully but must be rejected" ; continue }
+            $want = "TLL-E003 Unsupported syntax at line $($c.line) column $($c.col): $($c.form)"
+            if ($all -notlike "*$want*") {
+                Bad "$($c.name): expected diagnostic line not found`n          want: $want"
+                continue
+            }
+            if ($all -notlike '*generics are not in TLL 1.1*') {
+                Bad "$($c.name): rejected, but the message does not say what is missing (no 'TLL 1.1' clause)"
+                continue
+            }
+            if ($all -like '*TLL-E002*') {
+                Bad "$($c.name): message degenerated into a parse error - the syntax was recognised, it is just not in the spec"
+                continue
+            }
+            if (Test-Path -LiteralPath $bc) {
+                Bad "$($c.name): rejected yet still wrote $([System.IO.Path]::GetFileName($bc))"
+                continue
+            }
+            Ok "$($c.name): rejected at $($c.line):$($c.col) as '$($c.form)', no bytecode written"
         }
         else {
             if ($code -ne 0) { Bad "$($c.name): must compile, but failed`n$all"; continue }

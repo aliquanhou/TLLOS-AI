@@ -1,0 +1,8 @@
+fn id<T>(x: T) -> T {
+    return x
+}
+
+fn main() -> void {
+    let a = id<int>(7)
+    io.println("a=" + convert.toString(a))
+}

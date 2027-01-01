@@ -76,9 +76,15 @@ TLL (pronounced "tickle") is a statically-typed, garbage-collected, first-class-
 
 | Type | Description | Example |
 |------|-------------|---------|
-| `array<T>` | Dynamic array | `[1, 2, 3]` |
-| `map<K,V>` | Hash map | `{"key": "value"}` |
+| `list` | Dynamic array | `[1, 2, 3]` |
+| `map` | Hash map | `{"key": "value"}` |
 | `fn(...) -> ...` | Function type | `fn(a: int, b: int) -> int` |
+
+There is no generic type syntax: this table previously wrote `array<T>` / `map<K,V>`,
+but v1.1 has no generics (`§1`: NOT IN v1.1) and the compiler never honoured the type
+arguments — they were parsed and dropped. Since CORE-016 such syntax is refused with
+`TLL-E003 ... generics are not in TLL 1.1`, so the table now names the types that
+actually exist. Element and key types are not expressible today; that is CORE-013.
 
 ### 2.3 Type Inference
 

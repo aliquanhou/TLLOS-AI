@@ -1,0 +1,9 @@
+enum Box<T> {
+    Empty
+    Full
+}
+
+fn main() -> void {
+    let b = Box.Empty
+    io.println("ok")
+}

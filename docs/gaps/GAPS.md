@@ -1,29 +1,33 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `e8986b6`。
+> 源提交 `405a72b`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 88 |
-| 未关闭 | 10 |
-| 未关闭·去重后 | 1 |
-| P0（挡住对外可用） | 5 |
-| P0·去重后 | 0 |
+| 登记总数 | 93 |
+| 未关闭 | 14 |
+| 未关闭·去重后 | 5 |
+| P0（挡住对外可用） | 9 |
+| P0·去重后 | 4 |
 | P1（能跑但不够生产） | 5 |
 | P2（体验与生态） | 0 |
-| 已关闭（E1） | 78 |
+| 已关闭（E1） | 79 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
 去重规则：同一件事在语言台账与 web 台账各记一次时，`docs/gaps/aliases.csv` 指定唯一主条目；带 `≈` 的行是被主条目覆盖的重复登记，只用于追溯，不计入"去重后"。
 
-## P0 · 挡住"能对外用" (5)
+## P0 · 挡住"能对外用" (9)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
+| CORE-012 | language | 规范↔实现一一对应（不存在能跑但规范没写、或规范写了但实现没有的第三态） | 目前只有 CORE-016 这一种形状被人工发现并关闭、没有门禁去发现下一种 | 先把 spec/SYNTAX.md 与 parser 逐条对齐（for 与 catch 按实现改文档）再做规范声明与实现不认的自动比对 | ledger:language |
+| CORE-013 | language | 类型系统闭环（动态容器读的元素类型可证明、白名单只减不增） | 豁免到文件粒度：文件内站点数从 219 长到 222（CORE-010/011 的诊断代码）不会让任何门禁变红 | 先给动态容器读一个可证明返回类型的签名（arrays.get 带元素类型或返回 outcome 联合）再把总数基线写进 CI 做只减不增断言 | ledger:language |
+| CORE-014 | language | 并发与内存模型写进规范（共享语义、happens-before、协程调度、跨 worker 数据） | 默认仍是 serialized（1 worker、单一全局状态）；vm-per-worker 下全局量按 worker 各自一份、没有跨 worker 层 | 先写 docs/language/memory-model.md v0 再补一个可失败的竞态门禁（同一程序在两种模式下结果都要被规范解释） | ledger:language |
+| CORE-015 | language | 数值/字符串/哈希语义冻结（整数宽度与溢出、浮点、UTF-8、bytes 与 string、map 键相等与哈希） | 未冻结即改不动：任何一处语义一旦被生态依赖就不能再改 | 每项先写一句规范再写一正一反两个用例；先做 map 键哈希与整数溢出两项 | ledger:language |
 | HTTP-015 | language | 二进制安全 body（NUL 字节） ≈ WEB-013 | multipart 上传、图片/PDF/zip 动态生成、二进制下载全部做不了（静态文件例外，走 `file_path`） | 引入 bytes 类型（长度+指针）或 base64 通道由宿主解码 | ledger:language |
 | HTTP-016 | language | Cookie / Session ≈ WEB-011 | 无登录态，无 `$_SESSION` 等价；用户态只能靠 query 或自定义头 | `stdlib/cookie.tll` + `stdlib/session.tll`（内存/文件后端，HMAC 签名） | ledger:language |
 | HTTP-017 | language | 请求体表单解析（urlencoded / multipart） ≈ WEB-009 | `$_POST` 等价能力缺失，标准 HTML 表单提交后要手写解析 | `httpd_formParam` 解析 `application/x-www-form-urlencoded`；multipart 依赖 HTTP-015 | ledger:language |
@@ -40,7 +44,7 @@
 | EXT-001 | language | `agent.*`（98–111）/ `workflow.*`（112–119）内置 | 22 个名字仍只在 spec 登记、宿主无实现（C 只把静默 null 换成可捕获错误，没有实现任何能力）；builtin.c 旧静默分支保留为不可达兜底 | A 实现 / B 从 spec 撤下 两条待业主拍板；C 可随时回退（只动 vm.c 一处） | ledger:language |
 | EXT-002 | language | 官方 Web 站模板（session/auth/upload/CRUD-UI） ≈ WEB-023 | "开箱即用"叙事没有物证；首个 Web 应用仍要从 `app-http` 手改 | 依赖 HTTP-015/016/017 后再出 `app-web` | ledger:language |
 
-## 已关闭 · E1（有可失败的门禁） (78)
+## 已关闭 · E1（有可失败的门禁） (79)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -57,6 +61,7 @@
 | CORE-009 | language | 调用深度上限：栈溢出报可捕获错误而非静默错误值 | 无 | 按需把上限做成 VM 选项 | ledger:language |
 | CORE-010 | language | 未知内建名静默求值为 null | 未知的 namespace.function 必须在编译期报错，或在运行期抛可捕获错误，绝不允许求值为 null | 残余不在本条：ADT 未知变体（`Result.Bogus()`）仍会构造出 tag 不存在的映射；`map.keys` 这类"规范未登记 + 宿主无 dispatch"的名字现在只被编译期拒绝，功能本身仍未实现 | manual |
 | CORE-011 | language | 内建函数当值取用静默得到 null | 把内建函数当值存进变量后调用必须在编译期拒绝或得到可调用的函数值 绝不允许求值为 null | 判据已满足；将来若要支持内建一等公民（当回调传）需另行设计函数值携带 builtin index | manual |
+| CORE-016 | language | 泛型不属于 TLL 1.1：编译期明确拒绝（不再能跑但不在规范） | 拒绝是暂态决定不是终局：v1.2 若要做泛型须先写规范再实现；TLL-E003 是本项目第一个语法认得出但不属于规范的错误码 | v1.2 泛型提案（若要做）先落规范、再实现、最后才解禁语法 | ledger:language |
 | HTTP-001 | language | 请求行严格解析（限定方法 token、版本、单空格） | — | — | ledger:language |
 | HTTP-002 | language | 请求头上限 64 KiB → 431；请求体上限 1 MiB → 413 | 常量硬编码在 C | 常量进配置 | ledger:language |
 | HTTP-003 | language | 请求目标上限 8 KiB，超出 → **414 URI Too Long** | 上限 8 KiB 是本次自定值，未与用户确认 | 若需更大，改 `HTTP_MAX_TARGET_BYTES` 一处 | ledger:language |
