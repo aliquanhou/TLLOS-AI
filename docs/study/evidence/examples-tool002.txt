@@ -1,0 +1,76 @@
+TOOL-002 examples/ 目录与可运行示例 —— 关闭证据（2027-01-01）
+=============================================================
+
+一、这条缺口原来是什么
+----------------------
+台账判据原话："干净 clone 下 5 个示例零改动跑通"。
+当时的实际状态：examples/ 下只有 deploy/（nginx、systemd、Windows 服务定义），
+那是产物型示例，不是 TLL 程序。也就是说**没有一个可运行的示例**：
+
+  · 新人（或未来的自己）想验证"这套东西到底能不能干活"，只能去读 tests/acceptance
+    的验收用例，那是给门禁看的，不是给人照抄的；
+  · 语言语义一变，没有任何"人类可读的基准程序"跟着变，问题只在验收用例的数字里出现；
+  · 对外说"能写服务"，没有一段 30 行以内、可以直接跑给人看的代码。
+
+二、这次加的东西
+----------------
+5 个可运行示例，每个都是独立目录、独立 main.tll、零外部依赖（stdlib 用相对路径 import）：
+
+  01-hello              输出 / convert / strings / 浮点。不 import 任何 stdlib，
+                        用来验证"自举出的 tllc 至少能编译验收用例就一定编译它"。
+  02-json-pipeline      json.parse 一段配置文本、取缺失字段得 null（不抛）、
+                        再 json.stringify 一份新结构，展示 map/list/bool/null 互转。
+  03-template-page      模板：插值默认转义、{{{ }}} 才是原样、partial、{{#each}}。
+                        同一段 XSS 载荷走两条路，输出对照就是"为什么需要模板引擎"。
+  04-sqlite-crud        :memory: 库建表、参数化写入、查询、事务提交与回滚；
+                        注入载荷 `x'); DROP TABLE parts;--` 原样取回、表还在。
+  05-http-json-api      真的 HTTP 服务：GET /health、GET /parts、POST /parts（JSON body）、
+                        404 与 400 两条错误路径；端口从 argv[2] 取。
+
+加 examples/README.md：怎么构建、怎么编译运行、每个示例演示什么、输出是什么、加新示例的三步。
+
+三、门禁 scripts/run-examples.ps1（判据，不是"跑一下"）
+--------------------------------------------------------
+  1. 目录与期望表**双向**对应：有新目录没写期望 → 红；期望里的名字没有目录 → 红。
+     只有带 main.tll 的目录算"可运行示例"，产物型目录（deploy/）不跑但必须有 README，
+     没有 README 的目录照样红 —— 一个没人解释的目录比没有目录更糟。
+  2. 编译必须成功，且类型检查 `errors=0`。示例是给人照抄的，带告警的示例等于教坏。
+     （03 第一版用 template_renderWith 两参调用，类型检查报 "expects 3 arguments, got 2"，
+      正是这条判据逼出来的改动：改用 template_render 做两参渲染。）
+  3. stdout **逐行钉死**，不是"包含"。多一行少一行都算行为变了。
+     02 最后一行是 json.stringify 的产物，键序是实现细节不是示例承诺，
+     所以按 JSON 解析后比字段（name / ok / ports 长度 / ports[0]），不按字符比。
+  4. 服务型示例真的起进程：从 18271 起找空闲端口 → 起 → 轮询 /health 直到应答（最多 12s）
+     → 验 6 个请求 → finally 里 kill。验的是 HTTP 语义（状态码 + 解析后的 JSON），
+     不是"文件里有这行字符串"。
+  5. 任何一步失败退出码 1。
+
+四、本机实测（pwsh -NoProfile -File scripts/run-examples.ps1）
+--------------------------------------------------------------
+  PASS  runnable examples and expectations match (5 programs)
+  PASS  artifact example 'deploy': not a TLL program, documented by its README
+  PASS  examples/README.md present
+  PASS  01-hello: compiles clean, 5 output line(s) as expected
+  PASS  02-json-pipeline: compiles clean, 5 output line(s) as expected
+  PASS  03-template-page: compiles clean, 3 output line(s) as expected
+  PASS  04-sqlite-crud: compiles clean, 7 output line(s) as expected
+  PASS  05-http-json-api: served 6 requests correctly on 127.0.0.1:18271 (health / list / 404 / 201 / 400)
+  EXAMPLES OK: 5 examples compile clean and behave as documented
+
+05 的六个请求逐条实测（改门禁前手工验过一遍）：
+  GET  /health  -> 200 {"service":"tllos","ok":true}
+  GET  /parts   -> 200 {"items":[{...needle 24},{...sinker 8}],"count":2}
+  GET  /nope    -> 404
+  POST /parts   -> 201 {"qty":4,"created":"cam"}
+  POST 非 JSON  -> 400 "body must be JSON"
+
+五、CI
+-----
+新增步骤 "Examples (fresh clone, zero edits, pinned output)"，位置在 Compile diagnostics 之后
+（它需要 tllc，所以必须排在自举之后）。run 结论见本文件末尾回填。
+
+六、残余
+--------
+  · 示例只到 5 个，覆盖 io/json/template/db/httpd 五个面向；session、multipart 上传、
+    gzip 协商还没有示例（这些能力在集成套件里有断言，但目前没有给人照抄的版本）。
+  · 02 的 roundtrip 依赖 json.stringify 的键顺序稳定；本机连跑三次一致，CI 上再核一次。

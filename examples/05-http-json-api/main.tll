@@ -1,0 +1,45 @@
+// 05 — 一个真的 HTTP JSON 接口。
+//
+// 端口从 argv[2] 取，所以同一个二进制可以起在任何端口上（CI 里由 run-examples.ps1 指定）。
+//
+//   host/c/tllvm.exe tools/TLLC/tllc.tllbc compile examples/05-http-json-api/main.tll -o %TEMP%/05.tllbc
+//   host/c/tllvm.exe %TEMP%/05.tllbc 127.0.0.1:18271
+//   curl http://127.0.0.1:18271/health
+//
+// 路由：GET /health、GET /parts、POST /parts（JSON body）。
+
+from "../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_post, httpd_json, httpd_text, httpd_parseJsonBody, httpd_listen
+
+fn health(req: map) -> map {
+    return httpd_json({ ok: true, service: "tllos" }, 200)
+}
+
+fn listParts(req: map) -> map {
+    return httpd_json({ count: 2, items: [{ name: "needle", qty: 24 }, { name: "sinker", qty: 8 }] }, 200)
+}
+
+fn createPart(req: map) -> map {
+    let body = httpd_parseJsonBody(req)
+    if body == null {
+        return httpd_text("body must be JSON", 400)
+    }
+    let name = convert.toString(body["name"])
+    if name == "" {
+        return httpd_text("name is required", 400)
+    }
+    return httpd_json({ created: name, qty: convert.toInt(convert.toString(body["qty"])) }, 201)
+}
+
+fn main() {
+    let args = process.argv
+    let addr = "127.0.0.1:18271"
+    if arrays.length(args) > 2 {
+        addr = convert.toString(arrays.get(args, 2))
+    }
+    let router = httpd_newRouter()
+    httpd_get(router, "/health", health)
+    httpd_get(router, "/parts", listParts)
+    httpd_post(router, "/parts", createPart)
+    io.println("listening on " + addr)
+    httpd_listen(router, addr)
+}

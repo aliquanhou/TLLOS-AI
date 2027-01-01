@@ -68,6 +68,10 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-compile-diagnostics.ps1
 
+      - name: Examples (fresh clone, zero edits, pinned output)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/run-examples.ps1
+
       - name: Builtin spec conformance (spec <-> compiler <-> host)
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-builtin-spec-conformance.ps1

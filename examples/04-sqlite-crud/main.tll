@@ -1,0 +1,45 @@
+// 04 — SQLite：建表、参数化写入、查询、事务。
+//
+// 用 :memory: 库，零外部文件，跑完即弃。
+// 关键是那条"用户输入永远只是值"：把一条注入载荷当参数传进去，
+// 表还在、行还在、载荷原样取回（DB-SPEC-1 / ledger WEB-022）。
+//
+//   host/c/tllvm.exe tools/TLLC/tllc.tllbc compile examples/04-sqlite-crud/main.tll -o %TEMP%/04.tllbc
+//   host/c/tllvm.exe %TEMP%/04.tllbc
+
+from "../../stdlib/db" import db_open, db_close, db_exec, db_query, db_queryOne, db_begin, db_commit, db_rollback
+
+fn countRows(handle) -> int {
+    let row = db_queryOne(handle, "SELECT COUNT(*) AS n FROM parts", null)
+    return convert.toInt(convert.toString(row["n"]))
+}
+
+fn main() {
+    let db = db_open(":memory:")
+    db_exec(db, "CREATE TABLE parts (id INTEGER PRIMARY KEY, name TEXT, qty INTEGER)", null)
+
+    db_exec(db, "INSERT INTO parts (name, qty) VALUES (?, ?)", ["needle", 24])
+    db_exec(db, "INSERT INTO parts (name, qty) VALUES (?, ?)", ["sinker", 8])
+    io.println("rows = " + convert.toString(countRows(db)))
+
+    let hostile = "x'); DROP TABLE parts;--"
+    db_exec(db, "INSERT INTO parts (name, qty) VALUES (?, ?)", [hostile, 1])
+    io.println("after payload rows = " + convert.toString(countRows(db)))
+    let back = db_queryOne(db, "SELECT name FROM parts WHERE qty = ?", [1])
+    io.println("payload roundtrip = " + convert.toString(back["name"]))
+
+    let listed = db_query(db, "SELECT name FROM parts ORDER BY id", null)
+    io.println("order = " + convert.toString(arrays.length(listed)) + " rows")
+
+    db_begin(db)
+    db_exec(db, "INSERT INTO parts (name, qty) VALUES (?, ?)", ["temp", 0])
+    io.println("in tx = " + convert.toString(countRows(db)))
+    db_rollback(db)
+    io.println("after rollback = " + convert.toString(countRows(db)))
+
+    db_begin(db)
+    db_exec(db, "INSERT INTO parts (name, qty) VALUES (?, ?)", ["kept", 3])
+    db_commit(db)
+    io.println("after commit = " + convert.toString(countRows(db)))
+    db_close(db)
+}

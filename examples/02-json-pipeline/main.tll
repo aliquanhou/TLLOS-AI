@@ -1,0 +1,27 @@
+// 02 — JSON 进出。
+//
+// 解析一段配置文本、按字段取值（取不到就是 null，不抛）、再序列化一份新的。
+// 演示的是 json.parse / json.stringify 与 map / list / 布尔 / null 的互相转换。
+//
+//   host/c/tllvm.exe tools/TLLC/tllc.tllbc compile examples/02-json-pipeline/main.tll -o %TEMP%/02.tllbc
+//   host/c/tllvm.exe %TEMP%/02.tllbc
+
+fn describe(v: any) -> string {
+    if v == null {
+        return "null"
+    }
+    return convert.toString(v)
+}
+
+fn main() {
+    let raw = "{\"service\":\"tllos\",\"ports\":[8080,8443],\"features\":{\"http\":true,\"db\":true}}"
+    let cfg = json.parse(raw)
+    io.println("service = " + describe(cfg["service"]))
+    io.println("ports   = " + convert.toString(arrays.length(cfg["ports"])))
+    io.println("port[0] = " + describe(arrays.get(cfg["ports"], 0)))
+    io.println("http    = " + describe(cfg["features"]["http"]))
+    io.println("missing = " + describe(cfg["nope"]))
+
+    let out = { name: "tllos", ok: true, ports: [8080, 8443] }
+    io.println("roundtrip = " + json.stringify(out))
+}

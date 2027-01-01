@@ -1,0 +1,24 @@
+// 03 — 模板即页面。
+//
+// 插值默认转义：`{{ v }}` 把 HTML 当文本，`{{{ v }}}` 才是原样输出。
+// 这里把一段 XSS 载荷交给模板，输出必须是转义后的文本 —— 这是模板引擎存在的理由。
+// 同时演示 partial（{{> head}}）与循环（{{#each}}）。
+//
+//   host/c/tllvm.exe tools/TLLC/tllc.tllbc compile examples/03-template-page/main.tll -o %TEMP%/03.tllbc
+//   host/c/tllvm.exe %TEMP%/03.tllbc
+
+from "../../stdlib/template" import template_render, template_renderWith
+
+fn main() {
+    let src = "{{> head}}<h1>{{ title }}</h1><ul>{{#each items}}<li>{{ name }} x{{ qty }}</li>{{/each}}</ul>"
+    let data = {
+        title: "Stock",
+        items: [{ name: "needle", qty: 24 }, { name: "sinker", qty: 8 }]
+    }
+    let partials = { head: "<head><title>tllos</title></head>" }
+    io.println(template_renderWith(src, data, partials))
+
+    let hostile = "<script>steal()</script>"
+    io.println("escaped = " + template_render("{{ v }}", { v: hostile }))
+    io.println("raw     = " + template_render("{{{ v }}}", { v: hostile }))
+}

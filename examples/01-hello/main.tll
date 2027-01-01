@@ -1,0 +1,18 @@
+// 01 — 最小程序。
+//
+// 这一份只演示"跑起来"需要的东西：输出、类型转换、字符串处理、浮点。
+// 它不引用 stdlib，所以自举出的 tllc 只要能编译 tests/acceptance/01_hello.tll
+// 就一定能编译这一份。
+//
+// 运行：
+//   host/c/tllvm.exe tools/TLLC/tllc.tllbc compile examples/01-hello/main.tll -o %TEMP%/01.tllbc
+//   host/c/tllvm.exe %TEMP%/01.tllbc
+
+fn main() {
+    io.println("hello, tllos")
+    let n = convert.toInt("41") + 1
+    io.println("n = " + convert.toString(n))
+    io.println(strings.toUpper("tll") + " / " + strings.toLower("OS"))
+    io.println("sqrt(2) = " + convert.toString(math.sqrt(2)))
+    io.println("abs(-7) = " + convert.toString(math.abs(-7)))
+}
