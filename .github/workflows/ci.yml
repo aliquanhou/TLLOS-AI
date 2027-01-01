@@ -112,6 +112,16 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-spec-anchors.ps1
 
+      # CORE-012: a syntax document nobody compiles is exactly where the spec and
+      # the parser drift apart - that is how the C-style for and catch (e) shown in
+      # spec/SYNTAX.md survived to 2026-12-30. Every tll block now carries a marker
+      # (run / expr / meta); this gate compiles the run and expr ones and holds the
+      # rejected forms under a negative control, so neither the doc nor the parser
+      # can move quietly.
+      - name: Spec examples (every SYNTAX.md block compiles as marked)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-spec-examples.ps1
+
       # TOOL-001: the harness has to run, and the committed baseline has to be
       # internally true. CI deliberately does NOT judge the 5% reproducibility
       # here - a 2 vCPU runner cannot hold 5% for a microbenchmark, so a red

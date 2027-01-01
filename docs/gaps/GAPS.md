@@ -1,17 +1,17 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `405a72b`。
+> 源提交 `965ad3e`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 93 |
-| 未关闭 | 14 |
-| 未关闭·去重后 | 5 |
-| P0（挡住对外可用） | 9 |
-| P0·去重后 | 4 |
+| 登记总数 | 94 |
+| 未关闭 | 15 |
+| 未关闭·去重后 | 6 |
+| P0（挡住对外可用） | 10 |
+| P0·去重后 | 5 |
 | P1（能跑但不够生产） | 5 |
 | P2（体验与生态） | 0 |
 | 已关闭（E1） | 79 |
@@ -20,14 +20,15 @@
 
 去重规则：同一件事在语言台账与 web 台账各记一次时，`docs/gaps/aliases.csv` 指定唯一主条目；带 `≈` 的行是被主条目覆盖的重复登记，只用于追溯，不计入"去重后"。
 
-## P0 · 挡住"能对外用" (9)
+## P0 · 挡住"能对外用" (10)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
-| CORE-012 | language | 规范↔实现一一对应（不存在能跑但规范没写、或规范写了但实现没有的第三态） | 目前只有 CORE-016 这一种形状被人工发现并关闭、没有门禁去发现下一种 | 先把 spec/SYNTAX.md 与 parser 逐条对齐（for 与 catch 按实现改文档）再做规范声明与实现不认的自动比对 | ledger:language |
+| CORE-012 | language | 规范↔实现一一对应（不存在能跑但规范没写、或规范写了但实现没有的第三态） | 目前只有 CORE-016 这一种形状被人工发现并关闭；2027-01-02 起加上 spec/SYNTAX.md 代码块门禁（只覆盖这一份文档，LANGUAGE.md 与 opc… | 先把 spec/SYNTAX.md 与 parser 逐条对齐（for 与 catch 按实现改文档）；已做——2027-01-02 22 个块全带 run/expr/meta 标记并由 scripts/verify-spec-examples.ps1 真编译，C 风格 for 与 catch (e) 进负向对照；同片发现 CORE-017。下一步把同一套声明即被测搬到 spec/LANGUAGE.md 与 opcode/builtin 声明面 | ledger:language |
 | CORE-013 | language | 类型系统闭环（动态容器读的元素类型可证明、白名单只减不增） | 豁免到文件粒度：文件内站点数从 219 长到 222（CORE-010/011 的诊断代码）不会让任何门禁变红 | 先给动态容器读一个可证明返回类型的签名（arrays.get 带元素类型或返回 outcome 联合）再把总数基线写进 CI 做只减不增断言 | ledger:language |
 | CORE-014 | language | 并发与内存模型写进规范（共享语义、happens-before、协程调度、跨 worker 数据） | 默认仍是 serialized（1 worker、单一全局状态）；vm-per-worker 下全局量按 worker 各自一份、没有跨 worker 层 | 先写 docs/language/memory-model.md v0 再补一个可失败的竞态门禁（同一程序在两种模式下结果都要被规范解释） | ledger:language |
 | CORE-015 | language | 数值/字符串/哈希语义冻结（整数宽度与溢出、浮点、UTF-8、bytes 与 string、map 键相等与哈希） | 未冻结即改不动：任何一处语义一旦被生态依赖就不能再改 | 每项先写一句规范再写一正一反两个用例；先做 map 键哈希与整数溢出两项 | ledger:language |
+| CORE-017 | language | try 带 finally 时嵌套块内的 return 丢返回值（静默返回 null 无诊断） | 静默错值比崩溃更难发现：写法完全合法、零诊断、退出码 0；任何 try 里带 finally 提前返回的库函数都受影响 | 定位 codegen 中 try/finally 的返回收尾（finally 执行后覆盖了返回值槽）修好补正例进 run-tests 并把该形状写成可执行示例 | ledger:language |
 | HTTP-015 | language | 二进制安全 body（NUL 字节） ≈ WEB-013 | multipart 上传、图片/PDF/zip 动态生成、二进制下载全部做不了（静态文件例外，走 `file_path`） | 引入 bytes 类型（长度+指针）或 base64 通道由宿主解码 | ledger:language |
 | HTTP-016 | language | Cookie / Session ≈ WEB-011 | 无登录态，无 `$_SESSION` 等价；用户态只能靠 query 或自定义头 | `stdlib/cookie.tll` + `stdlib/session.tll`（内存/文件后端，HMAC 签名） | ledger:language |
 | HTTP-017 | language | 请求体表单解析（urlencoded / multipart） ≈ WEB-009 | `$_POST` 等价能力缺失，标准 HTML 表单提交后要手写解析 | `httpd_formParam` 解析 `application/x-www-form-urlencoded`；multipart 依赖 HTTP-015 | ledger:language |

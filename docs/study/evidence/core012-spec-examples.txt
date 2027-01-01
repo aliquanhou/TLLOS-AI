@@ -1,0 +1,127 @@
+TLL OS — CORE-012 第一片取证：SYNTAX.md 与 parser 对齐 + 示例门禁
+====================================================================
+日期      : 2027-01-02
+分支      : fix/host-single-exit-channel
+仓库      : F:\TLLOS-AI-study（origin https://github.com/aliquanhou/TLLOS-AI）
+工具链    : toolchain\mingw64 gcc 16.2.0；PowerShell 7
+台账条目  : CORE-012（规范↔实现一一对应，E0，第一片）；同片新发现 CORE-017（E0）
+
+本文件只写实测到的东西：每条结论都能用下面给出的命令重跑出来。
+没有重跑过的判断一律不写进来。
+
+
+1. 起点：CORE-012 的 next_action 是「先把 spec/SYNTAX.md 与 parser 逐条对齐
+   （for 与 catch 按实现改文档），再做自动比对」。
+   对齐之前先量一遍现状，不凭印象改文档。
+
+   探针：把 spec/SYNTAX.md 里每个　```tll 代码块原样抽出来，用两种方式各编译一次：
+     (a) 当整段程序：  tllvm.exe tools\TLLC\tllc.tllbc check <block>.tll
+     (b) 套进入口：    fn main() -> void { <block> }
+   第一轮（改文档前）结果 19 块：
+     - 14 块两种方式都能编译
+     - 5 块两种方式都失败：L151 C 风格 for、L227 catch (e)、L199 add(1,2)、
+       L60 程序骨架、L247 import/export 骨架
+   两条硬失败的真实消息：
+     L151: TLL-E002 Parse error at line 1 column 5: expected loop variable, got '(' (LPAREN)
+     L227: TLL-E002 Parse error at line 4 column 9: expected '{', got '(' (LPAREN)
+   另两块的失败原因不是语法，而是示例本身用了不存在的模块：
+     L60 : === ERROR === cannot resolve module: ...\module.tll
+     L247: === ERROR === cannot resolve module: ...\utils.tll
+   L199 则是示例里的伪名 add(1,2) 真被当函数调：
+     error: L199.tll:1:4: unknown function 'add'
+   → 结论：文档与实现已经漂移，但漂移只集中在两种写法上；其余是示例写作问题。
+
+
+2. 改文档（按实现改，不改实现）。实测确认可用的形状（各自跑过 check，退出码 0）：
+     for x in ["a", "b", "c"] { ... }      → 运行时依次打印 a b c
+     for i in 0..3 { ... }                 → 运行时依次打印 0 1 2（上界不含）
+     try { } catch e { } finally { }       → 编译通过
+     export myFunc / export myVar          → 编译通过
+     fs.readFile / strings.length / arrays.push / math.sqrt / json.parse → 编译通过
+   spec/SYNTAX.md 的改动：
+     §0 新增「How to read the examples」——三个标记 run / expr / meta 的含义与规则
+     §4.3 For     改为 for-in 两种形态（列表与区间），并说明 1.1 没有 C 风格 for
+     §6 Exception  catch (e) 改为 catch e，并保留被拒形态与真实错误消息
+     §7 Import/Export  拆成「import 骨架（meta）」+「export 可编译程序（run）」
+     §2 / §5.3 / §5.4 / §5.5 / §5.1 / §5.2  按「形状 vs 程序」重新标记或改写示例
+     全文 22 个 tll 块：run=5、expr=11、meta=6（meta 只剩运算符表、两块占位骨架
+     与两种被拒写法；成员访问、赋值这两块也已改成真能编译的片段）
+
+
+3. 新门禁 scripts\verify-spec-examples.ps1（并把 ci.yml 挂上这一台）。
+   它守四件事：
+     (1) 每个　```tll 块必须带标记（run/expr/meta），没有标记即红；
+     (2) run 块必须当整程序编译通过；
+     (3) expr 块必须套进 fn main 后编译通过；
+     (4) 负向对照：C 风格 for 与 catch (e) 今天必须仍被拒绝，且消息要对得上
+         （'expected loop variable' / "expected '{'"）。
+   为什么要四件事一起：只做「能编译就过」的话，把漂移示例悄悄标成 meta 就能全绿；
+   负向对照把「这段是 meta」钉在实现上——哪天编译器开始接受它们，门禁先红。
+
+   改文档前的红（证明它能红）：
+     19 个块逐个 FAIL no marker；负向对照两条已 PASS；总体 EXIT=1
+   改文档后的绿：
+     every block carries a marker (22 blocks: expr=11, meta=6, run=5)
+     5 个 run 块逐个编译通过；11 个 expr 块逐个编译通过；meta 6 块非空
+     for-c-style: rejected for the documented reason ('expected loop variable')
+     catch-parenthesised: rejected for the documented reason ("expected '{'")
+     SPEC EXAMPLES OK    EXIT=0
+
+
+4. 同片实测到的真缺陷（新登记 CORE-017，本片不修）
+   背景：改 §6 时文档写着「finally always executes, even on return or throw」，
+   顺手用运行验证这句话，掉出一个静默错值。
+
+   最小复现（ret-if-try.tll）：
+     fn a(n: int) -> int { if (n > 0) { return 1 } return 0 }
+     fn b(n: int) -> int { try { if (n > 0) { return 1 } return 0 } finally { io.println("fin-b") } }
+     fn c(n: int) -> int { try { if (n > 0) { return 1 } return 0 } catch e { return -1 } }
+     fn main() -> void {
+         io.println("a1=[" + convert.toString(a(1)) + "] a0=[" + convert.toString(a(0)) + "]")
+         io.println("b1=[" + convert.toString(b(1)) + "] b0=[" + convert.toString(b(0)) + "]")
+         io.println("c1=[" + convert.toString(c(1)) + "] c0=[" + convert.toString(c(0)) + "]")
+     }
+   实跑输出：
+     a1=[1] a0=[0]
+     fin-b
+     fin-b
+     b1=[] b0=[0]
+     c1=[1] c0=[0]
+
+   读法：
+     a / c 都对（没有 finally 时，try 内 if 里的 return 值正常）；
+     b(1) 返回 null（b1=[] 空串即 null），b(0) 返回 0 正确；
+     fin-b 出现两次 → finally 确实执行了，是返回值被吃掉。
+   再补一刀确认「不是 finally 本身的问题」：
+     fn g() -> int { try { return 5 } finally { io.println("fin") } }   → g() 得 5（正确）
+   故缺陷条件是：return 位于 try 内的**嵌套块**，且该 try 带 finally。
+   编译器零诊断、退出码 0 —— 静默错值，比崩溃更难发现。
+
+   处理：登记 CORE-017（docs/ledger/LANGUAGE-LEDGER.md §3 + language_ledger.csv，E0）；
+         spec/SYNTAX.md §6 按实测加注：规范那句是应然，实现目前是错的，指向 CORE-017。
+         本片**不修**：修的是 codegen 里 try/finally 的返回收尾，属独立切片。
+
+
+5. 台账联动
+   build-gaps.ps1  → total 94 / open 15 / unique 6（P0 10 / unique 5）
+   verify-gaps.ps1 → 7 组断言全 PASS；真缺口 6 条，CORE-017 以 P0/language 出现
+   verify-ledger.ps1 → ledger rows: md=50 csv=50（E0 15 / E1 35）LEDGER GATE PASSED
+   说明：CORE-012/013/014/015/017 只写进语言台账 md+csv，不手写进 docs/gaps/manual.csv
+        （build-gaps 会把语言台账的 E0 行自动生成为缺口条目，手写会造成同 id 重复）。
+
+
+6. 本片没做的事（避免把「没做」读成「做了」）
+   - 没动编译器任何代码：本片只改规范文档、加一个门禁脚本、挂进 ci.yml。
+   - 没修 CORE-017，只登记并取证。
+   - 只覆盖 spec/SYNTAX.md 一份文档的代码块；spec/LANGUAGE.md、OPCODES.json、
+     BUILTINS.json 的「声明即被测」还没做（CORE-012 的下一片）。
+   - meta 标记仍是人工判断，门禁只保证「标了 meta 的块不会被当成可跑示例」。
+
+
+复跑命令
+--------
+  cd F:\TLLOS-AI-study
+  $env:PATH="F:\TLLOS-AI-study\toolchain\mingw64\bin;C:\Windows\System32;C:\Windows"
+  pwsh -NoProfile -File scripts\verify-spec-examples.ps1
+  pwsh -NoProfile -File scripts\verify-ledger.ps1
+  pwsh -NoProfile -File scripts\build-gaps.ps1 ; pwsh -NoProfile -File scripts\verify-gaps.ps1
