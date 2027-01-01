@@ -1,0 +1,14 @@
+// Positive fixture (over-rejection guard for CORE-010): a member call whose receiver
+// *is* bound is a legal indirect call on a Function value held in a map, and must
+// keep compiling and running. The new rejection only fires when the receiver binds
+// to nothing, so `box.f(...)` has to stay on the old path: read the property, call
+// the value. Expected output: via-var=5 and via-member=5.
+
+fn add(a: int, b: int) -> int { return a + b }
+
+fn main() -> void {
+    let box: map = { f: add }
+    let g = box.f
+    io.println("via-var=" + convert.toString(g(2, 3)))
+    io.println("via-member=" + convert.toString(box.f(2, 3)))
+}

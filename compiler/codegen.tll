@@ -2285,6 +2285,27 @@ fn cg_compileCall(expr: map) -> int {
         }
     }
 
+    // Member call that resolved to nothing. Reaching this point means the callee is
+    // `something.name(...)` and it was neither a builtin (that branch returned) nor
+    // an enum constructor (that branch returned). `strings.noSuchFn(x)` used to fall
+    // through to the indirect call below, which reads `mod.fn` off an unbound name
+    // and then executes "call null": the program printed nothing and exited 0, so a
+    // typo in a stdlib name looked like a working program returning empty. Same
+    // defect class as an unresolved function name, so it goes through the same gate
+    // and the same message shape (the name just happens to be dotted).
+    // If the receiver *is* bound (local, global, upvalue) the call is a legitimate
+    // indirect call on a Function value held in a map, and it stays as it was.
+    if callee["kind"] == "Member" && callee.object["kind"] == "Ident" {
+        let memberObj = callee.object["name"]
+        let memberBound = false
+        if cg_varMapGet(memberObj) != null { memberBound = true }
+        if memberBound == false && cg_globalMapGet(memberObj) != null { memberBound = true }
+        if memberBound == false && cg_listContains(cg_upvalueMap, memberObj) { memberBound = true }
+        if memberBound == false {
+            cg_recordUnresolvedCall(memberObj + "." + callee["property"], expr)
+        }
+    }
+
     // Push args for user function / indirect calls
     let i = 0
     while i < arrays.length(args) {

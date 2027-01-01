@@ -64,6 +64,10 @@ jobs:
         shell: cmd
         run: scripts\compile-tests.bat
 
+      - name: Compile diagnostics (refusals must have a position, passes must still pass)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-compile-diagnostics.ps1
+
       - name: Builtin spec conformance (spec <-> compiler <-> host)
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-builtin-spec-conformance.ps1

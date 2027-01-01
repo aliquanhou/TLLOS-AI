@@ -1,0 +1,8 @@
+// Negative fixture (CORE-010): the receiver is not a module at all. Same silent-null
+// path as unknown-builtin-fn, one step earlier: nothing in scope is called
+// `nosuchmod`, so `nosuchmod.nosuchfn(...)` cannot resolve to anything.
+
+fn main() -> void {
+    let v = nosuchmod.nosuchfn(2)
+    io.println("SHOULD_NOT_RUN " + convert.toString(v))
+}

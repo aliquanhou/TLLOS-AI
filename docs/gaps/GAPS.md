@@ -1,20 +1,20 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `bb41b8f`。
+> 源提交 `6435c02`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 87 |
-| 未关闭 | 17 |
-| 未关闭·去重后 | 12 |
+| 未关闭 | 16 |
+| 未关闭·去重后 | 11 |
 | P0（挡住对外可用） | 5 |
 | P0·去重后 | 0 |
-| P1（能跑但不够生产） | 10 |
+| P1（能跑但不够生产） | 9 |
 | P2（体验与生态） | 2 |
-| 已关闭（E1） | 70 |
+| 已关闭（E1） | 71 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
@@ -30,12 +30,11 @@
 | HTTP-020 | language | 响应压缩（gzip/deflate） ≈ WEB-025 | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） | ledger:language |
 | HTTP-022 | language | 动态响应体上限 256 MiB ≈ WEB-018 | 动态生成 >256 MiB 直接 500，且大响应全量在内存 | 动态响应改分块写（依赖 HTTP-007 chunked） | ledger:language |
 
-## P1 · 能跑但不够生产 (10)
+## P1 · 能跑但不够生产 (9)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
 | AI-001 | ai | MCP server（tll_compile / tll_run / tll_check / spec_lookup） | 外部 MCP 客户端装上后可编译并运行一段 TLL，全程无人工干预 | 实现 tools/mcp 并在一个客户端里跑通 | manual |
-| CORE-010 | language | 未知内建名静默求值为 null | 未知的 namespace.function 必须在编译期报错，或在运行期抛可捕获错误，绝不允许求值为 null | 在 cg_getBuiltinIndex 返回 -1 时给出编译错误并加反向用例 | manual |
 | DATA-001 | language | `stdlib/db.tll` SQL 访问 | **不是参数绑定**，注入面靠转义 | 绑定参数 + sqlite 套件 | ledger:language |
 | DATA-002 | language | 事务 | — | 依赖 DATA-001 | ledger:language |
 | DATA-003 | language | 模板引擎（HTML 插值/布局/默认转义） | 对标 PHP 的核心优势（模板即页面）缺失；手拼 HTML 即 XSS 风险面 | `stdlib/view.tll`：`{{name}}` 插值默认转义 + 布局继承 + 局部视图 | ledger:language |
@@ -52,7 +51,7 @@
 | AI-002 | ai | 规范的概念级锚点（每个 opcode / builtin 一个稳定 URL） | /spec/1.1.0/opcodes#OP_CALL 可直接定位且内容与 JSON 一致 | 在导出器里按条目拆锚点 | manual |
 | TOOL-004 | toolchain | 断点 / 单步 / 栈回溯 | 能在一个 .tll 上断点，异常时打印完整 TLL 栈帧 | 设计最小 CLI 调试器或 DAP | manual |
 
-## 已关闭 · E1（有可失败的门禁） (70)
+## 已关闭 · E1（有可失败的门禁） (71)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -65,6 +64,7 @@
 | CORE-007 | language | 错误路径唯一退出通道（不再从 C 层 `exit()`，错误前输出不丢） | `TLL_NO_EXIT_ON_UNCAUGHT` 保留为兼容位但不再改变退出通道；`TLL_TRACE_EXIT=1` 时退出打 phase+code 到 stderr | 崩溃取证补 minidump（目前只有异常码与地址一行） | ledger:language |
 | CORE-008 | language | 三平台构建源清单一致（`http_server.c` 与 POSIX `pthread.h` 已补齐，Linux 可编译） | `http_server.c` 此前只进 `build.bat`、`vm.c` 帧池锁在 POSIX 侧缺 `pthread.h`，故 templates/linux-x64 在 … | POSIX 真编译由 templates 作业每轮证明；清单再变时该门禁先红 | ledger:language |
 | CORE-009 | language | 调用深度上限：栈溢出报可捕获错误而非静默错误值 | 无 | 按需把上限做成 VM 选项 | ledger:language |
+| CORE-010 | language | 未知内建名静默求值为 null | 未知的 namespace.function 必须在编译期报错，或在运行期抛可捕获错误，绝不允许求值为 null | 残余不在本条：ADT 未知变体（`Result.Bogus()`）仍会构造出 tag 不存在的映射；`map.keys` 这类"规范未登记 + 宿主无 dispatch"的名字现在只被编译期拒绝，功能本身仍未实现 | manual |
 | HTTP-001 | language | 请求行严格解析（限定方法 token、版本、单空格） | — | — | ledger:language |
 | HTTP-002 | language | 请求头上限 64 KiB → 431；请求体上限 1 MiB → 413 | 常量硬编码在 C | 常量进配置 | ledger:language |
 | HTTP-003 | language | 请求目标上限 8 KiB，超出 → **414 URI Too Long** | 上限 8 KiB 是本次自定值，未与用户确认 | 若需更大，改 `HTTP_MAX_TARGET_BYTES` 一处 | ledger:language |

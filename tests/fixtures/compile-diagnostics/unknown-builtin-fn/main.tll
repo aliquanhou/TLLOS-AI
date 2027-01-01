@@ -1,0 +1,11 @@
+// Negative fixture (CORE-010): a module that really is a builtin, a function that
+// is not. `strings` resolves, `strings.noSuchFn` does not, and codegen used to let
+// that fall through to the indirect-call path: `strings.noSuchFn` read as a property
+// of an unbound name, then "call null", then the program printed nothing and exited
+// 0. A typo in a stdlib name therefore looked like a working program that returned
+// empty. Now the linker refuses it, with a position, before any bytecode is written.
+
+fn main() -> void {
+    let s = strings.noSuchFn("tllos")
+    io.println("SHOULD_NOT_RUN " + convert.toString(s))
+}
