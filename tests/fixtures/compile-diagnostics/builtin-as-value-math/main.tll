@@ -1,0 +1,8 @@
+// Negative fixture (CORE-011), second module: the refusal must not be an `io`
+// special case. `math.abs` is the same shape - a registered builtin read as a
+// value - and has to be refused the same way, at its own line:col.
+
+fn main() -> void {
+    let g = math.abs
+    io.println("SHOULD_NOT_RUN " + convert.toString(g(-1)))
+}

@@ -40,6 +40,10 @@ $cases = @(
     @{ name = 'nested-argument';    kind = 'fail'; symbol = 'nope';                line = 7; col = 37 }
     @{ name = 'unknown-builtin-fn'; kind = 'fail'; symbol = 'strings.noSuchFn';    line = 9; col = 29 }
     @{ name = 'unknown-module';     kind = 'fail'; symbol = 'nosuchmod.nosuchfn';  line = 6; col = 31 }
+    # CORE-011: 内置当值取用。两类消息不同（"不存在" vs "存在但不是值"），所以分开列。
+    # 位置是 Member 节点的点号（parser 用 DOT token 建节点），不是行首。
+    @{ name = 'builtin-as-value';      kind = 'failValue'; symbol = 'io.println';   line = 10; col = 15 }
+    @{ name = 'builtin-as-value-math'; kind = 'failValue'; symbol = 'math.abs';     line = 6;  col = 17 }
     @{ name = 'builtin-call';       kind = 'pass'; expect = @('TLLOS!', '42') }
     @{ name = 'indirect-call';      kind = 'pass'; expect = @('5') }
     @{ name = 'member-call-on-value'; kind = 'pass'; expect = @('via-var=5', 'via-member=5') }
@@ -77,6 +81,29 @@ try {
             }
             if ($all -notlike '*unresolved function call(s)*') {
                 Bad "$($c.name): rejected, but without the linker summary line"
+                continue
+            }
+            if (Test-Path -LiteralPath $bc) {
+                Bad "$($c.name): rejected yet still wrote $([System.IO.Path]::GetFileName($bc))"
+                continue
+            }
+            Ok "$($c.name): rejected at $($c.line):$($c.col) as '$($c.symbol)', no bytecode written"
+        }
+        elseif ($c.kind -eq 'failValue') {
+            # CORE-011：名字是对的、位置是对的，错在"拿它当值"。消息必须说这件事，
+            # 不能退化成 "unknown function"，否则作者会去查一个根本不存在的拼写问题。
+            if ($code -eq 0) { Bad "$($c.name): compiled successfully but must be rejected" ; continue }
+            $want = "error: $src`:$($c.line):$($c.col): builtin '$($c.symbol)' is not a first-class value; call it instead"
+            if ($all -notlike "*$want*") {
+                Bad "$($c.name): expected diagnostic line not found`n          want: $want"
+                continue
+            }
+            if ($all -notlike '*builtin(s) used as a value*') {
+                Bad "$($c.name): rejected, but without the linker summary line"
+                continue
+            }
+            if ($all -like '*unknown function*') {
+                Bad "$($c.name): message degenerated into 'unknown function' - the name exists, it is just not a value"
                 continue
             }
             if (Test-Path -LiteralPath $bc) {

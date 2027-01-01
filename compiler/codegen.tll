@@ -114,6 +114,15 @@ let cg_allFnPositions: list = []   // positions per function index (parallel to 
 // and turned into hard compile errors by the linker.
 let cg_unresolved: list = []
 
+// CORE-011: a builtin read as a *value* (`let f = io.println`) rather than called.
+// It used to compile to "read println off an unbound ident", i.e. OP_MEMBER_GET on
+// null, which evaluates to null and prints as an empty string - the same silent-null
+// defect class CORE-010 closed, just reached from the other side. A builtin is not a
+// first-class value in TLL, so this is decidable at compile time and must be a
+// refusal rather than a null. Kept in its own list so the message can say the truth
+// ("it exists, but it is not a value") instead of "unknown function".
+let cg_builtinValue: list = []
+
 // Native maps (map field access is reliable after undefined->null fix)
 let cg_fnMap: map = json.parse("{}")
 let cg_fnDeclMap: map = json.parse("{}")
@@ -518,6 +527,21 @@ export fn unresolvedCount() -> int { return arrays.length(cg_unresolved) }
 
 export fn unresolvedList() -> list { return cg_unresolved }
 
+// CORE-011 diagnostics. Shape fixed for the gate:
+//   <file>:<line>:<col>: builtin 'io.println' is not a first-class value; call it instead
+fn cg_recordBuiltinAsValue(name: string, node: map) -> void {
+    let line = 0
+    if node.line != null { line = convert.toInt(node.line) }
+    let col = 0
+    if node.column != null { col = convert.toInt(node.column) }
+    arrays.push(cg_builtinValue, cg_curSrc + ":" + convert.toString(line) + ":" + convert.toString(col) + ": builtin '" + name + "' is not a first-class value; call it instead")
+}
+
+export fn builtinValueCount() -> int { return arrays.length(cg_builtinValue) }
+
+export fn builtinValueList() -> list { return cg_builtinValue }
+
+
 // ============ Main entry ============
 // 2026-12-29: 判断某个顶层函数是不是"用户自己写的 main"。
 // 注意 linker 在 codegen 之前就把源码里的 main 改名成 __mod_<N>__main，
@@ -562,6 +586,7 @@ export fn compile(program: map) -> map {
     cg_globalMap = json.parse("{}")
     cg_anonCounter = 0
     cg_unresolved = []
+    cg_builtinValue = []
 
     let stmts = program.statements
 
@@ -1623,6 +1648,27 @@ fn cg_compileExpression(expr: map) -> int {
             let reg = cg_allocReg()
             cg_emit(OP_CALL, [reg, fnReg + 100000, 0])
             return reg
+        }
+        // CORE-011: a builtin used as a value instead of being called.
+        // `let f = io.println` (and `let g = math.abs`) used to fall through to the
+        // generic member read below: the receiver `io` is an unbound ident, so it
+        // compiled to OP_MEMBER_GET on null and evaluated to null - printing as an
+        // empty string and exiting 0. The call form never reaches here (cg_compileCall
+        // resolves builtins before this), and `box.f()` stays legal because `box` is
+        // bound: that read is a real map member. So: unbound receiver + name pair that
+        // is a registered builtin = the author meant to call it.
+        if expr.object["kind"] == "Ident" {
+            let bvObj = expr.object["name"]
+            let bvBound = false
+            if cg_varMapGet(bvObj) != null { bvBound = true }
+            if bvBound == false && cg_globalMapGet(bvObj) != null { bvBound = true }
+            if bvBound == false && cg_listContains(cg_upvalueMap, bvObj) { bvBound = true }
+            if bvBound == false && cg_getBuiltinIndex(bvObj, expr.property) >= 0 {
+                cg_recordBuiltinAsValue(bvObj + "." + expr.property, expr)
+                let bvReg = cg_allocReg()
+                cg_emit(OP_LOAD_CONST, [bvReg, cg_addConstant(null)])
+                return bvReg
+            }
         }
         let objReg = cg_compileExpression(expr.object)
         let propStr = expr.property

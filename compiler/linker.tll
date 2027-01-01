@@ -4,7 +4,7 @@
 from "./lexer" import tokenize
 from "./parser" import parseTokens
 from "./typechecker" import check, checkUnproven, unprovenSites
-from "./codegen" import compile, unresolvedCount, unresolvedList
+from "./codegen" import compile, unresolvedCount, unresolvedList, builtinValueCount, builtinValueList
 
 // ============ Path Resolution ============
 
@@ -1255,6 +1255,24 @@ export fn linkAndCompile(entryFile: string) -> map {
         let errMap = json.parse("{}")
         errMap["hasError"] = true
         errMap["error"] = convert.toString(arrays.length(unresolved)) + " unresolved function call(s); the first is: " + convert.toString(arrays.get(unresolved, 0))
+        return errMap
+    }
+
+    // Phase 4.6 (CORE-011): a builtin read as a value is a hard error.
+    // `let f = io.println` compiled to a member read on an unbound receiver, i.e. null -
+    // so f was null, f("x") was "call null", and the program exited 0 having done
+    // nothing. A builtin is not a first-class value in TLL; saying so here is the only
+    // place that can see the whole module and stop the build.
+    if builtinValueCount() > 0 {
+        let bvs = builtinValueList()
+        let bi = 0
+        while bi < arrays.length(bvs) {
+            io.eprintln("error: " + convert.toString(arrays.get(bvs, bi)))
+            bi = bi + 1
+        }
+        let errMap = json.parse("{}")
+        errMap["hasError"] = true
+        errMap["error"] = convert.toString(arrays.length(bvs)) + " builtin(s) used as a value; the first is: " + convert.toString(arrays.get(bvs, 0))
         return errMap
     }
 

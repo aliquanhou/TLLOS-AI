@@ -1,0 +1,12 @@
+// Negative fixture (CORE-011): a builtin read as a *value* instead of being called.
+// `let f = io.println` is not "bind the function", because a builtin is not a
+// first-class value in TLL: the receiver `io` binds to nothing, so this used to
+// compile to a member read on null. f was null, f("x") was "call null", and the
+// program exited 0 having printed nothing - the same silent-null defect CORE-010
+// closed for unknown names. Now the linker refuses it with a file:line:col and a
+// message that says what is actually wrong (it exists, it is just not a value).
+
+fn main() -> void {
+    let f = io.println
+    f("SHOULD_NOT_RUN")
+}

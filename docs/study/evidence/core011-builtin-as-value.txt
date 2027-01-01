@@ -1,0 +1,89 @@
+CORE-011 关闭取证：内建函数当值取用，编译期拒绝
+===================================================
+日期：2027-01-02   分支：fix/host-single-exit-channel   前置：ext001-catchable.txt（同批发现）
+
+1. 问题（怎么发现的）
+----------------------
+做 EXT-001 方案 C 时，我加了一个 fixture 想验"把内置存进变量再调"（let f = agent.run;
+f("x")），结果它根本没进新守卫，输出 "no error"。再查发现不是 agent.* 的事：
+  let f = io.println   →  f 是 null（convert.toString 打空，退出 0）
+  let g = math.abs     →  同样是 null
+也就是说，TLL 里"把内建读成一个值"这条路，编译得通、跑起来不报错、值是 null。
+这与 CORE-010 关掉的"未知名字静默求值为 null"是同一个缺陷类，只是从另一边进来：
+CORE-010 管"名字不存在"，这里管"名字存在、但不是一个值"。
+
+因果链：parser 把 `a.b` 建成 Member 节点；codegen 对未绑定的接收者走通用成员读，
+即 OP_MEMBER_GET on null → null；再把 null 存进变量、当函数调，就是 vm 里的 "call null"，
+返回 null。全程没有任何一处说"你写错了"。
+
+2. 判据（本次按台账原样）
+--------------------------
+"把内建函数当值存进变量后调用，必须在编译期拒绝，或得到可调用的函数值；绝不允许求值为 null。"
+本轮选前者：拒绝。理由——支持"内建一等公民"要动调用约定（函数值要能携带 builtin index、
+要能跨 map/数组传递、要能和闭包同一套语义），是设计题；而拒绝是判定题，零使用方，可回退。
+
+3. 实现（两处，都在编译器里）
+------------------------------
+compiler/codegen.tll
+- 新增 cg_builtinValue 列表（与 cg_unresolved 分开，消息可以不同）；
+- 新增 cg_recordBuiltinAsValue() 与 builtinValueCount() / builtinValueList() 导出；
+- 在 cg_compileExpression 的 "Member" 分支里、process.argv / process.env 两个特例之后，
+  加一段守卫：接收者是 Ident、且在 局部/全局/upvalue 三张表里都查不到、且
+  cg_getBuiltinIndex(接收者, 属性) >= 0 时，记录诊断并返回 null 常量。
+  位置取 Member 节点自身（parser 用 DOT token 建节点），所以报的是点号那一列。
+
+compiler/linker.tll
+- Phase 4.6：builtinValueCount() > 0 就把每条诊断 eprintln 出去并返回 hasError，
+  总结行 "N builtin(s) used as a value; the first is: …"。
+
+为什么消息与 CORE-010 不同：
+  CORE-010：unknown function 'strings.noSuchFn'        （名字不存在）
+  CORE-011：builtin 'io.println' is not a first-class value; call it instead
+                                        （名字存在，错在拿它当值）
+混用会让作者去查一个根本不存在的拼写问题，所以门禁里专门有一条断言：这条诊断
+不得退化成 "unknown function"。
+
+4. 实测
+--------
+负例（必须拒、且不留字节码）：
+  tests/fixtures/compile-diagnostics/builtin-as-value
+    error: …/main.tll:10:15: builtin 'io.println' is not a first-class value; call it instead
+  tests/fixtures/compile-diagnostics/builtin-as-value-math
+    error: …/main.tll:6:17: builtin 'math.abs' is not a first-class value; call it instead
+  两个都用 exit 1，未写 .tllbc。第二个专门证明不是 io 特例。
+
+正例（必须照旧）：
+  builtin-call（io.println("TLLOS!")）        → TLLOS! / 42
+  indirect-call（经变量间接调用用户函数）      → 5
+  member-call-on-value（box.f 映射里存函数值）  → via-var=5 / via-member=5
+第三条是关键的反过度拒绝用例：接收者 box 是绑定变量，读成员是合法的 map 读取，
+必须继续放行。守卫只在"接收者查不到 + 名字是已登记内建"时开火。
+
+全仓影响面：grep 所有 .tll 里"= <模块>.<名字>"的形状，命中 19 处，全部是
+process.argv / process.env（走前面那两个特例分支），没有一处是把内建读成值。
+stdlib/、templates/、tests/、examples/、tools/ 全部编译通过，run-tests 56/56、
+断言 95/95、examples 5/5、集成套件 PASSED。
+
+5. 门禁
+--------
+scripts/verify-compile-diagnostics.ps1 从 7 个夹具扩到 9 个，新增 kind='failValue'：
+- 期望行必须精确匹配（file:line:col + 引号里的名字）；
+- 必须有链接期总结行 "builtin(s) used as a value"；
+- 不得出现 "unknown function"（防止消息退化）；
+- 不得留下 .tllbc。
+夹具目录与期望表双向一一对应（新增夹具不写期望直接红）。
+
+6. 没做的事（如实记）
+----------------------
+- 没有支持"内建一等公民"。将来若真要把 io.println 当回调传，需要单独设计函数值携带
+  builtin index 的语义，届时本章那条守卫改为"生成可调用的函数值"。
+- 只处理"接收者是未绑定 Ident"这一种形状。`obj.io` 这类绑定对象上的成员读不受影响
+  （那是 map 读取，本来就不该拦）。
+- 22 个 deferred 内置（EXT-001）在运行期抛错的那条路与本条互不影响：现在
+  let f = agent.run 在编译期就被拒，根本走不到运行期。
+
+7. 复现
+--------
+  scripts\bootstrap-tllc.bat                      （重新自举编译器）
+  pwsh -NoProfile -File scripts\verify-compile-diagnostics.ps1
+  （手工：tllvm.exe tools\TLLC\tllc.tllbc compile tests\fixtures\compile-diagnostics\builtin-as-value\main.tll -o <out>）

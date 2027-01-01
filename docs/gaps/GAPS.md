@@ -1,20 +1,20 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `10520b6`。
+> 源提交 `e8986b6`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
 | 登记总数 | 88 |
-| 未关闭 | 11 |
-| 未关闭·去重后 | 2 |
+| 未关闭 | 10 |
+| 未关闭·去重后 | 1 |
 | P0（挡住对外可用） | 5 |
 | P0·去重后 | 0 |
 | P1（能跑但不够生产） | 5 |
-| P2（体验与生态） | 1 |
-| 已关闭（E1） | 77 |
+| P2（体验与生态） | 0 |
+| 已关闭（E1） | 78 |
 
 严重度规则（公开，可复核）：E1 = 关闭；E0 且属编译器核心（3.x）或 HTTP 宿主（5.x）= P0；其余 E0 = P1；无证据的体验项 = P2。
 
@@ -40,13 +40,7 @@
 | EXT-001 | language | `agent.*`（98–111）/ `workflow.*`（112–119）内置 | 22 个名字仍只在 spec 登记、宿主无实现（C 只把静默 null 换成可捕获错误，没有实现任何能力）；builtin.c 旧静默分支保留为不可达兜底 | A 实现 / B 从 spec 撤下 两条待业主拍板；C 可随时回退（只动 vm.c 一处） | ledger:language |
 | EXT-002 | language | 官方 Web 站模板（session/auth/upload/CRUD-UI） ≈ WEB-023 | "开箱即用"叙事没有物证；首个 Web 应用仍要从 `app-http` 手改 | 依赖 HTTP-015/016/017 后再出 `app-web` | ledger:language |
 
-## P2 · 体验与生态 (1)
-
-| id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
-|---|---|---|---|---|---|
-| CORE-011 | language | 内建函数当值取用静默得到 null | 把内建函数当值存进变量后调用必须在编译期拒绝、或得到可调用的函数值 绝不允许求值为 null | 定要不要支持内建一等公民 不支持就编译期报错 支持就走函数值 | manual |
-
-## 已关闭 · E1（有可失败的门禁） (77)
+## 已关闭 · E1（有可失败的门禁） (78)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -62,6 +56,7 @@
 | CORE-008 | language | 三平台构建源清单一致（`http_server.c` 与 POSIX `pthread.h` 已补齐，Linux 可编译） | `http_server.c` 此前只进 `build.bat`、`vm.c` 帧池锁在 POSIX 侧缺 `pthread.h`，故 templates/linux-x64 在 … | POSIX 真编译由 templates 作业每轮证明；清单再变时该门禁先红 | ledger:language |
 | CORE-009 | language | 调用深度上限：栈溢出报可捕获错误而非静默错误值 | 无 | 按需把上限做成 VM 选项 | ledger:language |
 | CORE-010 | language | 未知内建名静默求值为 null | 未知的 namespace.function 必须在编译期报错，或在运行期抛可捕获错误，绝不允许求值为 null | 残余不在本条：ADT 未知变体（`Result.Bogus()`）仍会构造出 tag 不存在的映射；`map.keys` 这类"规范未登记 + 宿主无 dispatch"的名字现在只被编译期拒绝，功能本身仍未实现 | manual |
+| CORE-011 | language | 内建函数当值取用静默得到 null | 把内建函数当值存进变量后调用必须在编译期拒绝或得到可调用的函数值 绝不允许求值为 null | 判据已满足；将来若要支持内建一等公民（当回调传）需另行设计函数值携带 builtin index | manual |
 | HTTP-001 | language | 请求行严格解析（限定方法 token、版本、单空格） | — | — | ledger:language |
 | HTTP-002 | language | 请求头上限 64 KiB → 431；请求体上限 1 MiB → 413 | 常量硬编码在 C | 常量进配置 | ledger:language |
 | HTTP-003 | language | 请求目标上限 8 KiB，超出 → **414 URI Too Long** | 上限 8 KiB 是本次自定值，未与用户确认 | 若需更大，改 `HTTP_MAX_TARGET_BYTES` 一处 | ledger:language |
