@@ -92,10 +92,15 @@ let cg_currentLocalCount = 0
 let cg_upvalueMap: list = []
 let cg_parentUpvalueMap: list = null
 let cg_closureEnvSize = 0
-// Try-finally context: when >= 0, returns inside try body jump to this label
-let cg_tryFinallyLabel = -1
-let cg_pendingReturnReg = -1
-let cg_tryFinallyPatches: list = []  // JMP instructions to patch to finally position
+// CORE-017: 带 finally 的 try 会把自己的 finally 块压到这里（最内层在末尾）。
+// 旧做法是「return 先跳到一个 finally 位置、编译期再记一个待返回寄存器」，它只能记住
+// 最后一个 return 的寄存器、也不区分运行路径，实测三种破坏：
+//   1) 同一 try 里两个 return → 取到没被执行那个 return 的寄存器（b(1) 变 null）
+//   2) 不 return 的分支 → finally 后照样无条件 RET，函数后面的代码被跳过
+//   3) 嵌套 try/finally → 内层 return 直接 RET，外层 finally 一次都不跑
+// 现在改成「把外层 finally 就地逐个展开、再 RET」，值先落临时变量防被 finally 的寄存器覆盖。
+let cg_finallyStack: list = []
+let cg_finallySeq = 0
 
 // ============ Source map state (v2) ============
 // Source map entries are [pc, sourceIndex, line, column] and are recorded only
@@ -865,6 +870,9 @@ fn cg_compileFunction(fnDecl: map) -> void {
     }
     cg_currentFn = arrays.get(cg_functions, fnIdx)
     cg_regCount = 0
+    // CORE-017: 每个函数体从空的 finally 栈开始（外层 try 的 finally 不能渗进内层函数）
+    let savedFinallyStack = cg_finallyStack
+    cg_finallyStack = []
     cg_varMap = json.parse("{}")
     cg_labelCounter = 0
     cg_instructions = []
@@ -989,6 +997,8 @@ fn cg_compileFunction(fnDecl: map) -> void {
     cg_upvalueMap = savedUpvalueMap
     cg_parentUpvalueMap = savedParentUpvalueMap
     cg_closureEnvSize = savedClosureEnvSize
+    // CORE-017: 函数自己的 finally 栈不外借给调用者
+    cg_finallyStack = savedFinallyStack
 }
 
 fn cg_compileBlock(block: map) -> void {
@@ -1169,35 +1179,51 @@ fn cg_compileStatement(stmt: map) -> void {
     }
 
     if kind == "Return" {
+        // 没有 finally 要展开：直接返回（try/catch 内的 return 也走这里，handler 栈随帧回收）
+        if arrays.length(cg_finallyStack) == 0 {
+            if stmt.value != null {
+                let reg = cg_compileExpression(stmt.value)
+                cg_setPos(stmt)
+                cg_emit(OP_RET, [reg])
+            } else {
+                let nullReg = cg_allocReg()
+                cg_emit(OP_LOAD_CONST, [nullReg, cg_addConstant(null)])
+                cg_emit(OP_RET, [nullReg])
+            }
+            return
+        }
+        // 值先落临时变量：展开的 finally 体可能复用同一批寄存器
+        let tmpName = "__cg_ret_" + convert.toString(cg_finallySeq)
+        cg_finallySeq = cg_finallySeq + 1
+        let tmpVar = cg_getOrCreateVar(tmpName)
         if stmt.value != null {
             let reg = cg_compileExpression(stmt.value)
             cg_setPos(stmt)
-            if cg_tryFinallyLabel == -2 {
-                cg_pendingReturnReg = reg
-                let jmpIdx = arrays.length(cg_instructions)
-                cg_emit(OP_JMP, [-1])
-                arrays.push(cg_tryFinallyPatches, jmpIdx)
-            } else if cg_tryFinallyLabel >= 0 {
-                cg_pendingReturnReg = reg
-                cg_emit(OP_JMP, [cg_tryFinallyLabel])
-            } else {
-                cg_emit(OP_RET, [reg])
-            }
+            cg_emit(OP_STORE_VAR, [tmpVar, reg])
         } else {
-            let reg = cg_allocReg()
-            cg_emit(OP_LOAD_CONST, [reg, cg_addConstant(null)])
-            if cg_tryFinallyLabel == -2 {
-                cg_pendingReturnReg = reg
-                let jmpIdx = arrays.length(cg_instructions)
-                cg_emit(OP_JMP, [-1])
-                arrays.push(cg_tryFinallyPatches, jmpIdx)
-            } else if cg_tryFinallyLabel >= 0 {
-                cg_pendingReturnReg = reg
-                cg_emit(OP_JMP, [cg_tryFinallyLabel])
-            } else {
-                cg_emit(OP_RET, [reg])
-            }
+            let nullReg = cg_allocReg()
+            cg_emit(OP_LOAD_CONST, [nullReg, cg_addConstant(null)])
+            cg_emit(OP_STORE_VAR, [tmpVar, nullReg])
         }
+        // 由内向外逐个就地展开 finally，再返回；展开时把栈截到外层前缀，
+        // 这样 finally 体里自己的 return 不会再触发一次展开（return in finally 覆盖返回值）
+        let savedStack = cg_finallyStack
+        let idx = arrays.length(savedStack) - 1
+        while idx >= 0 {
+            let prefix: list = []
+            let k = 0
+            while k < idx {
+                arrays.push(prefix, arrays.get(savedStack, k))
+                k = k + 1
+            }
+            cg_finallyStack = prefix
+            cg_compileBlock(arrays.get(savedStack, idx))
+            idx = idx - 1
+        }
+        cg_finallyStack = savedStack
+        let outReg = cg_allocReg()
+        cg_emit(OP_LOAD_VAR, [outReg, tmpVar])
+        cg_emit(OP_RET, [outReg])
         return
     }
 
@@ -1303,23 +1329,26 @@ fn cg_compileMatch(stmt: map) -> void {
 }
 
 fn cg_compileTry(stmt: map) -> void {
-    // Save old try-finally context
-    let oldTryFinallyLabel = cg_tryFinallyLabel
-    let oldPendingReturnReg = cg_pendingReturnReg
-    let oldPatches = cg_tryFinallyPatches
-    cg_pendingReturnReg = -1
-
+    // CORE-017: 记住进入本 try 之前的 finally 栈，退出时原样恢复
+    let savedStack = cg_finallyStack
     let hasFinally = stmt.finallyBlock != null
     if hasFinally {
-        cg_tryFinallyLabel = -2  // special: use forward reference patches
-        cg_tryFinallyPatches = []
+        // 压入本 try 的 finally：try 体与 catch 体里的 return 会把它们由内向外就地展开
+        let nextStack: list = []
+        let si = 0
+        while si < arrays.length(savedStack) {
+            arrays.push(nextStack, arrays.get(savedStack, si))
+            si = si + 1
+        }
+        arrays.push(nextStack, stmt.finallyBlock)
+        cg_finallyStack = nextStack
     }
 
     // TRY_START with catch label placeholder
     let tryStartIdx = arrays.length(cg_instructions)
     cg_emit(OP_TRY_START, [-1])
 
-    // Compile try body (returns will JMP to finally via forward refs)
+    // Compile try body
     cg_compileBlock(stmt.block)
 
     // TRY_END
@@ -1346,31 +1375,18 @@ fn cg_compileTry(stmt: map) -> void {
     if hasFinally {
         // Patch jump-over-catch to land at finally
         cg_patchJump(jmpOverCatchIdx)
-        // Patch all forward-reference JMPs from returns in try body
-        let finallyPos = arrays.length(cg_instructions)
-        let pi = 0
-        while pi < arrays.length(cg_tryFinallyPatches) {
-            let patchIdx = arrays.get(cg_tryFinallyPatches, pi)
-            let inst = arrays.get(cg_instructions, patchIdx)
-            inst.operands = [finallyPos]
-            pi = pi + 1
-        }
-        // Compile finally body
+        // 正常路径这一段 finally 只编一次；expand 前先出栈，
+        // 这样 finally 体里自己的 return 不会又把 finally 展开一遍
+        cg_finallyStack = savedStack
         cg_compileBlock(stmt.finallyBlock)
         // Mark end of finally: rethrow if exception is pending
         cg_emit(OP_FINALLY_END, [])
-        // If there was a pending return from try body, execute it now
-        if cg_pendingReturnReg >= 0 {
-            cg_emit(OP_RET, [cg_pendingReturnReg])
-        }
     } else {
         cg_patchJump(jmpOverCatchIdx)
     }
 
     // Restore old context
-    cg_tryFinallyLabel = oldTryFinallyLabel
-    cg_pendingReturnReg = oldPendingReturnReg
-    cg_tryFinallyPatches = oldPatches
+    cg_finallyStack = savedStack
 }
 
 fn cg_compileForRange(stmt: map) -> void {

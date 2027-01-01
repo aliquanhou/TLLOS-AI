@@ -295,12 +295,12 @@ fn main() -> void {
 - `finally` always executes, even on return or throw
 - Nested try/catch is supported
 
-Measured on 2027-01-02, `finally` does run on the return path, but there is a defect:
-a `return` from a **nested block** inside a `try` that has a `finally` loses its value
-(the function returns null). `try { return 5 } finally { ... }` at the top level of the
-`try` is correct; `try { if (c) { return 5 } } finally { ... }` is not. The rule above
-stays as written — the implementation is what is wrong. Tracked as CORE-017 in
-`docs/ledger/LANGUAGE-LEDGER.md`, repro in `docs/study/evidence/core012-spec-examples.txt`.
+Measured on 2027-01-02: `finally` runs on the return path, the throw path and the normal path,
+including through nesting. A `return` inside a `try` that has a `finally` runs **every**
+enclosing `finally` (inner first, then outer) before returning, and a `return` inside a
+`finally` body replaces the value being returned. (Before CORE-017 was fixed, a nested-block
+`return` lost its value and skipped the outer `finally`; the acceptance test
+`tests/acceptance/25_try_finally_return.tll` now pins all of it.)
 
 The parenthesis form `catch (e)` is **not** in 1.1 — measured on 2027-01-02:
 

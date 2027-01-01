@@ -1,0 +1,136 @@
+TLL OS — CORE-017 取证：try / finally 与 return 的路径语义
+===========================================================
+日期      : 2027-01-02
+分支      : fix/host-single-exit-channel
+仓库      : F:\TLLOS-AI-study（origin https://github.com/aliquanhou/TLLOS-AI）
+台账条目  : CORE-017（E0 → E1）
+
+本文件只写实测：每一条都能用给出的命令重跑。
+
+
+1. 怎么发现的
+   CORE-012 第一片把 spec/SYNTAX.md 与 parser 对齐时，§6 写着「finally always executes,
+   even on return or throw」。顺手用运行验证这句话，掉出一个静默错值 —— 见
+   docs/study/evidence/core012-spec-examples.txt 第 4 节。
+
+
+2. 关闭前：不是一处坏，是三处坏（同一段机制）
+   探针文件（本机 %TEMP%\core017\scope.tll，内容见下）：
+
+     fn f(n: int) -> int {
+         try {
+             if (n > 0) { return 1 }
+             io.println("body-continues")
+         } finally {
+             io.println("fin")
+         }
+         io.println("after-try")
+         return 99
+     }
+     fn g() -> int {
+         try { try { return 1 } finally { io.println("inner-fin") } }
+         finally { io.println("outer-fin") }
+     }
+     fn main() -> void {
+         io.println("f0=[" + convert.toString(f(0)) + "]")
+         io.println("f1=[" + convert.toString(f(1)) + "]")
+         io.println("g=[" + convert.toString(g()) + "]")
+     }
+
+   关闭前实跑输出：
+     body-continues
+     fin
+     f0=[]
+     fin
+     f1=[1]
+     inner-fin
+     g=[1]
+
+   读法（三处破坏）：
+   (1) 同一 try 里两个 return → 编译期只记「最后一个」return 的寄存器：
+       fn b(n){ try{ if(n>0){ return 1 } return 0 } finally{...} } 的 b(1) 得 null
+       （b0 恰好对，因为 b0 走的就是最后一个 return）。取证 core012 §4：b1=[] b0=[0]。
+   (2) 有 return 的 try 里，**不返回的分支**也在 finally 后无条件 RET：
+       f(0) 打印完 body-continues 与 fin 就返回 null，after-try 与 return 99 被跳过。
+   (3) 嵌套 try/finally → 内层 return 直接 RET，外层 finally 一次都不跑：
+       g() 只打印 inner-fin，outer-fin 缺失。
+
+   三处同一个根因：旧做法是「return 先 JMP 到一个 finally 位置，编译期在一个全局
+   cg_pendingReturnReg 里记下要返回的寄存器，finally 末尾再无条件 RET 它」。
+   编译期记一个寄存器 → 只能表示「一个」return；finally 末尾无条件 RET → 不区分
+   路径；没有「外层 finally 链」→ 嵌套就断。写法完全合法、编译器零诊断、退出码 0。
+
+
+3. 改法（只动 compiler/codegen.tll，不动 VM、不动 C）
+   3.1 全局：删掉 cg_tryFinallyLabel / cg_pendingReturnReg / cg_tryFinallyPatches，
+       换成 cg_finallyStack（list，每层 finally 块，最内层在末尾）+ cg_finallySeq。
+   3.2 cg_compileTry：带 finally 的 try 把自己的 finally 块压进 cg_finallyStack，
+       覆盖 try 体与 catch 体；编「正常路径那份 finally」之前先出栈（这样 finally
+       体里自己的 return 不会再展开一遍）；函数退出时整体恢复进入前的栈。
+   3.3 Return：
+       - 栈为空 → 直接 RET（与旧行为一致，含只有 catch 没有 finally 的 try）。
+       - 栈非空 → 值先 STORE_VAR 到一次性临时变量 __cg_ret_<n>
+         （展开的 finally 体会复用寄存器，值必须先落地），
+         然后由内向外逐层把 finally 块就地展开，最后 LOAD_VAR 回来再 RET。
+         展开时把栈截到「外层前缀」，所以 finally 体里的 return 走「栈为空」分支，
+         天然实现「finally 里的 return 覆盖返回值」。
+   3.4 cg_compileFunction：函数体编译开始时把 cg_finallyStack 清空、结束时恢复，
+       外层 try 的 finally 不会渗进内层函数（`try { let f = fn(){ return 1 } ... }`）。
+   已知代价：多处 return 会让该函数体积按「return 数 × finally 体」增长；
+   寄存器数沿用 cg_allocReg 单调增长，本仓库全部测试实测未超限。
+
+
+4. 关闭后：同一批评测全对
+   scope.tll：
+     body-continues
+     fin
+     after-try
+     f0=[99]
+     fin
+     f1=[1]
+     inner-fin
+     outer-fin
+     g=[1]
+
+   边界用例（%TEMP%\core017\edge.tll）实跑：
+     override=[2]                                   finally 里 return 覆盖返回值
+     fin-catch / catch-fin 各两次 → fromCatch1=[6] fromCatch0=[5]   catch 里 return 也走 finally
+     outer-only-fin → innerNoFinally=[8]            内层只有 try/catch、外层有 finally
+     fin-throw → caught=[boom]                      throw 穿透 finally 后仍被外层捕获
+   （上面 fromCatch/override 的 finally 打印顺序与实际输出逐行一致。）
+
+
+5. 回归测试（进 run-tests，成为门禁）
+   tests/acceptance/25_try_finally_return.tll + .expected.txt
+   覆盖：多 return 的两个分支、非返回分支不提前返回、finally 内 return 覆盖、
+         catch 里 return、嵌套两层 finally、throw 穿透 finally。
+   期望输出 19 行字节比对（CRLF，与既有 .expected.txt 同风格）。
+   实跑：run-tests 57 / 57 通过（原 56 + 本用例），作用域断言 95/95。
+   本用例在关闭前的行为：同一份 .tll 用旧编译器跑，f(0) 那一行会变成 null、
+   after-try 缺失、outer-fin 缺失 —— 与 .expected.txt 不符，即 run-tests 会红。
+
+
+6. 同轮其它门禁（本机全绿）
+   compile-tests 0 失败 / run-tests 57/57 / 集成 20 套 0 失败 /
+   examples 5/5 / compile-diagnostics 13/13 / spec-examples 22 块 /
+   typecheck 7 条 / build-parity / readiness READY / deferred 15/15 / mcp 31/31 /
+   spec-anchors 22/22 / builtin-conformance PASS / debug 29/29 /
+   ledger md=csv / gaps / web-production-ledger / release 14/14。
+
+
+7. 没做的事
+   - 没动 host/c/vm.c：tryStack 是每帧的、帧初始化时归零，RET 从 try 体内直接返回
+     不会把 handler 漏给调用者 —— 这点是改法成立的前提，已按 vm.c 的 push_try/pop_try
+     与 frame 初始化（tryStackSize = 0）核对过。
+   - 没做「函数级返回槽 + 运行期标志 + 单份 finally」的体积优化（见台账已知边界）。
+   - 只覆盖 return；break/continue 跳出 try 里 finally 的行为本轮未测，属下一片候选。
+
+
+复跑命令
+--------
+  cd F:\TLLOS-AI-study
+  $env:PATH="F:\TLLOS-AI-study\toolchain\mingw64\bin;C:\Program Files\Git\cmd;C:\Windows\System32;C:\Windows"
+  cmd /c scripts\bootstrap-tllc.bat
+  cmd /c scripts\compile-tests.bat
+  cmd /c scripts\run-tests.bat
+  pwsh -NoProfile -File scripts\run-integration.ps1
