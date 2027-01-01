@@ -1,0 +1,28 @@
+// tests/debug/frames.tll — 调试器门禁专用用例（TOOL-004）
+//
+// 门禁 scripts/verify-debug.ps1 靠下面两行注释定位行号，不要删：
+//   // @break-loop   —— 循环体，用来验"同一行重复命中"（每轮都该停）
+//   // @throw-line   —— 未捕获的字符串抛出点，用来验栈帧
+//
+// 为什么单独放一份而不是借用 examples：门禁要的是行号稳定、输出固定、
+// 而且必须真的抛出异常，example 是给人看的，不该为了门禁改它的行为。
+
+fn deep(n) {
+    throw "probe-" + convert.toString(n) // @throw-line
+}
+
+fn mid() {
+    return deep(7)
+}
+
+fn main() {
+    let i = 0
+    while i < 2 {
+        i = i + 1 // @break-loop
+    }
+    io.println("loop done " + convert.toString(i))
+    mid()
+    io.println("unreachable")
+}
+
+main()

@@ -74,7 +74,7 @@ REM "make" then fails with missing symbols.
 echo [2/3] Building tllvm.exe (with Shared Runtime Core)...
 cd /d "%HOST_C%"
 if "%CCTYPE%"=="tcc" (
-    "%CC%" -O2 -std=c99 -D_WIN32 -I..\..\runtime "-Wl,-stack=0x4000000" -o tllvm.exe main.c vm.c http_server.c ..\..\runtime\value.c ..\..\runtime\arithmetic.c ..\..\runtime\io.c json.c builtin.c ffi_builtin.c bytes_builtin.c sqlite_builtin.c crypto_builtin.c password_builtin.c hmac_builtin.c http_client_builtin.c sqlite3.c "%SystemRoot%\System32\winhttp.dll" "%SystemRoot%\System32\ws2_32.dll" "%SystemRoot%\System32\bcrypt.dll"
+    "%CC%" -O2 -std=c99 -D_WIN32 -I..\..\runtime "-Wl,-stack=0x4000000" -o tllvm.exe main.c debugger.c vm.c http_server.c ..\..\runtime\value.c ..\..\runtime\arithmetic.c ..\..\runtime\io.c json.c builtin.c ffi_builtin.c bytes_builtin.c sqlite_builtin.c crypto_builtin.c password_builtin.c hmac_builtin.c http_client_builtin.c sqlite3.c "%SystemRoot%\System32\winhttp.dll" "%SystemRoot%\System32\ws2_32.dll" "%SystemRoot%\System32\bcrypt.dll"
 ) else (
     REM sqlite3.c is a 9 MB amalgamation. Compiling it in the same gcc invocation
     REM peaks past 1.5 GB of compiler memory and dies on 8 GB machines with
@@ -84,7 +84,7 @@ if "%CCTYPE%"=="tcc" (
         echo ERROR: Failed to compile sqlite3.c
         exit /b 1
     )
-    "%CC%" -O2 -std=c99 -D_WIN32 -I..\..\runtime "-Wl,--stack,67108864" -o tllvm.exe main.c vm.c http_server.c ..\..\runtime\value.c ..\..\runtime\arithmetic.c ..\..\runtime\io.c json.c builtin.c ffi_builtin.c bytes_builtin.c sqlite_builtin.c crypto_builtin.c password_builtin.c hmac_builtin.c http_client_builtin.c sqlite3.o -lm -lbcrypt -lwinhttp -lws2_32 -lpthread
+    "%CC%" -O2 -std=c99 -D_WIN32 -I..\..\runtime "-Wl,--stack,67108864" -o tllvm.exe main.c debugger.c vm.c http_server.c ..\..\runtime\value.c ..\..\runtime\arithmetic.c ..\..\runtime\io.c json.c builtin.c ffi_builtin.c bytes_builtin.c sqlite_builtin.c crypto_builtin.c password_builtin.c hmac_builtin.c http_client_builtin.c sqlite3.o -lm -lbcrypt -lwinhttp -lws2_32 -lpthread
 )
 if errorlevel 1 (
     echo ERROR: Build failed. If the linker complains about -lpthread or -lbcrypt,

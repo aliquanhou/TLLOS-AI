@@ -72,6 +72,15 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/run-examples.ps1
 
+      # TOOL-004: a breakpoint that quietly does nothing is worse than no
+      # debugger, so the gate runs the engine for real three times (breakpoint in
+      # a loop, single step, next-line) and also pins two ways this feature breaks
+      # other things: debugger output must not touch the program's stdout, and
+      # --debug/--break must be stripped out of process.argv (bench reads argv[2]).
+      - name: Debugger (breakpoints, stepping, stack trace)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-debug.ps1
+
       # TOOL-001: the harness has to run, and the committed baseline has to be
       # internally true. CI deliberately does NOT judge the 5% reproducibility
       # here - a 2 vCPU runner cannot hold 5% for a microbenchmark, so a red

@@ -1,0 +1,16 @@
+// tests/debug/argv.tll — 验 --debug/--break 不污染 process.argv（TOOL-004）
+//
+// 启动参数必须被剥掉，程序看到的 argv[1] 仍是容器路径、argv[2] 起才是用户参数。
+// 这条一旦破，bench（读 argv[2]/argv[3]）与 examples 会在装了调试器之后静默错位，
+// 所以门禁直接把它钉住。
+//
+// 门禁靠下面这行注释定位断点行号，不要删：// @argv-line
+
+fn main() {
+    // @argv-line
+    io.println("argc=" + convert.toString(arrays.length(process.argv)))
+    io.println("a2=" + convert.toString(process.argv[2]))
+    io.println("a3=" + convert.toString(process.argv[3]))
+}
+
+main()

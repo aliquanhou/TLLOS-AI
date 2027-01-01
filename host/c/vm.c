@@ -1098,6 +1098,9 @@ static void print_uncaught_exception(TLLValue error) {
         } else {
             fprintf(stderr, "Uncaught exception: %s\n", msg);
         }
+        /* 非结构化异常（抛的是字符串/数字/对象）原先只有一行消息、没有位置；
+         * 这里补上抛出瞬间的 TLL 栈帧，与结构化异常的 stack 字段同一个坐标系。 */
+        tll_debug_print_last_throw(stderr);
         free(msg);
     }
 }
@@ -1116,6 +1119,7 @@ static void set_pending_exception(TLLFrame *frame, TLLValue error) {
 
 static void throw_exception(TLLVM *vm, TLLFrame *frame, TLLValue error) {
     capture_structured_error_stack(vm, frame, error);
+    tll_debug_record_throw(vm); /* 出栈之前先留一份，未捕获时才有栈可打 */
     tll_value_incref(error);  /* reference held by registers[0] */
     frame->exception_pending = 1;
     set_pending_exception(frame, error);
@@ -1344,6 +1348,10 @@ static void tll_vm_exec(TLLVM *vm) {
             free_frame(f);
             continue;
         }
+
+        /* TOOL-004：调试器挂在「取指令之前」这一点上，它看到的 pc 就是下一条要执行的那条。 */
+        if (tll_debug_enabled()) tll_debug_tick(vm, frame);
+        if (tll_should_exit) break;
 
         TLLInstruction *inst = &frame->function->instructions[frame->pc];
         int execPc = frame->pc;

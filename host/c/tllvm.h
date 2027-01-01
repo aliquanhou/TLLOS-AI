@@ -219,6 +219,19 @@ TLLValue tll_parse_json(const char **json);
 int tll_position_of(TLLProgram *prog, TLLFunction *fn, int pc,
                     const char **file, int *line, int *col);
 
+/* === 最小调试器（TOOL-004）=== */
+/* 断点规格：<file>:<line> 或只有 <line>（任意文件）。返回 0 成功，-1 规格非法。 */
+int tll_debug_enabled(void);
+void tll_debug_enable(int on);
+void tll_debug_stop_at_entry(void);
+int tll_debug_add_breakpoint(const char *spec);
+/* 每条指令执行前由 tll_vm_exec 调用；未启用时立即返回。 */
+void tll_debug_tick(TLLVM *vm, TLLFrame *frame);
+void tll_debug_print_stack(TLLVM *vm, FILE *out);
+/* 抛出瞬间的快照：出栈前记下，未捕获时补打 TLL 栈帧。 */
+void tll_debug_record_throw(TLLVM *vm);
+void tll_debug_print_last_throw(FILE *out);
+
 /* VM */
 TLLVM *tll_vm_create(TLLProgram *prog);
 /* WEB-016: VM for a parallel HTTP worker; carries a base frame for tll_vm_invoke. */

@@ -1,0 +1,90 @@
+TOOL-004 调试器取证卷（断点 / 单步 / 栈回溯）
+================================================
+日期：2027-01-01
+台账判据：能在一个 .tll 上断点，异常时打印完整 TLL 栈帧。
+
+一、动手前先查的三件事
+----------------------
+1. 容器里有没有"指令 -> 源码位置"的映射？
+   有。compiler/codegen.tll 会给每个函数生成 cg_positions（[pc, sourceIndex, line, column]），
+   以 `maps` 字段写进容器，`sources` 给出文件表；host/c/json.c:356 起的加载器把每个函数
+   读成 mapPc/mapLine/mapCol/mapSrc（tllvm.h:58-64），tll_position_of 二分查出最近一条。
+   也就是说：调试器要的坐标已经在里面了，不需要改编译器、不需要新增容器字段。
+2. 既有能力到哪一步？
+   结构化异常（__tll_error 的 map）已经带 stack 字段，cli 会把帧逐条打出来；
+   但**抛出字符串/数字的普通异常只有一行 "Uncaught exception: ..."，没有位置**——
+   `throw "boom"` 这种最常见的写法，报错时完全不知道是哪一行抛的。
+3. 解释循环有没有干净的挂点？
+   有。vm.c 的 tll_vm_exec 在取指令前知道 frame 与 frame->pc（那是"下一条要执行"的 pc），
+   错误处理又都在 throw_exception / print_uncaught_exception 两个函数里。
+
+二、做了什么
+------------
+host/c/debugger.c（新增，约 340 行）
+  - 断点表：--break <file>:<line> 或 --break <line>；文件按 basename 比（Windows 不分大小写），
+    因为容器里记的是编译时给的输入名，用户给的多半是绝对路径，两边前缀对不上就会"断点静默放空"。
+  - tick：每条指令执行前判断三种停法——单步（走一条）、行步（走到换行）、断点（行命中）。
+  - 命令：c/s/n/bt/b/info/q/help，全部读 stdin 的整行。
+  - 同一行抑制：一行往往编译成好几条指令，continue 之后若在同行第二条再停，看起来像
+    continue 没生效；离开这一行或换帧就解除，所以循环体每轮仍然会停（门禁用 2 轮循环验）。
+  - 抛点快照：throw_exception 一进来就记下当前调用栈（出栈之后就没了），
+    未捕获时打印；后抛的覆盖先抛的——最后逃出去那个才是要看的。
+host/c/vm.c
+  - tll_vm_exec 取指令前：`if (tll_debug_enabled()) tll_debug_tick(vm, frame);`
+    （未启用时只是一个 int 判断，不读 stdin、不产生输出）
+  - throw_exception：`tll_debug_record_throw(vm);`
+  - print_uncaught_exception 的非结构化分支：补 `tll_debug_print_last_throw(stderr);`
+host/c/main.c
+  - 剥掉 --debug / --break 后重建 argv：程序看到的 argv[1] 仍是容器、argv[2] 起才是用户参数。
+    bench（读 argv[2]/argv[3]）与 examples 依赖这个位置，不剥就会静默错位。
+  - 显式 --debug 时在第一条指令上停一次（调试器总要让人看见自己起来了）。
+  - 用法串、坏规格（exit 2）、缺参数（exit 2）都给出明确出口。
+host/c/tllvm.h        新增调试器 API 声明。
+scripts/build.bat / scripts/build.sh   源清单同步加入 debugger.c（两份都加，否则 linux 链接期就红）。
+.github/workflows/ci.yml   新增 Debugger 步骤。
+tests/debug/frames.tll     门禁用例：循环体（验同行抑制与多轮命中）+ 未捕获抛出（验栈帧）。
+tests/debug/argv.tll       门禁用例：直接读 process.argv[2..3]（验启动参数不进 argv）。
+scripts/verify-debug.ps1   29 条断言。
+
+三、本机实测（2027-01-01，Windows 10.0.19045，gcc 16.2.0）
+--------------------------------------------------------
+verify-debug.ps1：VERDICT: PASS (29 checks passed, 0 failed)
+手工形态（tests/debug/frames.tll，断点打在循环体第 21 行）：
+  $ echo "bt`nc`nc`nc" | tllvm --break frames.tll:21 frames.tllbc
+  start
+  * stop (tests/debug/frames.tll:21:9, pc 4) in main
+  (tll-dbg)   #0  main (tests/debug/frames.tll:21:9, pc 4)
+    #1  main (tests/debug/frames.tll:28:1, pc 7)
+  (tll-dbg) * stop (tests/debug/frames.tll:21:9, pc 4) in main   <- 第二轮循环
+  ...
+未捕获抛出的输出（不带任何调试参数，新行为）：
+  Uncaught exception: probe-7
+  TLL stack (innermost first):
+    at deep (tests/debug/frames.tll:11:5, pc 6)
+    at mid (tests/debug/frames.tll:15:12, pc 3)
+    at main (tests/debug/frames.tll:24:5, pc 20)
+    at main (tests/debug/frames.tll:28:1, pc 7)
+    (4 frames)
+回归：run-tests 56/56、compile-tests 各套件 0 failures、verify-compile-diagnostics 7/7、
+run-examples 5/5、verify-build-parity（含"host/c 下无未编入的 .c"）。
+
+四、过程中被自己抓到的三个错
+----------------------------
+1. 断点一次都不命中：第一版按"spec 是 actual 的后缀"比较，而容器里记的是 `frames.tll`
+   （编译时的输入名），用户给的是绝对路径，前缀一长就永远不匹配，而且失败是静默的。
+   改成按 basename 比。
+2. continue 之后又在同一行停：一行编译成多条指令，断点是行级的，所以行内每条都会触发。
+   加了"刚停过的 (帧, 行) 抑制"，离开该行即解除。
+3. 门禁自己的两个 bug：标记行取到了文件头注释（Contains 命中了说明文字），
+   以及把"(tll-dbg) * stop" 当成行首（提示符与停止信息在同一行），都在门禁里修掉并写了注释。
+
+五、没做 / 做不到的部分（如实列出）
+----------------------------------
+- **没有变量求值**。解释器里局部变量只有寄存器/局部槽下标，源码名在编译后就没了，
+  硬做只能给"槽 #3 = 42"这种答案，比不给更误导。要做得先让 codegen 保留名字表，属于另一件事。
+- **断点只在有源码映射的函数上有效**。容器不带 maps（老编译器产物）时 `--break` 不会报错，
+  但永远不命中；这条已写进 debugger.c 文件头。
+- **多协程下只停当前帧**：spawn 出来的协程被调度到时，断点同样生效（tick 在公共执行循环里），
+  但 `bt` 只打当前协程的栈，没有"所有协程"视图。
+- **没有 DAP / 没有图形前端**，是命令行最小实现；台账判据只要求"能断点 + 异常有完整栈帧"。
+- 调试器输出走 stderr，程序 stdout 一个字节不改（门禁有专门一条断言钉住这一点）。

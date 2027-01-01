@@ -67,22 +67,57 @@ int main(int argc, char *argv[]) {
 #endif
     g_trace_exit = (getenv("TLL_TRACE_EXIT") != NULL) ? 1 : 0;
 
-    if (argc < 2) {
-        fprintf(stderr, "Usage: tllvm <file.tllbc>\n");
-        fprintf(stderr, "TLL Native Launcher v1.1.0 - Bootstrap/Host layer only\n");
-        rc = 1;
-        set_phase("usage");
-        goto finish;
+    /* TOOL-004：调试器开关与断点是启动参数，不能污染 process.argv ——
+     * 程序看到的 argv[1] 必须是容器路径、argv[2] 起才是用户参数（bench 与 examples 都依赖这个位置）。
+     * 所以先把标志剥掉，再按原顺序重建一份 argv 交给进程内 API。 */
+    {
+        static char *fwd[4096];
+        int fwdCount = 0;
+        int ai;
+        for (ai = 0; ai < argc; ai++) {
+            if (strcmp(argv[ai], "--debug") == 0) {
+                tll_debug_enable(1);
+                tll_debug_stop_at_entry();
+                continue;
+            }
+            if (strcmp(argv[ai], "--break") == 0 || strncmp(argv[ai], "--break=", 8) == 0) {
+                const char *spec = (argv[ai][7] == '=') ? (argv[ai] + 8)
+                                                       : ((ai + 1 < argc) ? argv[++ai] : NULL);
+                if (!spec || tll_debug_add_breakpoint(spec) != 0) {
+                    fprintf(stderr, "tllvm: bad breakpoint '%s'; use --break <file>:<line> or --break <line>\n",
+                            spec ? spec : "");
+                    rc = 2;
+                    set_phase("bad-breakpoint");
+                    goto finish;
+                }
+                tll_debug_enable(1);
+                continue;
+            }
+            if (fwdCount >= 4096) {
+                fprintf(stderr, "tllvm: too many arguments\n");
+                rc = 2;
+                set_phase("argv-overflow");
+                goto finish;
+            }
+            fwd[fwdCount++] = argv[ai];
+        }
+        if (fwdCount < 2) {
+            fprintf(stderr, "Usage: tllvm [--debug] [--break <file>:<line>|--break <line>] <file.tllbc> [args...]\n");
+            fprintf(stderr, "TLL Native Launcher v1.1.0 - Bootstrap/Host layer only\n");
+            fprintf(stderr, "  --debug            stop at the first instruction and read commands from stdin\n");
+            fprintf(stderr, "  --break <spec>     stop before the instruction mapped to that source line\n");
+            rc = 1;
+            set_phase("usage");
+            goto finish;
+        }
+        tll_argc = fwdCount;
+        tll_argv = fwd;
     }
 
-    /* Save command-line arguments for process.argv builtin */
-    tll_argc = argc;
-    tll_argv = argv;
-
     set_phase("load");
-    prog = tll_load_program(argv[1]);
+    prog = tll_load_program(tll_argv[1]);
     if (!prog) {
-        fprintf(stderr, "tllvm: failed to load %s\n", argv[1]);
+        fprintf(stderr, "tllvm: failed to load %s\n", tll_argv[1]);
         rc = 1;
         goto finish;
     }
