@@ -88,3 +88,14 @@ run-examples 5/5、verify-build-parity（含"host/c 下无未编入的 .c"）。
   但 `bt` 只打当前协程的栈，没有"所有协程"视图。
 - **没有 DAP / 没有图形前端**，是命令行最小实现；台账判据只要求"能断点 + 异常有完整栈帧"。
 - 调试器输出走 stderr，程序 stdout 一个字节不改（门禁有专门一条断言钉住这一点）。
+
+六、远端认证（2027-01-01 补记）
+------------------------------
+gates run 53139706825（commit bbdb28e，分支 fix/host-single-exit-channel）：
+24 步全部 success，其中新增的 `Debugger (breakpoints, stepping, stack trace)` 步在
+windows-latest 2 vCPU runner 上跑通 29 条断言。
+
+这一步在 CI 上通过是有意义的，不只是"本机能跑"：断点的文件比较改成 basename 之后，
+容器里记的输入名（`tests/debug/frames.tll`，正斜杠）与用户在 runner 上给的路径写法
+（`D:\a\...\frames.tll`，反斜杠）必须能对上；同行抑制与 pc 递增的断言也不依赖具体行号文本，
+只依赖 fixtures 里的行尾标记。任何一环写死路径或写死行号，都会在这里红。
