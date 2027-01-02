@@ -94,3 +94,15 @@ WHAT IS STILL NOT TRUE (and is written into the rule's known_limit)
 - Coroutine lifecycle recycling (do dead coroutines accumulate frames?) has no test.
 - time.sleep (MM-11) has no stable wall-clock assertion; anchor only.
 - The spec still lives in docs/language/, not in spec/ - not in the conformance floor.
+
+CI ATTESTATION
+--------------
+commit 81ece03 pushed to fix/host-single-exit-channel
+  workflow_dispatch(472915007) -> run 53303796724, head 81ece03
+  result: success, 35/35 steps, 0 failed
+  (35, not 34: the new step 18 "Memory model (coroutines, happens-before, cross-worker)"
+   is the only addition, so the step count itself is evidence that the gate really ran.)
+
+This is the run that covers the slice: the memory-model gate, the 31st acceptance
+program, the re-measured LANGUAGE.md section 7 and the ledger flip all passed on the
+branch, in the same job.
