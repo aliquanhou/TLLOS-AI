@@ -110,6 +110,7 @@
 | WEB-034 | 请求级对象在处理结束后归还 | 同一进程连续处理 N 个请求后 req map 与 resp map 引用归零，不依赖进程重启回收 | WEB-033 | E1 | P1 | M3 | `host/c/http_server.c` `hs_handle_conn`：`tll_vm_invoke` 的返回值是调用方额外持有的一份引用，旧代码既不释放 resp 也不释放 req_map，每请求泄漏一张请求 map（含 headers 数组与全部字符串）与整个响应 map；现改为 respond 之后 `tll_value_free(resp)` + `tll_value_free(req_map)`，集成 11/11、http-core 33/33、2×200 轮 8 并发无死亡 |
 | WEB-035 | chunked 请求体 | 两块拼接、块扩展/大写十六进制、trailer 丢弃、2000 与 30000 个 1 字节块、NUL 体、400/413/501 各拒法、同连接后续请求照常 | WEB-015 | E1 | P0 | M0 | `HTTP-SERVICE-SPEC` §3.7 + `hs_decode_chunked`/`hs_line_at` 就地解码与尾部压缩 + `tests/integration/http-chunked` 22 条断言 + `curl -T -` 互通 + 反向验证 2 条 + 探针记录一次真实挂死与修法（`docs/study/evidence/chunked-web035.txt`） |
 ## 4. 依赖图
+| WEB-036 | handler 内挂起（`coroutine.spawn` 后再 `coroutine.sleep` 再返回）行为未定义：串行模式静默空 body 200（CORE-014 / MM-16） | handler 里调用挂起形式后必须能恢复并返回自己的响应，或编译器明确拒绝这种写法；现状两者都不是，同一份程序两模式两个答案 | — | E0 | P1 | M3 | `tests/integration/memory-model-two-mode/` 40 断言（`/suspend-after-spawn` 串行 200 + CL:0、worker 正常 `{"never":"arrived"}`，两模式必须不一致即跳闸）+ `verify-memory-model.ps1` 第 6 段现场跑该套件 + `docs/language/memory-model.md` MM-16 + 根因 `host/c/vm.c` `tll_vm_invoke`/`tll_vm_exec` |
 
     WEB-002 ──► WEB-004 ──► WEB-005
     WEB-007 ──► WEB-008
