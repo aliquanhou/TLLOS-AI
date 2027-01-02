@@ -77,7 +77,7 @@ fn extractImports(ast: map) -> list {
     let stmts = ast.statements
     let i = 0
     while i < arrays.length(stmts) {
-        let stmt = arrays.get(stmts, i)
+        let stmt = arrays.getMap(stmts, i)
         if stmt.kind == "Import" {
             arrays.push(imports, stmt.modulePath)
         }
@@ -100,7 +100,7 @@ let moduleResolveError: string = ""
 fn isResolved(filePath: string) -> bool {
     let i = 0
     while i < arrays.length(resolvedFiles) {
-        if arrays.get(resolvedFiles, i) == filePath {
+        if arrays.getText(resolvedFiles, i) == filePath {
             return true
         }
         i = i + 1
@@ -112,7 +112,7 @@ fn isResolved(filePath: string) -> bool {
 fn isVisited(filePath: string) -> bool {
     let i = 0
     while i < arrays.length(visitedFiles) {
-        if arrays.get(visitedFiles, i) == filePath {
+        if arrays.getText(visitedFiles, i) == filePath {
             return true
         }
         i = i + 1
@@ -126,7 +126,7 @@ fn extractImportsFromSource(source: string) -> list {
     let lines = strings.split(source, "\n")
     let i = 0
     while i < arrays.length(lines) {
-        let line = arrays.get(lines, i)
+        let line = arrays.getText(lines, i)
         // Check for "from ... import" pattern
         if strings.startsWith(line, "from ") {
             let firstQuote = strings.indexOf(line, "\"")
@@ -149,7 +149,7 @@ fn isStdlibModule(modPath: string) -> bool {
     let stdlibs: list = ["io", "math", "strings", "arrays", "convert", "fs", "json", "range", "process", "sqlite", "crypto", "password", "hmac", "sha256", "httpc"]
     let i = 0
     while i < arrays.length(stdlibs) {
-        if arrays.get(stdlibs, i) == modPath {
+        if arrays.getText(stdlibs, i) == modPath {
             return true
         }
         i = i + 1
@@ -234,7 +234,7 @@ fn load(filePath: string) -> void {
     // Load dependencies first
     let i = 0
     while i < arrays.length(imports) {
-        let modPath = arrays.get(imports, i)
+        let modPath = arrays.getText(imports, i)
         if isRelativeModule(modPath) {
             let depPath = resolveModulePath(filePath, modPath)
             load(depPath)
@@ -271,7 +271,7 @@ fn extractImportAliases(source: string) -> list {
     let lines = strings.split(source, "\n")
     let i = 0
     while i < arrays.length(lines) {
-        let line = arrays.get(lines, i)
+        let line = arrays.getText(lines, i)
         if strings.startsWith(line, "from ") || strings.startsWith(line, "import ") {
             // Find the import list after 'import'
             let importIdx = strings.indexOf(line, "import ")
@@ -281,7 +281,7 @@ fn extractImportAliases(source: string) -> list {
                 let parts = strings.split(rest, ",")
                 let p = 0
                 while p < arrays.length(parts) {
-                    let part = arrays.get(parts, p)
+                    let part = arrays.getText(parts, p)
                     part = strings.trim(part)
                     if strings.length(part) > 0 {
                         let asIdx = strings.indexOf(part, " as ")
@@ -352,8 +352,8 @@ fn replaceAliasesInLine(line: string, aliasNames: list, originalNames: list) -> 
             let found = false
             let a = 0
             while a < arrays.length(aliasNames) {
-                if arrays.get(aliasNames, a) == ident {
-                    result = result + arrays.get(originalNames, a)
+                if arrays.getText(aliasNames, a) == ident {
+                    result = result + arrays.getText(originalNames, a)
                     found = true
                     break
                 }
@@ -377,7 +377,7 @@ fn replaceAliasesInLine(line: string, aliasNames: list, originalNames: list) -> 
 fn findAliasIndex(name: string, aliasNames: list) -> int {
     let i = 0
     while i < arrays.length(aliasNames) {
-        if arrays.get(aliasNames, i) == name {
+        if arrays.getText(aliasNames, i) == name {
             return i
         }
         i = i + 1
@@ -392,7 +392,7 @@ fn renameInExpr(expr: map, aliasNames: list, originalNames: list) -> void {
     if kind == "Ident" {
         let idx = findAliasIndex(expr.name, aliasNames)
         if idx >= 0 {
-            expr.name = arrays.get(originalNames, idx)
+            expr.name = arrays.getText(originalNames, idx)
         }
         return
     }
@@ -404,7 +404,7 @@ fn renameInExpr(expr: map, aliasNames: list, originalNames: list) -> void {
         renameInExpr(expr.callee, aliasNames, originalNames)
         let i = 0
         while i < arrays.length(expr.args) {
-            renameInExpr(arrays.get(expr.args, i), aliasNames, originalNames)
+            renameInExpr(arrays.getMap(expr.args, i), aliasNames, originalNames)
             i = i + 1
         }
         return
@@ -426,7 +426,7 @@ fn renameInExpr(expr: map, aliasNames: list, originalNames: list) -> void {
     if kind == "Array" {
         let i = 0
         while i < arrays.length(expr.elements) {
-            renameInExpr(arrays.get(expr.elements, i), aliasNames, originalNames)
+            renameInExpr(arrays.getMap(expr.elements, i), aliasNames, originalNames)
             i = i + 1
         }
         return
@@ -434,7 +434,7 @@ fn renameInExpr(expr: map, aliasNames: list, originalNames: list) -> void {
     if kind == "Map" {
         let i = 0
         while i < arrays.length(expr.entries) {
-            let entry = arrays.get(expr.entries, i)
+            let entry = arrays.getMap(expr.entries, i)
             renameInExpr(entry.value, aliasNames, originalNames)
             i = i + 1
         }
@@ -467,7 +467,7 @@ fn renameInExpr(expr: map, aliasNames: list, originalNames: list) -> void {
 fn renameTopLevelStmts(stmts: list, aliasNames: list, originalNames: list) -> void {
     let i = 0
     while i < arrays.length(stmts) {
-        let stmt = arrays.get(stmts, i)
+        let stmt = arrays.getMap(stmts, i)
         if stmt == null { i = i + 1; continue }
         let kind = stmt.kind
         if kind == "Let" || kind == "Const" {
@@ -531,11 +531,11 @@ fn extractAliasesFromAST(ast: map) -> list {
     let originalNames: list = []
     let i = 0
     while i < arrays.length(ast.statements) {
-        let stmt = arrays.get(ast.statements, i)
+        let stmt = arrays.getMap(ast.statements, i)
         if stmt != null && stmt.kind == "Import" {
             let j = 0
             while j < arrays.length(stmt.names) {
-                let binding = arrays.get(stmt.names, j)
+                let binding = arrays.getMap(stmt.names, j)
                 // Parser stores {name, alias} map objects
                 let origName = binding.name
                 let aliasName = binding.alias
@@ -565,7 +565,7 @@ fn collectModuleSymbols(ast: map, moduleIndex: int) -> list {
     let prefix = "__mod_" + convert.toString(moduleIndex) + "__"
     let i = 0
     while i < arrays.length(ast.statements) {
-        let stmt = arrays.get(ast.statements, i)
+        let stmt = arrays.getMap(ast.statements, i)
         if stmt.kind == "Fn" {
             let sym = { name: stmt.name, internalName: prefix + stmt.name, kind: "fn" }
             arrays.push(symbols, sym)
@@ -587,7 +587,7 @@ fn collectNestedFunctions(fnDecl: map, parentInternalName: string, symbols: list
     let stmts = fnDecl.body.statements
     let i = 0
     while i < arrays.length(stmts) {
-        let stmt = arrays.get(stmts, i)
+        let stmt = arrays.getMap(stmts, i)
         if stmt.kind == "Fn" {
             let internalName = parentInternalName + "__" + stmt.name
             let sym = { name: stmt.name, internalName: internalName, kind: "fn" }
@@ -637,7 +637,7 @@ fn findModuleIndex(modPath: string, allPaths: list) -> int {
     // Find the first path that ends with needle (handles directory prefixes)
     let i = 0
     while i < arrays.length(allPaths) {
-        let p = arrays.get(allPaths, i)
+        let p = arrays.getText(allPaths, i)
         // Strip .tll extension from stored path
         let pNorm = p
         if strings.length(pNorm) >= 4 && strings.substring(pNorm, strings.length(pNorm) - 4, strings.length(pNorm)) == ".tll" {
@@ -659,7 +659,7 @@ fn findModuleIndex(modPath: string, allPaths: list) -> int {
 fn findSymbolInternalName(name: string, symbols: list) -> string {
     let i = 0
     while i < arrays.length(symbols) {
-        let sym = arrays.get(symbols, i)
+        let sym = arrays.getMap(symbols, i)
         if sym.name == name {
             return sym.internalName
         }
@@ -675,10 +675,10 @@ fn buildModuleRenames(moduleIndex: int, ast: map, allSymbols: list, allPaths: li
     let renameTargets: list = []
 
     // 1. Add this module's own symbols
-    let mySymbols = arrays.get(allSymbols, moduleIndex)
+    let mySymbols = arrays.getList(allSymbols, moduleIndex)
     let i = 0
     while i < arrays.length(mySymbols) {
-        let sym = arrays.get(mySymbols, i)
+        let sym = arrays.getMap(mySymbols, i)
         arrays.push(renameNames, sym.name)
         arrays.push(renameTargets, sym.internalName)
         i = i + 1
@@ -687,23 +687,23 @@ fn buildModuleRenames(moduleIndex: int, ast: map, allSymbols: list, allPaths: li
     // 2. Parse import statements
     let j = 0
     while j < arrays.length(ast.statements) {
-        let stmt = arrays.get(ast.statements, j)
+        let stmt = arrays.getMap(ast.statements, j)
         if stmt.kind == "Import" {
             // The import spec is relative to the importing module, so resolve it
             // first; matching the raw spec against resolved module paths never
             // hit, which left imported calls unrenamed (and undefined to the
             // type checker).
-            let selfPath = arrays.get(allPaths, moduleIndex)
+            let selfPath = arrays.getText(allPaths, moduleIndex)
             let resolvedImport = resolveModulePath(selfPath, stmt.modulePath)
             let targetIdx = findModuleIndex(resolvedImport, allPaths)
             if targetIdx < 0 {
                 targetIdx = findModuleIndex(stmt.modulePath, allPaths)
             }
             if targetIdx >= 0 {
-                let targetSymbols = arrays.get(allSymbols, targetIdx)
+                let targetSymbols = arrays.getList(allSymbols, targetIdx)
                 let k = 0
                 while k < arrays.length(stmt.names) {
-                    let binding = arrays.get(stmt.names, k)
+                    let binding = arrays.getMap(stmt.names, k)
                     let originalName = binding.name
                     let localName = binding.alias
                     if localName == null || localName == "" {
@@ -731,7 +731,7 @@ fn buildModuleRenames(moduleIndex: int, ast: map, allSymbols: list, allPaths: li
 fn findInNameList(name: string, nameList: list) -> int {
     let i = 0
     while i < arrays.length(nameList) {
-        if arrays.get(nameList, i) == name {
+        if arrays.getText(nameList, i) == name {
             return i
         }
         i = i + 1
@@ -743,7 +743,7 @@ fn findInNameList(name: string, nameList: list) -> int {
 fn isInLocalScope(name: string, localScope: list) -> bool {
     let i = 0
     while i < arrays.length(localScope) {
-        if arrays.get(localScope, i) == name {
+        if arrays.getText(localScope, i) == name {
             return true
         }
         i = i + 1
@@ -763,7 +763,7 @@ fn renameSymbolsInExpr(expr: map, renameNames: list, renameTargets: list, localS
         if !isInLocalScope(expr.name, localScope) {
             let idx = findInNameList(expr.name, renameNames)
             if idx >= 0 {
-                expr.name = arrays.get(renameTargets, idx)
+                expr.name = arrays.getText(renameTargets, idx)
             }
         }
         return
@@ -779,7 +779,7 @@ fn renameSymbolsInExpr(expr: map, renameNames: list, renameTargets: list, localS
         renameSymbolsInExpr(expr.callee, renameNames, renameTargets, localScope)
         let ai = 0
         while ai < arrays.length(expr.args) {
-            renameSymbolsInExpr(arrays.get(expr.args, ai), renameNames, renameTargets, localScope)
+            renameSymbolsInExpr(arrays.getMap(expr.args, ai), renameNames, renameTargets, localScope)
             ai = ai + 1
         }
         return
@@ -799,7 +799,7 @@ fn renameSymbolsInExpr(expr: map, renameNames: list, renameTargets: list, localS
     if kind == "Array" {
         let ei = 0
         while ei < arrays.length(expr.elements) {
-            renameSymbolsInExpr(arrays.get(expr.elements, ei), renameNames, renameTargets, localScope)
+            renameSymbolsInExpr(arrays.getMap(expr.elements, ei), renameNames, renameTargets, localScope)
             ei = ei + 1
         }
         return
@@ -808,7 +808,7 @@ fn renameSymbolsInExpr(expr: map, renameNames: list, renameTargets: list, localS
     if kind == "Map" {
         let mi = 0
         while mi < arrays.length(expr.entries) {
-            let entry = arrays.get(expr.entries, mi)
+            let entry = arrays.getMap(expr.entries, mi)
             // key is a string, don't rename; rename value
             renameSymbolsInExpr(entry.value, renameNames, renameTargets, localScope)
             mi = mi + 1
@@ -853,7 +853,7 @@ fn renameSymbolsInBlock(block: map, renameNames: list, renameTargets: list, loca
     }
     let i = 0
     while i < arrays.length(block.statements) {
-        renameSymbolsInStmt(arrays.get(block.statements, i), renameNames, renameTargets, localScope, false)
+        renameSymbolsInStmt(arrays.getMap(block.statements, i), renameNames, renameTargets, localScope, false)
         i = i + 1
     }
 }
@@ -872,7 +872,7 @@ fn renameSymbolsInStmt(stmt: map, renameNames: list, renameTargets: list, localS
         if isTopLevel {
             let fnIdx = findInNameList(stmt.name, renameNames)
             if fnIdx >= 0 {
-                stmt.name = arrays.get(renameTargets, fnIdx)
+                stmt.name = arrays.getText(renameTargets, fnIdx)
             }
         }
         // Create independent localScope for function body (function scope)
@@ -880,13 +880,13 @@ fn renameSymbolsInStmt(stmt: map, renameNames: list, renameTargets: list, localS
         let fnLocalScope: list = []
         let li = 0
         while li < arrays.length(localScope) {
-            arrays.push(fnLocalScope, arrays.get(localScope, li))
+            arrays.push(fnLocalScope, arrays.getText(localScope, li))
             li = li + 1
         }
         // Add parameters to function localScope
         let pi = 0
         while pi < arrays.length(stmt.params) {
-            let param = arrays.get(stmt.params, pi)
+            let param = arrays.getMap(stmt.params, pi)
             arrays.push(fnLocalScope, param.name)
             pi = pi + 1
         }
@@ -894,7 +894,7 @@ fn renameSymbolsInStmt(stmt: map, renameNames: list, renameTargets: list, localS
         if stmt.body != null && stmt.body.statements != null {
             let nsi = 0
             while nsi < arrays.length(stmt.body.statements) {
-                let ns = arrays.get(stmt.body.statements, nsi)
+                let ns = arrays.getMap(stmt.body.statements, nsi)
                 if ns != null && ns.kind == "Fn" {
                     arrays.push(fnLocalScope, ns.name)
                 }
@@ -911,7 +911,7 @@ fn renameSymbolsInStmt(stmt: map, renameNames: list, renameTargets: list, localS
             // Top-level variable, rename declaration name to internal name
             let varIdx = findInNameList(stmt.name, renameNames)
             if varIdx >= 0 {
-                stmt.name = arrays.get(renameTargets, varIdx)
+                stmt.name = arrays.getText(renameTargets, varIdx)
             }
         } else {
             // Local variable, add to scope
@@ -1058,12 +1058,12 @@ fn srcCollapse(p: string) -> string {
     let out: list = []
     let i = 0
     while i < arrays.length(parts) {
-        let seg = arrays.get(parts, i)
+        let seg = arrays.getText(parts, i)
         if strings.length(seg) == 0 || seg == "." {
             // current directory: nothing to record
         } else if seg == ".." {
             let n = arrays.length(out)
-            if n > 0 && arrays.get(out, n - 1) != ".." {
+            if n > 0 && arrays.getText(out, n - 1) != ".." {
                 arrays.pop(out)
             } else if strings.length(drive) == 0 && strings.length(leadSlash) == 0 {
                 arrays.push(out, "..")
@@ -1162,7 +1162,7 @@ export fn linkAndCompile(entryFile: string) -> map {
     let modulePaths: list = []
     let i = 0
     while i < arrays.length(files) {
-        let filePath = arrays.get(files, i)
+        let filePath = arrays.getText(files, i)
         let rawSource = fs.readFile(filePath)
         let source = stripExports(rawSource)
         let tokens = tokenize(source)
@@ -1176,7 +1176,7 @@ export fn linkAndCompile(entryFile: string) -> map {
     let allModuleSymbols: list = []
     let mi = 0
     while mi < arrays.length(moduleASTs) {
-        let symbols = collectModuleSymbols(arrays.get(moduleASTs, mi), mi)
+        let symbols = collectModuleSymbols(arrays.getMap(moduleASTs, mi), mi)
         arrays.push(allModuleSymbols, symbols)
         mi = mi + 1
     }
@@ -1185,17 +1185,17 @@ export fn linkAndCompile(entryFile: string) -> map {
     let allStatements: list = []
     let mj = 0
     while mj < arrays.length(moduleASTs) {
-        let ast = arrays.get(moduleASTs, mj)
+        let ast = arrays.getMap(moduleASTs, mj)
         // Build rename mapping for this module
         let renameData = buildModuleRenames(mj, ast, allModuleSymbols, modulePaths)
-        let renameNames = arrays.get(renameData, 0)
-        let renameTargets = arrays.get(renameData, 1)
+        let renameNames = arrays.getList(renameData, 0)
+        let renameTargets = arrays.getList(renameData, 1)
         // Rewrite each top-level statement (skip Import)
         let localScope: list = []
-        let moduleSrc = arrays.get(modulePaths, mj)
+        let moduleSrc = arrays.getText(modulePaths, mj)
         let si = 0
         while si < arrays.length(ast.statements) {
-            let stmt = arrays.get(ast.statements, si)
+            let stmt = arrays.getMap(ast.statements, si)
             if stmt.kind != "Import" {
                 // Source map: remember which file this statement came from, in the
                 // normalized (root-relative / external:) form. Codegen records it
@@ -1308,7 +1308,7 @@ fn typeGateAllowEntries() -> list {
     let lines = strings.split(fs.readFile(path), "\n")
     let i = 0
     while i < arrays.length(lines) {
-        let line = strings.trim(convert.toString(arrays.get(lines, i)))
+        let line = strings.trim(convert.toString(arrays.getText(lines, i)))
         if line != "" {
             if strings.startsWith(line, "#") == false {
                 arrays.push(entries, line)
@@ -1325,7 +1325,7 @@ fn typeGateAllowEntries() -> list {
 fn typeGateAllowed(src: string, entries: list) -> bool {
     let i = 0
     while i < arrays.length(entries) {
-        let entry = convert.toString(arrays.get(entries, i))
+        let entry = convert.toString(arrays.getText(entries, i))
         if strings.endsWith(entry, "*") {
             let cut = strings.length(entry) - 1
             if cut > 0 {
@@ -1355,7 +1355,7 @@ fn typeGateReport(path: string, sites: list) -> void {
     let out = "sites " + convert.toString(arrays.length(sites)) + "\n"
     let i = 0
     while i < arrays.length(sites) {
-        out = out + typeGateSiteText(arrays.get(sites, i)) + "\n"
+        out = out + typeGateSiteText(arrays.getMap(sites, i)) + "\n"
         i = i + 1
     }
     fs.writeFile(path, out)
@@ -1374,7 +1374,7 @@ fn typeGate() -> int {
     let blocked = 0
     let i = 0
     while i < arrays.length(sites) {
-        let site = arrays.get(sites, i)
+        let site = arrays.getMap(sites, i)
         let src = ""
         if site["src"] != null { src = convert.toString(site["src"]) }
         if typeGateAllowed(src, entries) {

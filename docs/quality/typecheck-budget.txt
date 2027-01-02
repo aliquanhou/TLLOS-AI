@@ -12,11 +12,11 @@
 # CORE-013 tracks the real fix: give dynamic container reads a provable return type.
 # Lowering these numbers without that fix is not progress, it is hiding.
 
-total 224
+total 171
 
 # per file: where the blind spots live
 file compiler/codegen.tll 124
-file compiler/linker.tll 63
+file compiler/linker.tll 10
 file compiler/parser.tll 4
 file compiler/typechecker.tll 18
 file tools/TLLC/cli.tll 7
@@ -25,7 +25,21 @@ file tools/TLLC/formatter.tll 2
 file tools/TLLC/main.tll 2
 
 # per reason: what could not be proven
-reason builtin-return:arrays.get 195
+reason builtin-return:arrays.get 142
 reason builtin-return:arrays.pop 3
 reason builtin-return:json.parse 25
 reason op-add 1
+
+# 2027-01-02 (CORE-013 third slice): baseline lowered 224 -> 171 by replacing 53 of
+# the 58 arrays.get call sites in compiler/linker.tll with provable reads
+# (getText 25 / getMap 24 / getList 4). The 5 left are the error-reporting paths
+# (typeErrors, unresolved, bvs), whose element type is decided by the typechecker
+# module, not by the linker: not provable from this file, so they stay and are
+# counted. arrays.get reason 195 -> 142, linker file 63 -> 10.
+#
+# Adoption needed a fresh bootstrap seed: compiler/compiler.tllbc is a prebuilt
+# compiler, and the old one did not know the six new builtin names, so it compiled
+# the new linker into a program that failed silently (stage 2 emitted a 208-byte
+# tllc.tllbc with 0 statements while still printing SUCCESS). The seed was rebuilt
+# with the current tllc. Note for next time: adding a builtin means refreshing the
+# seed, not only tllc.tllbc.

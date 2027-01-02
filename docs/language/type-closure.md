@@ -76,7 +76,18 @@ CORE-015 的 `OP_MOD` 对 float 操作数按 `as.integer` 读出垃圾，同一�
 门禁灵敏度（实测，非声明）：四个注入开关全红；另做一次**真实变异**——往 `compiler/parser.tll` 加一个真调用
 `arrays.get(xs, 0)` 的函数，门禁三处同红（total 225 / parser 5 / arrays.get 196），还原后 PASS。
 
-## 6. 消减顺序（每步都要把预算一起降）——第三片，还没开始
+## 6. 消减顺序（每步都要把预算一起降）
+
+**进度（2027-01-02）**：`compiler/linker.tll` 58 处 → **剩 5 处**（53 处已换成 getText 25 / getMap 24 / getList 4），
+预算 **224 → 171**（linker 63 → 10、arrays.get 195 → 142）。剩的 5 处是错误上报路径（`typeErrors`/`unresolved`/`bvs`），
+元素类型由 typechecker 决定、在 linker 里证不出来，故不动也不算隐瞒。取证：`docs/study/evidence/core013-site-reduction-1.txt`。
+
+**踩到的坑（写下来，别再踩第二次）**：第一次全量替换后自举报 `SUCCESS: tllc.tllbc built, Size: 208 bytes`——
+208 字节的编译器不是编译器，而它没报错。原因是 `compiler/compiler.tllbc` 这个**预编译种子**建于六个 builtin 之前，
+不认识 `arrays.getText`，于是把新 linker 编成了「调用打到别处」的程序，stage 2 编出 0 条语句。
+判据不是测试而是 **stage 2 语句数（455 → 0）与产物大小**。修法：用认得新 builtin 的 tllc 重造种子
+（`tllc compile compiler/compiler.tll -o compiler/compiler.tllbc`）再自举。
+**规矩：加 builtin 要同时刷种子，不只是 tllc.tllbc。**
 
 1. `compiler/codegen.tll` 124 处：多数是「取一个已知不是数组的元素」，先按上下文分桶（token 表 / AST 子节点 / 常量池），
    每桶换成对应的 typed accessor，一桶一提交；

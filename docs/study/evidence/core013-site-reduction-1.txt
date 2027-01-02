@@ -1,0 +1,94 @@
+CORE-013 third slice - the linkers' reads become provable, budget 224 -> 171
+==========================================================================
+Repository  : F:\TLLOS-AI-study
+Branch      : fix/host-single-exit-channel
+Date        : 2027-01-02
+Grade impact: still E0 (171 sites remain, not 0). This is the first slice that
+              LOWERS the number instead of freezing it.
+
+1. What moved
+-------------
+compiler/linker.tll had 58 `arrays.get(` call sites. 53 are now provable reads:
+
+    getText  25  (paths, module specs, identifier lists, error text)
+    getMap   24  (statements, expressions, map entries, symbols, ASTs, sites)
+    getList   4  (allSymbols[moduleIndex], renameData[0], renameData[1])
+
+The 5 left are the error-reporting paths - `typeErrors`, `unresolved`, `bvs` -
+whose element type is decided by compiler/typechecker.tll, not by this file. They
+stay, and they stay counted. Nothing was renamed to hide a site: the budget gate
+counts sites by reason, so a `get` renamed to a `getXxx` that still cannot be
+proven would have kept its reason line and gone red.
+
+    total          224 -> 171
+    linker.tll      63 ->  10
+    arrays.get     195 -> 142
+
+2. The finding that nearly made this a silent failure
+----------------------------------------------------
+First attempt: apply all 53, rebuild, bootstrap -> "SUCCESS: tllc.tllbc built,
+Size: 208 bytes". A 208-byte compiler is not a compiler, and nothing failed.
+
+Cause: compiler/compiler.tllbc is a PREBUILT compiler, the seed for stage 1 of
+the two-stage bootstrap. It was built before the six typed reads existed, so it
+did not know the names `arrays.getText/getMap/...`. Compiling the new linker with
+it produced a compiler whose calls went somewhere else entirely, which then
+compiled tools/TLLC/main.tll into 0 statements. The bootstrap still printed
+SUCCESS because the file existed.
+
+This is exactly the failure mode the ledger forbids calling "done": exit code 0,
+artifact written, program broken. What caught it was not a test but the stage-2
+statement count (455 before, 0 after) and the artifact size.
+
+Fix: rebuild the seed with a compiler that knows the builtins -
+`tllc compile compiler/compiler.tll -o compiler/compiler.tllbc` using the tllc
+bootstrapped in the previous slice (which does know them) - then re-run the
+bootstrap. Stage 2 went back to 455 statements, tllc.tllbc to 1,179,326 bytes.
+
+Standing rule added to the budget file: adding a builtin means refreshing the
+seed, not only tllc.tllbc.
+
+3. How the 53 were classified, and why not by pattern
+----------------------------------------------------
+Every site was judged by reading its own context, not by a regex: the type of a
+container is a property of how it was built, and two sites with the same shape
+can differ. Two examples where the obvious guess is wrong:
+
+    let stmt = arrays.get(stmts, i)        -> getMap   (statements are maps)
+    let binding = arrays.get(stmt.names, j) -> getMap   (import names are
+                                             {name, alias} maps, NOT strings -
+                                             binding.name is read three lines
+                                             later)
+
+A wrong guess does not compile quietly: the read raises "arrays.getMap expects
+map at index 2, got string" during the self-compile. Which is the point of the
+previous slice.
+
+4. Verification
+---------------
+    bootstrap two-stage       stage1 438 statements, stage2 455 statements,
+                              tllc.tllbc 1,179,326 bytes
+    compile 01_hello.tll      Compilation Successful, 594 bytes
+    compile-tests.bat         acceptance 29, 0 failures
+    run-tests.bat             Failed: 0, scope 95/95
+    verify-type-budget.ps1    PASS exactly 171 (per file 8 entries, per reason 4)
+    verify-typecheck-gate.ps1 PASS 7 assertions, blocked=0
+    verify-builtin-signatures PASS 208 entries
+    verify-builtin-spec-conformance PASS
+    verify-language-claims    PASS
+    verify-ledger / verify-gaps / verify-workflow-yaml  PASS
+
+The self-compile is the real proof here: tllc compiles tllc, and every migrated
+read executed thousands of times while doing it. A raise anywhere would have
+stopped the bootstrap with the site's own message.
+
+5. What is still not done
+-------------------------
+- 171 sites remain: codegen 124, typechecker 18, linker 10, cli 7, parser 4,
+  driver 4, formatter 2, main 2. arrays.get 142, json.parse 25, arrays.pop 3,
+  op-add 1.
+- The 5 linker sites that remain cannot be proven from inside the linker; they
+  need the typechecker's own return type to be provable first (that is CORE-016
+  work: a typed list).
+- CORE-013 stays E0. The tick arrives when the number is 0, not when it is
+  smaller.
