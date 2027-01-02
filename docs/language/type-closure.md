@@ -68,10 +68,10 @@ CORE-015 的 `OP_MOD` 对 float 操作数按 `as.integer` 读出垃圾，同一�
 - 涨 → 红（新增盲点必须显式提交预算改动，不许 +1 混过去）；
 - 降 → 也红，直到同一次提交把预算文件一起降（一个永不下降的天花板，等于给未来的回归预留额度）。
 
-冻结值（2027-01-02 第五片后）：**total 34**；`compiler/codegen.tll` 17、
-`tools/TLLC/compiler_driver.tll` 4、`compiler/linker.tll` 10、`compiler/typechecker.tll` 2、
-`tools/TLLC/cli.tll` 1（parser / formatter / main 已归零，其 file 行已删——留着就是「没有证据的声明」，门禁按陈旧条目判红）。
-原因分布：`json.parse` 25、`arrays.get` 5、`arrays.pop` 3、`op-add` 1。
+冻结值（2027-01-02 第六片后）：**total 9**；`compiler/linker.tll` 6、`compiler/typechecker.tll` 2、
+`compiler/codegen.tll` 1（parser / formatter / main 第五片归零，cli / compiler_driver 第六片归零，其 file 行已删——
+留着就是「没有证据的声明」，门禁按陈旧条目判红）。
+原因分布：`arrays.get` 5、`arrays.pop` 3、`op-add` 1。（`json.parse` 25 已清零。）
 （起点是 224 / codegen 124 / linker 63 / arrays.get 195。）
 
 门禁灵敏度（实测，非声明）：四个注入开关全红；另做一次**真实变异**——往 `compiler/parser.tll` 加一个真调用
@@ -81,12 +81,30 @@ CORE-015 的 `OP_MOD` 对 float 操作数按 `as.integer` 读出垃圾，同一�
 
 **进度（2027-01-02）**：`compiler/codegen.tll` 107 处 → **全部换完**（getMap 64 / getText 23 / getInt 18 / getList 2）；
 codegen 之外的 30 处 → **全部换完**（typechecker 16、cli 6、parser 4、formatter 2、main 2；getMap 21 / getText 9）；
-`compiler/linker.tll` 58 处 → **剩 5 处**。预算 **224 → 171 → 64 → 34**
-（codegen 124 → 17、linker 63 → 10、typechecker 18 → 2、cli 7 → 1；parser / formatter / main 归零后 file 行删除）。
-剩下的 34 已经不是「还没来得及改的数组读取」：json.parse 25、arrays.pop 3、linker 错误路径 arrays.get 5、op-add 1。
+`compiler/linker.tll` 58 处 → **剩 5 处**。预算 **224 → 171 → 64 → 34 → 9**
+（codegen 124 → 17 → 1、linker 63 → 10 → 6、typechecker 18 → 2、cli 7 → 1 → 0、driver 4 → 0；
+parser / formatter / main 归零后 file 行删除）。
+剩下的 9 处已经不是「还没来得及改的数组读取」：arrays.pop 3、linker 错误路径 arrays.get 5、op-add 1。
 linker 剩的 5 处元素类型由 typechecker 决定、在 linker 里证不出来，故不动也不算隐瞒。
-取证：`docs/study/evidence/core013-site-reduction-1/2/3.txt`，以及三版原始站点报告
-`core013-sites-171.txt` / `-64.txt` / `-34.txt`（可逐行复核，不必信数字）。
+取证：`docs/study/evidence/core013-site-reduction-1/2/3/4.txt`，以及四版原始站点报告
+`core013-sites-171.txt` / `-64.txt` / `-34.txt` / `-9.txt`（可逐行复核，不必信数字）。
+
+**第六片：`json.parse` 25 → 0，靠的是给语言加两个入口，不是给检查器放宽**（2027-01-02）：
+新增 `json.parseMap(243) -> map`、`json.parseList(244) -> array`，形状写在**被调用方**而不是调用点的期望里；
+解析结果不是声明形状就抛可捕获错误，文本不是 JSON 也抛（`json.parse` 对坏文本回 null，「null 当 map 用」
+正是 typed read 要堵的假话）。依据是 25 处里 24 处其实是 `json.parse("{}")`——本语言写「一个新的空 map」的旧习惯，
+它们改叫 `json.parseMap("{}")`；driver 唯一一处真解析改叫 `json.parseMap(source)`。`json.parse` 保持 `any`
+是故意的：它是非类型化入口，不是缺签名。
+自举顺序绕开鸡生蛋：先只改表项（builtin.c + codegen 索引表 + builtin_symbols + spec）→ 重建 host →
+用**旧** tllc 重造种子 → bootstrap → 再替换 25 处调用点 → 再 bootstrap（stage2 455 语句、errors 0、
+sites 34 → 9）。验收 `tests/acceptance/30_json_typed_parse.tll` 钉住两条正常路径、两处形状不符抛出、
+两处坏文本抛出、以及「解析结果当场当 map/list 用」——后者编译时若没有类型就会重新冒站点。
+
+**第六片顺手抓到一个「改名绕过」的真身**：`compiler/builtin_symbols.tll` 里 `arrays.getMap` 声明的是小写 `"map"`，
+`fs.readRange` / `fs.readTail` 同样是 `"map"`，而 `tc_typeFromName` 只认 `"Map"`（大写）与 `"List"`——
+也就是说 `getMap` 站点从来没有真拿到 Map 类型，只是**没被记录**（返回 `auto` 就不进站点报告）。
+这正是 §「不许做的事」第一条的活样本：换个名字继续读垃圾。三处已改为 `"Map"`。检查器的规范词汇因此被钉死为
+`int/float/str/bool/void/Null/List/Map`，写别的一律当 `auto`——这条要靠门禁守，不能靠记性。
 
 **分类规矩（第四片总结）**：要按「消费这个值的那段代码」判定，不能按字段名判定。同名字段两种形状是真实存在的：
 `stmt.names` 在 linker 里是 `{name, alias}` map 列表，在 codegen 里是字符串列表（解构变量名）；
@@ -103,10 +121,12 @@ linker 剩的 5 处元素类型由 typechecker 决定、在 linker 里证不出�
 1. ~~`compiler/codegen.tll` 124 处~~（可证部分已清零，剩 17 处非数组成分）；
 2. ~~typechecker 18 / cli 7 / parser 4 / driver 4 / formatter 2 / main 2~~（第五片扫完 30 处；driver 剩 4 处全是 `json.parse`，
    并入第 3 项）；
-3. `json.parse` 25 处：JSON 解析结果是 `any` 树，属真异构，**先不动**——要么给出「返回 map/list」的解析入口，
-   要么在类型检查器里给这个 builtin 一条证明规则，这是设计问题不是改名问题；这是现在最大的一块（25/34）；
+3. ~~`json.parse` 25 处~~（第六片：给了「返回 map/list」的解析入口 `json.parseMap` / `json.parseList`，
+   25 处全部换掉，`json.parse` 保留为非类型化入口）；
 4. `arrays.pop` 3 处：六个 typed reader 里没有 pop 对应物（popInt/popMap…），弹出的值仍是 `any`，
    同样属语言级决定；`op-add` 1 处大概率是「加法两侧类型不同」，属 CORE-005 范畴。
 
 **不许做的事**：把 `arrays.get` 换成 `arrays.getMap` 然后不加类型检查（等于换个名字继续读垃圾）；
 把预算文件调高而不写理由。
+把 builtin 的返回类型名写成检查器不认识的大小写（`"map"`）——那不是没有站点，那是站点消失了而类型没拿到，
+第六片就是这样白丢了几十处「看起来已经换过」的读取。

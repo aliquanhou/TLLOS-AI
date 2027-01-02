@@ -286,6 +286,42 @@ TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
         return tll_string("");
     }
 
+    /* json typed parses (243-244) - CORE-013 sixth slice
+     * ------------------------------------------------
+     * json.parse answers `any`, so all 25 of its return sites in the compiler are
+     * unproven sites - and 24 of them are not parsing anything at all:
+     * `json.parse("{}")` is how this language writes "a new empty map", because a
+     * bare `{}` in statement position parses as a block. A typed entry point makes
+     * the shape part of the contract instead of a hope at the call site:
+     *   json.parseMap(text)  -> map   (raises unless the text is a JSON object)
+     *   json.parseList(text) -> list  (raises unless it is a JSON array)
+     * Malformed text is a raise too: tll_parse_json answers null there, and null
+     * handed back as a map is exactly the lie the typed reads exist to stop.
+     * This is not a rename to silence the checker: the callee owns the shape, the
+     * call site proves nothing. */
+    if (idx == 243 || idx == 244) {
+        const char *fnName   = (idx == 243) ? "json.parseMap" : "json.parseList";
+        const char *wantName = (idx == 243) ? "a JSON object" : "a JSON array";
+        char message[256];
+        if (argCount < 1 || args[0].type != TLL_STRING) {
+            snprintf(message, sizeof message, "%s expects a string as argument 1, got %s",
+                     fnName, argCount < 1 ? "nothing" : convertTypeName(args[0].type));
+            tll_vm_throw(vm, message);
+            return tll_null();
+        }
+        const char *p = args[0].as.string;
+        TLLValue v = tll_parse_json(&p);
+        int ok = (idx == 243) ? (v.type == TLL_MAP) : (v.type == TLL_ARRAY);
+        if (!ok) {
+            snprintf(message, sizeof message, "%s expects %s, got %s",
+                     fnName, wantName, convertTypeName(v.type));
+            tll_vm_throw(vm, message);
+            tll_value_free(v);
+            return tll_null();
+        }
+        return v;
+    }
+
     /* math (5-23) */
     if (idx >= 5 && idx <= 23) {
         double x = (argCount > 0) ? ((args[0].type==TLL_INT)?(double)args[0].as.integer:args[0].as.floating) : 0;

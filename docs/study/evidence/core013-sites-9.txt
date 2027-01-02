@@ -1,0 +1,10 @@
+sites 9
+compiler/typechecker.tll:85	builtin-return:arrays.pop
+compiler/typechecker.tll:93	builtin-return:arrays.pop
+compiler/codegen.tll:236	op-add
+compiler/linker.tll:1067	builtin-return:arrays.pop
+compiler/linker.tll:1221	builtin-return:arrays.get
+compiler/linker.tll:1252	builtin-return:arrays.get
+compiler/linker.tll:1257	builtin-return:arrays.get
+compiler/linker.tll:1270	builtin-return:arrays.get
+compiler/linker.tll:1275	builtin-return:arrays.get

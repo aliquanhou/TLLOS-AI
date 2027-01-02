@@ -37,6 +37,11 @@ export fn builtinReturnTypeName(mod: string, name: string) -> string {
     }
     if mod == "json" {
         if name == "stringify" { return "str" }
+        // CORE-013 sixth slice: a parse with a declared shape. The shape is the
+        // callee's contract - it raises when the text is not that shape - so the
+        // call site proves the type instead of hoping for it.
+        if name == "parseMap" { return "Map" }
+        if name == "parseList" { return "List" }
     }
     if mod == "math" {
         if name == "sqrt" { return "float" }
@@ -139,7 +144,7 @@ export fn builtinReturnTypeName(mod: string, name: string) -> string {
         if name == "getFloat" { return "float" }
         if name == "getText" { return "str" }
         if name == "getList" { return "List" }
-        if name == "getMap" { return "map" }
+        if name == "getMap" { return "Map" }
         if name == "getBool" { return "bool" }
     }
     if mod == "convert" {
@@ -153,8 +158,8 @@ export fn builtinReturnTypeName(mod: string, name: string) -> string {
     }
     if mod == "fs" {
         if name == "readFile" { return "str" }
-    if name == "readRange" { return "map" }
-    if name == "readTail" { return "map" }
+    if name == "readRange" { return "Map" }
+    if name == "readTail" { return "Map" }
         if name == "writeFile" { return "bool" }
         if name == "appendFile" { return "bool" }
         if name == "exists" { return "bool" }

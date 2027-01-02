@@ -129,12 +129,12 @@ let cg_unresolved: list = []
 let cg_builtinValue: list = []
 
 // Native maps (map field access is reliable after undefined->null fix)
-let cg_fnMap: map = json.parse("{}")
-let cg_fnDeclMap: map = json.parse("{}")
-let cg_varMap: map = json.parse("{}")
-let cg_globalMap: map = json.parse("{}")
-let cg_enumMap: map = json.parse("{}")  // EnumName -> { variantName: value }
-let cg_methodDispatchMap: map = json.parse("{}")  // TypeName -> { methodName: fnName }
+let cg_fnMap: map = json.parseMap("{}")
+let cg_fnDeclMap: map = json.parseMap("{}")
+let cg_varMap: map = json.parseMap("{}")
+let cg_globalMap: map = json.parseMap("{}")
+let cg_enumMap: map = json.parseMap("{}")  // EnumName -> { variantName: value }
+let cg_methodDispatchMap: map = json.parseMap("{}")  // TypeName -> { methodName: fnName }
 let cg_anonCounter = 0
 
 // ============ Map helpers ============
@@ -317,7 +317,7 @@ fn cg_collectFunctions(stmts: auto, parentName: auto, srcPath: auto) -> void {
                     arrays.push(cg_functions, fnObj)
                     // Register in dispatch map
                     if cg_methodDispatchMap[stmt.typeName] == null {
-                        cg_methodDispatchMap[stmt.typeName] = json.parse("{}")
+                        cg_methodDispatchMap[stmt.typeName] = json.parseMap("{}")
                     }
                     cg_methodDispatchMap[stmt.typeName][mFn.name] = mangledName
                     // Recursively collect nested functions in method body
@@ -585,10 +585,10 @@ export fn compile(program: map) -> map {
     cg_curLine = 0
     cg_curCol = 0
     cg_currentLocalCount = 0
-    cg_fnMap = json.parse("{}")
-    cg_fnDeclMap = json.parse("{}")
-    cg_varMap = json.parse("{}")
-    cg_globalMap = json.parse("{}")
+    cg_fnMap = json.parseMap("{}")
+    cg_fnDeclMap = json.parseMap("{}")
+    cg_varMap = json.parseMap("{}")
+    cg_globalMap = json.parseMap("{}")
     cg_anonCounter = 0
     cg_unresolved = []
     cg_builtinValue = []
@@ -628,13 +628,13 @@ export fn compile(program: map) -> map {
     arrays.push(cg_functions, mainFn)
 
     // Collect Enum declarations for variant resolution (must be before function body compilation)
-    cg_enumMap = json.parse("{}")
+    cg_enumMap = json.parseMap("{}")
     let eci = 0
     while eci < arrays.length(stmts) {
         let estmt = arrays.getMap(stmts, eci)
         if estmt.kind == "Enum" {
             let enumName = estmt.name
-            let variantMap = json.parse("{}")
+            let variantMap = json.parseMap("{}")
             let nextValue = 0
             let evi = 0
             while evi < arrays.length(estmt.variants) {
@@ -685,7 +685,7 @@ export fn compile(program: map) -> map {
     // Compile main
     cg_currentFn = arrays.getMap(cg_functions, cg_mainFnIndex)
     cg_regCount = 0
-    cg_varMap = json.parse("{}")
+    cg_varMap = json.parseMap("{}")
     cg_labelCounter = 0
     cg_instructions = []
     cg_positions = []
@@ -727,7 +727,7 @@ export fn compile(program: map) -> map {
         let estmt = arrays.getMap(stmts, ei)
         if estmt.kind == "Enum" {
             let enumName = estmt.name
-            let variantMap = json.parse("{}")
+            let variantMap = json.parseMap("{}")
             let nextValue = 0
             let vi = 0
             while vi < arrays.length(estmt.variants) {
@@ -873,7 +873,7 @@ fn cg_compileFunction(fnDecl: map) -> void {
     // CORE-017: 每个函数体从空的 finally 栈开始（外层 try 的 finally 不能渗进内层函数）
     let savedFinallyStack = cg_finallyStack
     cg_finallyStack = []
-    cg_varMap = json.parse("{}")
+    cg_varMap = json.parseMap("{}")
     cg_labelCounter = 0
     cg_instructions = []
     cg_positions = []
@@ -2429,6 +2429,10 @@ fn cg_getBuiltinIndex(modName: string, fnName: string) -> int {
     if modName == "json" {
         if fnName == "parse" { return 3 }
         if fnName == "stringify" { return 4 }
+        // CORE-013: parse answers `any`; these two answer a declared shape and
+        // raise when the text is not that shape, so the call site is provable.
+        if fnName == "parseMap" { return 243 }
+        if fnName == "parseList" { return 244 }
     }
     if modName == "math" {
         if fnName == "sqrt" { return 5 }

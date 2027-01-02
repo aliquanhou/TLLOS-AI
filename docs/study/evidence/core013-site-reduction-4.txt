@@ -1,0 +1,119 @@
+CORE-013 sixth slice - evidence
+2027-01-02, branch fix/host-single-exit-channel, repo F:\TLLOS-AI-study
+
+WHAT THIS SLICE DID
+-------------------
+The 25 `json.parse` return sites were the largest remaining block (25 of 34). They were not
+removed by widening the checker; the language got two entry points that declare their shape,
+and the call sites moved to them.
+
+  json.parseMap(text)  -> map    (builtin index 243, host/c/builtin.c)
+  json.parseList(text) -> array  (builtin index 244, host/c/builtin.c)
+
+Both raise a catchable error when the parsed value is not the declared shape, and also when the
+text is not JSON at all (`json.parse` answers null there; a null handed back as a map is exactly
+the lie the typed reads exist to stop).
+
+WHY THIS IS THE RIGHT ANSWER FOR THESE SITES (measured, not assumed)
+--------------------------------------------------------------------
+Of the 25 sites, 24 were `json.parse("{}")` - the established way in this language to write
+"a new empty map" (`{}` in statement position parses as a block). One site, tools/TLLC/
+compiler_driver.tll:77, parsed real source text. So 24 sites wanted a Map and 1 wanted a Map:
+  json.parse("{}")  -> json.parseMap("{}")   24 sites (codegen 16, linker 4, cli 1, driver 3)
+  json.parse(source)-> json.parseMap(source)  1 site   (driver:77)
+`json.parse` itself stays `any` on purpose: it is the untyped entry point, not a missing signature.
+
+A SILENT WRONG ANSWER FOUND ON THE WAY (and fixed)
+--------------------------------------------------
+compiler/builtin_symbols.tll declared:
+  arrays.getMap   -> "map"   (lowercase)
+  fs.readRange    -> "map"   (lowercase)
+  fs.readTail     -> "map"   (lowercase)
+while compiler/typechecker.tll's tc_typeFromName only recognizes "Map" and "List" and answers
+typeAuto() for anything else. Consequence: those calls never received a Map type - they
+disappeared from the site report instead. That is the "rename it and keep reading garbage"
+practice that docs/language/type-closure.md forbids, present in the tree, invisible to the
+budget gate (a site that returns auto is simply not recorded).
+Fixed to "Map" in all four places (including the two new json entries, written as "Map"/"List").
+Canonical vocabulary is now pinned by the registry: int/float/str/bool/void/Null/List/Map.
+
+SELF-HOSTING ORDER (to avoid the chicken-and-egg)
+-------------------------------------------------
+The seed compiler (compiler/compiler.tllbc) does not know index 243/244, so the new call sites
+cannot be compiled by it. Order that works, used for this slice:
+  1. host change + builtin tables only (no call-site change)  -> scripts\build.bat
+  2. compile the compiler with the OLD tllc -> new seed:
+       host\c\tllvm.exe tools\TLLC\tllc.tllbc compile compiler/compiler.tll -o compiler/compiler.tllbc
+  3. scripts\bootstrap-tllc.bat  (seed now knows 243/244; stage2 statements=455, errors=0)
+  4. replace the 25 call sites
+  5. scripts\bootstrap-tllc.bat again -> stage2 statements=455, errors=0, sites 34 -> 9
+
+MEASURED (the numbers in this file come from these commands, not from counting by hand)
+--------------------------------------------------------------------------------------
+$env:TLL_TYPE_REPORT=<file>
+host\c\tllvm.exe tools\TLLC\tllc.tllbc compile tools/TLLC/main.tll -o <tmp>
+
+before this slice (fifth slice baseline, docs/study/evidence/core013-sites-34.txt):
+  sites 34
+after the builtin entries only (call sites still json.parse):
+  sites 34   (unchanged - adding a builtin changes nothing until it is called)
+after the 25 call-site replacements + second bootstrap:
+  sites 9    (docs/study/evidence/core013-sites-9.txt)
+    compiler/typechecker.tll:85   builtin-return:arrays.pop
+    compiler/typechecker.tll:93   builtin-return:arrays.pop
+    compiler/linker.tll:1067      builtin-return:arrays.pop
+    compiler/linker.tll:1221      builtin-return:arrays.get
+    compiler/linker.tll:1252      builtin-return:arrays.get
+    compiler/linker.tll:1257      builtin-return:arrays.get
+    compiler/linker.tll:1270      builtin-return:arrays.get
+    compiler/linker.tll:1275      builtin-return:arrays.get
+    compiler/codegen.tll:236      op-add
+  => json.parse 25 -> 0. Remaining by reason: arrays.get 5, arrays.pop 3, op-add 1.
+
+Budget file lowered in the same commit (docs/quality/typecheck-budget.txt):
+  total 34 -> 9 ; file lines: linker 10 -> 6, typechecker 2, codegen 17 -> 1,
+  cli 1 -> removed (zero), compiler_driver 4 -> removed (zero) ; reason json.parse removed.
+
+ACCEPTANCE PROGRAM
+------------------
+tests/acceptance/30_json_typed_parse.tll (+ .expected.txt, CRLF)
+Compiled and run output (7 lines, exit 0 both):
+  map ok a=7
+  list ok len=3 first=4
+  map raised: json.parseMap expects a JSON object, got array
+  list raised: json.parseList expects a JSON array, got map
+  map raised: json.parseMap expects a JSON object, got null
+  list raised: json.parseList expects a JSON array, got null
+  empty=map keys_type=array
+The first two lines also prove the checking claim: `m["a"]` and `l[0]` compile with no unproven
+site, i.e. the value really is typed at the call site, not merely unrecorded.
+
+Full suite after the slice: scripts\compile-tests.bat -> compile failures 0 ;
+scripts\run-tests.bat -> Total 62 / Passed 62 / Failed 0 / scope assertions 95/95.
+
+GATES (all run locally before the push; pwsh -NoProfile -File scripts\<gate>.ps1)
+-------------------------------------------------------------------------------
+verify-type-budget                exit 0  TYPE-BUDGET=PASS (frozen at 9 sites)
+verify-builtin-signatures         exit 0  144 called, 66 excluded, 210 entries, 0 violations
+verify-builtin-spec-conformance   exit 0  0 violations
+verify-typecheck-gate             exit 0  7 assertions passed
+verify-language-claims            exit 0  (needed the four doc counts below)
+verify-ledger                     exit 0  LEDGER GATE PASSED
+verify-gaps                       exit 0  16 mappings valid
+verify-workflow-yaml              exit 0  WORKFLOW_LINT=PASS
+verify-spec-anchors               exit 0  22 checks passed
+verify-spec-examples              exit 0
+verify-deferred-builtins          exit 0  15 checks passed
+verify-semantics-freeze           exit 0  SEMANTICS_FREEZE=PASS
+
+Doc counts that had to move with the registry (the claims gate checks them against measurement):
+spec/LANGUAGE.md  §5 json row 2 -> 4 slots, indices "3-4" -> "3-4, 243-244"
+spec/LANGUAGE.md  §7 Constants 5801 -> 5809, Instructions 31446 -> 31470 (tllc info)
+spec/LANGUAGE.md  §9 "All 29 acceptance programs" -> 30
+spec/BUILTINS.json total_defined 208 -> 210, total_range "221-242" -> "221-244"
+spec/BUILTINS.md  Total defined 202 -> 210, json section idx 3-4, 243-244
+scripts/verify-builtin-signatures.ps1: argOverride {"{}"} / {"[]"} for the two typed parses -
+  without them the probe would feed "" and only ever exercise the raise path.
+
+STATUS: CORE-013 stays E0. 9 sites remain (arrays.pop 3, arrays.get 5 in the linker's error
+reporting, op-add 1), and the ledger rule is 0 sites before E1.

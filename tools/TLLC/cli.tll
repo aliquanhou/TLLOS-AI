@@ -5,7 +5,7 @@
 // args: array of strings (process.argv, excluding program name)
 // Returns: {command, input, output, ok, error}
 fn parseArgs(args: list) -> map {
-    let result = json.parse("{}")
+    let result = json.parseMap("{}")
     result["ok"] = false
     result["command"] = ""
     result["input"] = ""

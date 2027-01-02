@@ -72,7 +72,7 @@ fn tool_call(registry: map, capSet: map, name: string, input, context) {
 fn tool_unregister(registry: map, name: string) -> map {
     let tools = registry["tools"]
     let names = map.keys(tools)
-    let rebuilt = json.parse("{}")
+    let rebuilt = json.parseMap("{}")
     let i = 0
     while i < arrays.length(names) {
         let key = convert.toString(arrays.get(names, i))

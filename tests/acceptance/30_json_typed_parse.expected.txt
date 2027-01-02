@@ -1,0 +1,7 @@
+map ok a=7
+list ok len=3 first=4
+map raised: json.parseMap expects a JSON object, got array
+list raised: json.parseList expects a JSON array, got map
+map raised: json.parseMap expects a JSON object, got null
+list raised: json.parseList expects a JSON array, got null
+empty=map keys_type=array

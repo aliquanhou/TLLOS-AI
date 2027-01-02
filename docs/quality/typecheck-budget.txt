@@ -12,21 +12,19 @@
 # CORE-013 tracks the real fix: give dynamic container reads a provable return type.
 # Lowering these numbers without that fix is not progress, it is hiding.
 
-total 34
+total 9
 
 # per file: where the blind spots live
 # (parser.tll, formatter.tll and main.tll reached zero in the fifth slice and were
-#  removed - a file line with no measured site is a stale entry and fails the gate)
-file compiler/codegen.tll 17
-file compiler/linker.tll 10
+#  removed - a file line with no measured site is a stale entry and fails the gate;
+#  cli.tll and compiler_driver.tll joined them in the sixth)
+file compiler/linker.tll 6
 file compiler/typechecker.tll 2
-file tools/TLLC/cli.tll 1
-file tools/TLLC/compiler_driver.tll 4
+file compiler/codegen.tll 1
 
 # per reason: what could not be proven
 reason builtin-return:arrays.get 5
 reason builtin-return:arrays.pop 3
-reason builtin-return:json.parse 25
 reason op-add 1
 
 # 2027-01-02 (CORE-013 third slice): baseline lowered 224 -> 171 by replacing 53 of
@@ -64,3 +62,25 @@ reason op-add 1
 # design question, not the next mechanical edit - the typed readers have no pop or
 # parse-with-declared-result counterpart yet.
 # Site reports for every baseline are in docs/study/evidence/ (sites-171/64/34.txt).
+
+# 2027-01-02 (CORE-013 sixth slice): baseline lowered 34 -> 9. Two things happened,
+# and only one of them is a number going down.
+#
+# 1. json.parse 25 -> 0. Two typed parses were added to the language instead of the
+#    checker being widened: json.parseMap(243) -> map and json.parseList(244) ->
+#    array, both raising when the text is not that shape (and raising on malformed
+#    text, where json.parse answers null). 24 of the 25 sites were
+#    `json.parse("{}")` - the old way to write "a new empty map"; they now call
+#    json.parseMap("{}"), and driver's one real parse calls json.parseMap(source).
+#    json.parse stays `any` on purpose: it is the untyped entry point, not a
+#    missing signature.
+# 2. A silent wrong answer was found while doing (1) and fixed: builtin_symbols.tll
+#    claimed arrays.getMap returns "map" (lowercase) and fs.readRange/readTail too.
+#    tc_typeFromName only knows "Map", so those calls returned auto - the site
+#    disappeared from the count without the type ever being proven. That is the
+#    "rename it and keep reading garbage" the header above forbids. All of them now
+#    say "Map"; the checker's canonical vocabulary is int/float/str/bool/void/Null/
+#    List/Map and nothing else.
+#
+# Remaining 9 by reason: arrays.get 5 (the linker's error paths), arrays.pop 3,
+# op-add 1. Nothing that a renamed builtin could remove.

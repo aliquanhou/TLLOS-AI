@@ -1,0 +1,46 @@
+// CORE-013 (sixth slice): a JSON parse that declares its shape
+//
+// json.parse answers `any`, which is why all 25 of its return sites inside the
+// compiler were unproven checker sites. 24 of those were not parsing anything:
+// `json.parse("{}")` is how this language used to write "a new empty map".
+//
+// json.parseMap(243) / json.parseList(244) put the shape in the callee instead of
+// the hope at the call site, and they raise rather than answer a lie:
+//   - text that parses to the wrong shape raises
+//   - text that is not JSON at all raises (json.parse answers null there, and a
+//     null returned as a map is the same lie the typed reads exist to stop)
+//
+// What this program pins: the happy path, both wrong-shape raises, the malformed
+// raise, and that the result is usable as a map/list straight away - `m["a"]`
+// below compiles without an unproven site, which is the whole point.
+
+fn shapeOfMap(text: string) -> string {
+    try {
+        let m = json.parseMap(text)
+        return "map ok a=" + convert.toString(m["a"])
+    } catch e { return "map raised: " + convert.toString(e) }
+}
+
+fn shapeOfList(text: string) -> string {
+    try {
+        let l = json.parseList(text)
+        return "list ok len=" + convert.toString(arrays.length(l)) + " first=" + convert.toString(l[0])
+    } catch e { return "list raised: " + convert.toString(e) }
+}
+
+fn main() -> void {
+    io.println(shapeOfMap("{\"a\": 7}"))
+    io.println(shapeOfList("[4, 5, 6]"))
+
+    // wrong shape for the claimed type
+    io.println(shapeOfMap("[1, 2]"))
+    io.println(shapeOfList("{\"a\": 1}"))
+
+    // not JSON at all: must raise, must not come back as null
+    io.println(shapeOfMap("not json"))
+    io.println(shapeOfList("not json"))
+
+    // the old empty-map idiom, now typed
+    let empty = json.parseMap("{}")
+    io.println("empty=" + convert.typeOf(empty) + " keys_type=" + convert.typeOf(map.keys(empty)))
+}

@@ -123,6 +123,12 @@ $argOverride = @{
     'http.parseJSON' = @('"{}"')
     'json.parse' = @('"{}"')
     'json.stringify' = @('0')
+    # CORE-013 typed parses raise unless the text is the declared shape, so the
+    # dummy "" (which is not JSON at all) would only ever exercise the raise path.
+    # Each gets text of exactly its own shape; the gate then checks that the value
+    # coming back is the type the registry promises.
+    'json.parseMap' = @('"{}"')
+    'json.parseList' = @('"[]"')
     # CORE-013 typed reads are deliberately partial: they raise on a wrong
     # element type or a bad index instead of answering null. The dummy `[]`
     # would therefore only ever exercise the raise path, so each one is given a

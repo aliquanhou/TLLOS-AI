@@ -2,7 +2,7 @@
 
 **Version**: 1.3
 **Status**: Genesis 0-97 FROZEN; later extensions are listed per block below
-**Total defined**: 202 builtins (idx 0-97, 120-144, 150-158, 160-166, 180-184, 190-194, 200-214, 221-224, 226-236)
+**Total defined**: 210 builtins (idx 0-97, 120-144, 150-158, 160-166, 180-184, 190-194, 200-214, 221-244)
 **Reserved**: 98-119 (deferred); 159 (区间 150..159 内被 builtin.c 派发，sqlite_builtin_invoke 只实现 150-158，159 命中 default 诊断); 167-179 (区间 160..179 内被 builtin.c 派发，crypto_builtin_invoke 只实现 160-166，其余命中 default 诊断); 185-189 (区间 180..189 内被 builtin.c 派发，password_builtin_invoke 只实现 180-184，其余命中 default 诊断); 195-199 (区间 190..199 内被 builtin.c 派发，hmac_builtin_invoke 只实现 190-194，其余命中 default 诊断); 215-219 (区间 210..219 内被 builtin.c 派发，ffi_builtin_invoke 只实现 210-214，其余命中 default 诊断)
 
 > GENERATED FILE — do not edit by hand.
@@ -20,12 +20,14 @@
 | 1 | `io.print` | `(value) -> void` |
 | 2 | `io.readLine` | `(string?) -> string` |
 
-## json (Stdlib) — idx 3-4
+## json (Stdlib) — idx 3-4, 243-244
 
 | # | Name | Signature |
 |---|------|-----------|
 | 3 | `json.parse` | `(string) -> any` |
 | 4 | `json.stringify` | `(value) -> string` |
+| 243 | `json.parseMap` | `(string) -> map` |
+| 244 | `json.parseList` | `(string) -> array` |
 
 ## math (Stdlib) — idx 5-23
 
