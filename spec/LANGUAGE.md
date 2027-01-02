@@ -290,7 +290,7 @@ A VM implementation is **TLL v1.1 Conformant** if it passes:
    still change operand layout, so they are not part of the conformance floor.
 2. The behaviour of all 180 implemented builtins — 202 registered slots minus the 22
    deferred agent/workflow slots, which must throw a catchable error instead.
-3. All 25 acceptance programs under `tests/acceptance/*.tll`.
+3. All 26 acceptance programs under `tests/acceptance/*.tll`.
 4. Closure tests (A-H, 8 categories)
 5. Exception tests (6 categories)
 6. Module system tests

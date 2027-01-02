@@ -1,0 +1,12 @@
+floor=3:int
+ceil=4:int
+round=4:int
+floor_neg=-2
+sqrt=float
+get_floor_index=q
+get_int_index=q
+bytes_type=bytes
+bytes_slice_type=bytes
+bytes_hex=6162
+writefile_type=bool
+mkdir_type=bool

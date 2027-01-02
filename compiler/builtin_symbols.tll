@@ -41,9 +41,9 @@ export fn builtinReturnTypeName(mod: string, name: string) -> string {
     if mod == "math" {
         if name == "sqrt" { return "float" }
         if name == "abs" { return "float" }
-        if name == "floor" { return "float" }
-        if name == "ceil" { return "float" }
-        if name == "round" { return "float" }
+        if name == "floor" { return "int" }
+        if name == "ceil" { return "int" }
+        if name == "round" { return "int" }
         if name == "min" { return "float" }
         if name == "max" { return "float" }
         if name == "pow" { return "float" }
@@ -110,17 +110,17 @@ export fn builtinReturnTypeName(mod: string, name: string) -> string {
     }
     if mod == "arrays" {
         if name == "length" { return "int" }
-        if name == "push" { return "void" }
+        if name == "push" { return "int" }
         if name == "pop" { return "" }
         if name == "shift" { return "" }
-        if name == "unshift" { return "void" }
+        if name == "unshift" { return "int" }
         if name == "concat" { return "List" }
         if name == "slice" { return "List" }
         if name == "includes" { return "bool" }
         if name == "indexOf" { return "int" }
         if name == "join" { return "str" }
-        if name == "reverse" { return "void" }
-        if name == "sort" { return "void" }
+        if name == "reverse" { return "List" }
+        if name == "sort" { return "List" }
         if name == "filter" { return "List" }
         if name == "map" { return "List" }
         if name == "reduce" { return "" }
@@ -129,7 +129,7 @@ export fn builtinReturnTypeName(mod: string, name: string) -> string {
         if name == "some" { return "bool" }
         if name == "every" { return "bool" }
         if name == "flat" { return "List" }
-        if name == "fill" { return "void" }
+        if name == "fill" { return "List" }
         if name == "range" { return "List" }
     }
     if mod == "convert" {
@@ -145,17 +145,17 @@ export fn builtinReturnTypeName(mod: string, name: string) -> string {
         if name == "readFile" { return "str" }
     if name == "readRange" { return "map" }
     if name == "readTail" { return "map" }
-        if name == "writeFile" { return "void" }
-        if name == "appendFile" { return "void" }
+        if name == "writeFile" { return "bool" }
+        if name == "appendFile" { return "bool" }
         if name == "exists" { return "bool" }
-        if name == "mkdir" { return "void" }
-        if name == "remove" { return "void" }
+        if name == "mkdir" { return "bool" }
+        if name == "remove" { return "bool" }
         if name == "listDir" { return "List" }
         if name == "isFile" { return "bool" }
         if name == "isDir" { return "bool" }
         if name == "fileSize" { return "int" }
-        if name == "copyFile" { return "void" }
-        if name == "rename" { return "void" }
+        if name == "copyFile" { return "bool" }
+        if name == "rename" { return "bool" }
     }
     if mod == "process" {
         if name == "exit" { return "void" }

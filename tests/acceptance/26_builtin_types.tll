@@ -1,0 +1,36 @@
+// CORE-012 (fourth half): the builtin types that lied
+//
+// Every line here failed before this slice, and every line is a type, not a
+// value: the published registry said one thing, the type checker's table said
+// another, and convert.typeOf() - the referee - said a third.
+//
+//   1) math.floor/ceil/round were declared int and returned float. The float then
+//      travelled on: arrays.get(a, math.floor(1.9)) read the double through the
+//      union's as.integer and answered element 0, so the wrong element came back
+//      with no diagnostic at all.
+//   2) convert.typeOf answered "unknown" for the bytes type, the one documented
+//      type the language could not name (BYTES-TYPE-SPEC-1).
+//   3) fs.writeFile and its five siblings report success as bool. The registry
+//      said void, so a caller that checked the result was told nothing.
+//
+// The gate that keeps this honest for all 202 builtins is
+// scripts/verify-builtin-signatures.ps1: it calls each callable builtin with its
+// declared parameters and compares convert.typeOf() to the declared return.
+fn main() -> void {
+    io.println("floor=" + convert.toString(math.floor(3.7)) + ":" + convert.typeOf(math.floor(3.7)))
+    io.println("ceil=" + convert.toString(math.ceil(3.2)) + ":" + convert.typeOf(math.ceil(3.2)))
+    io.println("round=" + convert.toString(math.round(3.5)) + ":" + convert.typeOf(math.round(3.5)))
+    io.println("floor_neg=" + convert.toString(math.floor(-1.5)))
+    io.println("sqrt=" + convert.typeOf(math.sqrt(4)))
+
+    let names = ["p", "q", "r"]
+    io.println("get_floor_index=" + convert.toString(arrays.get(names, math.floor(1.9))))
+    io.println("get_int_index=" + convert.toString(arrays.get(names, 1)))
+
+    io.println("bytes_type=" + convert.typeOf(bytes.fromString("ab")))
+    io.println("bytes_slice_type=" + convert.typeOf(bytes.slice(bytes.fromString("ab"), 0, 1)))
+    io.println("bytes_hex=" + bytes.toHex(bytes.fromString("ab")))
+
+    io.println("writefile_type=" + convert.typeOf(fs.writeFile("", "x")))
+    io.println("mkdir_type=" + convert.typeOf(fs.mkdir("")))
+}

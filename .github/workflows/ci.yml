@@ -146,6 +146,15 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-opcode-conformance.ps1
 
+      # CORE-012: the third face of "declaration == implementation". The published
+      # registry, the checker's belief table and convert.typeOf() must agree, and the
+      # agreement is produced by calling every callable builtin with its declared
+      # parameters - not by reading comments. Exclusions are allowed only where a
+      # marker in the implementing file proves the reason.
+      - name: Builtin signatures (registry == checker == runtime call site)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-builtin-signatures.ps1
+
       # TOOL-001: the harness has to run, and the committed baseline has to be
       # internally true. CI deliberately does NOT judge the 5% reproducibility
       # here - a 2 vCPU runner cannot hold 5% for a microbenchmark, so a red

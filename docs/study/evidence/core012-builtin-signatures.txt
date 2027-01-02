@@ -1,0 +1,195 @@
+CORE-012 第四片：202 个 builtin 的签名第一次真的被"调用"过
+============================================================
+日期：2027-01-02（UTC+8）
+仓库：F:\TLLOS-AI-study，分支 fix/host-single-exit-channel
+上一片：commit 7168ed3（opcode 面门禁，CI run 53242107594 success 30/30）
+本文每一句都抄自当轮真跑输出。
+
+0. 结论先说
+-----------
+1) CORE-012 剩下的最后一个第三态（"202 个 builtin 的 params/return 是从 C dispatch 注释
+   读出来的，从未在调用点实测"）这一片关掉了。做法不是再读一遍注释，而是**生成程序把每个
+   能安全调用的 builtin 按声明参数真调一次，用 convert.typeOf() 看它到底返回什么**。
+   结果：136 个被真调，66 个排除，202 条全部纳入门禁。
+2) 第一次真调就撞出 8 处"规范说一套、实现做一套"：
+   · math.floor/ceil/round 声明 int、实际返回 float —— 而且这个 float 会顺着 union 被当
+     索引读成垃圾：`arrays.get(a, math.floor(1.9))` 实测返回 a[0]（"p"），应为 a[1]（"q"），
+     全程零诊断。这是本片最重的一条：不是文档错，是**错值**。
+   · fs.writeFile/appendFile/mkdir/remove/copyFile/rename 六个声明 void，实际都返回 bool
+     （写成功与否）。调用方被文档告知"什么都没有"。
+   · convert.typeOf 对 bytes 类型答 "unknown" —— BYTES-TYPE-SPEC-1 说 bytes 是一等类型，
+     语言却叫不出它的名字，于是 5 个 bytes.* 的返回类型天生无法被任何检查覆盖。
+3) 另外三处是"登记表自身的病"，不是语义错：
+   · fs.readRange / fs.readTail 用的键名是 `returns`（少了 r），任何读 `return` 的消费者
+     拿到 null —— 两个条目的返回类型在机器眼里一直是空的。
+   · http.serve 挂着 `"status": "stub"`，实际 host/c/http_server.c 里是真实现，7 个 http-*
+     集成套件都在用它。
+   · 登记表混用两套名字：返回类型里出现 `number`(4)、`List`(4)，参数里出现 `number`(7)。
+4) 处置原则：**能证明是错值的改实现，只是名字不统一的改文档**。
+   · 改实现（3 处）：math.floor/ceil/round 返回 int；convert.typeOf 认识 bytes；
+     arrays.get 遇到 float 索引做截断而不是读 union 垃圾。
+   · 改文档（登记表）：fs 六个 void→bool，readRange/readTail 键名修正，http.serve 去掉
+     陈旧 stub，math 的 abs/min/max/pow 返回 number→float（数学模块是浮点域，实测全走
+     tll_float），workflow 的 List→array。
+   · 改类型检查器（14 处，compiler/builtin_symbols.tll）：floor/ceil/round→int、
+     arrays.push/unshift→int、reverse/sort/fill→List、fs 六个→bool。理由：检查器的具体
+     类型是对用户的承诺，`void` 用在有返回值的函数上是**承诺错**，不是保守。
+5) 新门禁 `scripts/verify-builtin-signatures.ps1` 三面一起看、runtime 当裁判，全绿；
+   三条负向对照实测会红（伪造返回类型、把 List 写回登记表、编一个没有标记的排除理由）。
+
+1. 起点勘查（改之前真实是什么样）
+---------------------------------
+1.1 旧门禁自己承认没管签名
+  scripts/verify-builtin-spec-conformance.ps1 第 19-21 行原文：
+    "It does NOT assert argument types, return types, or runtime behaviour: those are
+     covered by scripts/run-tests.bat and the integration suites. This gate is a
+     text-level lockstep check and is honest about being only that."
+  即：名字→索引→宿主是否派发 查了；参数与返回 一条没查。
+
+1.2 三张脸（登记表 / 检查器 / 运行时）原来各说各话
+  实测方式：按声明参数生成 136 条调用，catches 全部包 try/catch，逐条打 convert.typeOf。
+  首轮结果：ok=125，MISMATCH=10，ERR=0，MISSING=1（MISSING 是我的输出解析 bug，见第 5 节）。
+  MISMATCH 明细（declared -> got）：
+    math.floor   int   -> float      math.ceil int -> float      math.round int -> float
+    fs.writeFile void  -> bool       fs.appendFile void -> bool  fs.mkdir void -> bool
+    fs.remove    void  -> bool       fs.copyFile void -> bool    fs.rename void -> bool
+    http.parseJSON map -> null（探针给的是空串，走的是解析失败路径；已在门禁里改用 "{}"）
+
+1.3 顺手量出来的登记表自病
+  fs.readRange / fs.readTail：JSON 里键名是 "returns"，因此 [string]$fn.return 为空。
+  全表 202 条里只有这 2 条带额外键（另一种形态：http.serve 多一个 "status": "stub"）。
+  params 词汇原有：number=7；returns 词汇原有：number=4、List=4、空=2。
+
+2. 错值那条的取证（最重的一条）
+-------------------------------
+改之前（tllvm.exe 未改）：
+  floor=3.0 type=float
+  lit=3.0
+  abs=5.0 type=float
+  get float idx=p        <- arrays.get(a, math.floor(1.9)) 返回 a[0]
+  get int idx=q
+原因在 host/c/builtin.c 的 arrays.get：`int i = (argCount>1)?(int)args[1].as.integer:0;`
+没有看 args[1].type，float 的 as.integer 读的是 double 的字节。
+改之后：
+  floor=3 type=int
+  get float idx=q        <- 同一个调用，现在答对了
+  btype=bytes            <- convert.typeOf(bytes)
+  flo=2.9 | int floor=2
+C 侧三处改动（host/c/builtin.c）：
+  case 7/8/9  return tll_int((long long)floor|ceil|round(x))，并写明为什么只改这三个
+              （math 是浮点域，min/max/abs/pow 在登记表里被定为 float）；
+  case 50     args[1] 按 type 取值：int 直取、float 截断、其他按 0（与缺参一致）；
+  case 78     convert.typeOf 增加 case TLL_BYTES: return tll_string("bytes")。
+
+3. 处置：三面各自改了什么
+-------------------------
+3.1 登记表 spec/BUILTINS.json
+  · fs.writeFile/appendFile/mkdir/remove/copyFile/rename：return void -> bool（6 条）
+  · fs.readRange/fs.readTail：键名 returns -> return（值本来就是 map）
+  · math.abs/min/max/pow：return number -> float（4 条；params 保留 number，"int 或 float"）
+  · http.serve：删掉陈旧的 "status": "stub"
+  · workflow.list/getHistory/getStates、agent.listMemory：return List -> array（4 条）
+  清完后返回类型词汇表只剩具体类型：
+    any=16, array=12, array<int>=4, array<map>=1, array<string>=7, bool=25, bytes=5,
+    float=16, int=36, map=15, map<string,string>=1, string=47, void=17  （合计 202）
+  参数词汇表：
+    any=13, any?=1, any...=2, array=24, array<int>=1, array<string>=2, bytes=8, float=11,
+    fn=8, int=60, int?=5, map=4, map?=9, number=7, string=109, string?=1
+
+3.2 类型检查器 compiler/builtin_symbols.tll（14 处）
+  floor/ceil/round float->int；arrays.push/unshift void->int；arrays.reverse/sort/fill
+  void->List；fs 六个 void->bool。
+  该文件自己的规矩（第 17-22 行）写明"只登记真的知道的类型，"" 表示 unknown，不许猜"，
+  所以它的 "" 被门禁放行；但具体名字写错就是承诺错，门禁不放行。
+
+3.3 实现 host/c/builtin.c（见第 2 节）
+
+3.4 新增回归 tests/acceptance/26_builtin_types.tll + .expected.txt（逐字节比对）
+  13 行输出全部钉住本片的三类事实（floor=3:int、get_floor_index=q、bytes_type=bytes、
+  writefile_type=bool 等）。run-tests 从 57 涨到 58，58/58 全过。
+  连带把 spec/LANGUAGE.md 第 293 行 "All 25 acceptance programs" 改成 26 —— 否则
+  verify-language-claims 会红（这正是"声明即被测"该有的联动）。
+
+4. 新门禁 scripts/verify-builtin-signatures.ps1
+------------------------------------------------
+三面 + 裁判，纯 PowerShell，零 Node：
+  A. shape/vocabulary：每条必须恰好有 name/index/params/return 四个键（`returns` 这种
+     拼错当场红），参数/返回词必须落在冻结词汇表里；返回不允许 number/List/空。
+  B. checker belief：compiler/builtin_symbols.tll 的具体名字必须与登记表相容
+     （str->string、List->array 且允许比登记表更粗，如 List 对 array<string>；"" = unknown
+     放行，但具体名字写错不许）。
+  C. reality：把 136 个可安全调用的 builtin 按声明参数生成一个程序，逐条
+     convert.typeOf() 与声明返回比对；任何一条抛异常也算红。
+     排除的 66 条每一条都必须**能被源码证明**：
+       io.readLine 读 stdin（builtin.c 里 fgets）
+       process.exit 终止进程（exit(） / process.chdir 改工作目录（CHDIR）
+       http.get/post/request 走网络（builtin.c 里 httpc_builtin_invoke）
+       http.serve 阻塞接连接（tll_http_serve）
+       tcp.* 13+2 条裸 socket（socket(）
+       sqlite.* 9 条开数据库（sqlite_builtin.c 的 sqlite3_open）
+       httpc.* 10 条 HTTP 客户端（http_client_builtin.c 的 WinHttp）
+       ffi.* 5 条加载本机代码（ffi_builtin.c 的 dlopen）
+       agent.*/workflow.* 22 条 declared deferred（对登记表自己的 status 核，且由
+       scripts/verify-deferred-builtins.ps1 证明调用会抛可捕获错误）
+     标记不存在的理由一律判红 —— "解释不了的豁免不是豁免"。
+
+4.1 三条负向对照（实测会红，随即还原）
+  -InjectReturnDrift   -> "drift control: json.stringify really returns string; a claim of
+                          'int' would be caught" + "ok sensitivity control"（其余绿）
+  -InjectVocabRot      -> FAIL workflow.list : return type 'List' is not in the frozen
+                          vocabulary（exit 1）
+  -InjectGhostExclusion -> FAIL exclusion 42-42 ('planted excuse'): marker
+                          'no_such_marker_zh9' is not in builtin.c（exit 1）
+
+4.2 正常跑的输出（本片基线）
+  A. shape/vocabulary : 0 violation(s)
+  B. checker belief  : 0 violation(s) across 120 concrete claim(s)
+  C. call-site probe : 0 violation(s); 136 builtin(s) actually called, 66 excluded, 202 entries total
+  BUILTIN_SIGNATURES=PASS
+
+5. 这一片我自己踩的坑（如实记）
+-----------------------------
+1) 首轮统计用 `^([RE]) (\d+)` 行锚定，io.print 不带换行，输出把标记粘在上一条尾巴上
+   （实际行是 "0R 1|io.print null"），导致 io.print 被数成 MISSING。改成行内搜索。
+2) 批量改 compiler/builtin_symbols.tll 时用 [regex]::Escape 拼模式又手工加了 `\{`，
+   双重转义导致 14 条一条都没匹配（COUNT=0），换成纯字符串 Replace 后按 14 条全部命中。
+3) 删 http.serve 的 "status" 键时先按"整段文本替换"试，漏了缩进所以 pattern not found；
+   改成按行定位、并把上一行结尾逗号一并收掉才对。
+4) 第一版门禁把「登记表写 array<string>、检查器写 List」判成冲突（12 条假红）。检查器的名字
+   本来就比登记表粗，规则应是"可以更粗，不可以更错"，改成族相容判定后归零。
+
+6. 本地全量门禁（全部绿）
+-------------------------
+compile-tests 0 失败；run-tests 58/58（作用域 95/95）；examples 5/5；deferred 15/15；
+mcp 31/31；spec-anchors 22/22；compile-diag 13/13；spec-examples 25 块（run=6/expr=12/meta=7）；
+language-claims OK（§9 已随 26 个验收程序更新）；opcode-conformance PASS；
+builtin-spec-conformance PASS；builtin-signatures PASS（新）；typecheck 7 断言；
+debug 29/29；build-parity OK；ledger md=50 csv=50（E0 14 / E1 36）；web-ledger PASS；
+gaps 94 登记 / 14 未关闭 / 去重 5；readiness READY；bench 19 项；release 14/14；
+集成 20 套 0 失败。
+
+7. 台账联动
+-----------
+docs/ledger/LANGUAGE-LEDGER.md + data/language_ledger.csv：CORE-012 的 known_limit 由
+"202 个 builtin 的 params/return 未逐条实测" 改为剩余两处残余（见下），next_action 改指向
+残余；docs/gaps 由 build-gaps.ps1 重生成。
+
+8. 这一片没做的事（不假装做了）
+-----------------------------
+1) **参数类型**没有被逐条实测：本片验证的是"按声明参数调用能跑、且返回类型对"。实现普遍
+   是"缺参给默认值"的宽容风格（argCount>N 才读），所以多传/少传不会报错，参数类型本身
+   无法用调用点证明。
+2) agent.*/workflow.* 22 条仍是登记表里的 `()`，它们的参数名要等实现那天才能钉；本片只能
+   证明它们被正确标成 deferred 且调用会抛可捕获错误。
+3) `any...`（arrays.push/unshift）这类可变参数只按"至少一个"调用了一次。
+4) 排除的 66 条靠集成套件（7 个 http-* 套件用 http.serve、tcp/sqlite/httpc 有各自套件）
+   与 verify-deferred-builtins 覆盖，本门禁只证明"理由成立"。
+
+9. 复跑命令
+-----------
+  cd F:\TLLOS-AI-study
+  scripts\build.bat ; scripts\bootstrap-tllc.bat ; scripts\compile-tests.bat ; scripts\run-tests.bat
+  pwsh -NoProfile -File scripts\verify-builtin-signatures.ps1
+  pwsh -NoProfile -File scripts\verify-builtin-signatures.ps1 -InjectReturnDrift
+  pwsh -NoProfile -File scripts\verify-builtin-signatures.ps1 -InjectVocabRot
+  pwsh -NoProfile -File scripts\verify-builtin-signatures.ps1 -InjectGhostExclusion

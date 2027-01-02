@@ -244,9 +244,17 @@ TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
         switch (idx) {
             case 5: return tll_float(sqrt(x));
             case 6: return tll_float(fabs(x));
-            case 7: return tll_float(floor(x));
-            case 8: return tll_float(ceil(x));
-            case 9: return tll_float(round(x));
+            /* floor/ceil/round are the three integer-valued members of this
+             * range, and spec/BUILTINS.json has always said they return int.
+             * They used to return tll_float, which is the wrong type and also a
+             * live hazard: `arrays.get(a, math.floor(1.9))` then read the float
+             * through the union's `as.integer` and answered index 0 ("p") for
+             * what is index 1. A value that is documented as int must be an int.
+             * The other members stay float on purpose: math is a float-domain
+             * module, and min/max/abs/pow are typed `float` in the registry. */
+            case 7: return tll_int((long long)floor(x));
+            case 8: return tll_int((long long)ceil(x));
+            case 9: return tll_int((long long)round(x));
             case 10: return tll_float(x < y ? x : y);
             case 11: return tll_float(x > y ? x : y);
             case 12: return tll_float(pow(x, y));
@@ -482,7 +490,17 @@ TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
                 return tll_int(0);
             }
             case 50: { /* get */
-                int i = (argCount>1)?(int)args[1].as.integer:0;
+                /* The declared parameter is int, but the old read widened any
+                 * value through the union: a float index (math.floor used to
+                 * return one) read the double's bytes as an integer and silently
+                 * answered the wrong element. Accept int, degrade float to a
+                 * truncation, and treat anything else as index 0 the way the
+                 * rest of this block treats a missing argument. */
+                int i = 0;
+                if (argCount > 1) {
+                    if (args[1].type == TLL_INT) i = (int)args[1].as.integer;
+                    else if (args[1].type == TLL_FLOAT) i = (int)args[1].as.floating;
+                }
                 TLLValue v = arr ? array_get(arr, i) : tll_null();
                 tll_value_incref(v);
                 return v;
@@ -755,6 +773,11 @@ TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
                     case TLL_STRING: return tll_string("string");
                     case TLL_ARRAY: return tll_string("array");
                     case TLL_MAP: return tll_string("map");
+                    /* BYTES-TYPE-SPEC-1 makes bytes a first-class value type, and
+                     * typeOf answered "unknown" for it - the one documented type
+                     * the language could not name. Named here so a call-site probe
+                     * can check `bytes.*` returns like every other type. */
+                    case TLL_BYTES: return tll_string("bytes");
                     case TLL_FUNCTION: return tll_string("function");
                     case TLL_BUILTIN: return tll_string("builtin");
                     default: return tll_string("unknown");

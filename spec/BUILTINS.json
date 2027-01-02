@@ -72,7 +72,7 @@
           "params": [
             "number"
           ],
-          "return": "number"
+          "return": "float"
         },
         {
           "name": "floor",
@@ -105,7 +105,7 @@
             "number",
             "number"
           ],
-          "return": "number"
+          "return": "float"
         },
         {
           "name": "max",
@@ -114,7 +114,7 @@
             "number",
             "number"
           ],
-          "return": "number"
+          "return": "float"
         },
         {
           "name": "pow",
@@ -123,7 +123,7 @@
             "number",
             "number"
           ],
-          "return": "number"
+          "return": "float"
         },
         {
           "name": "sin",
@@ -743,7 +743,7 @@
             "string",
             "string"
           ],
-          "return": "void"
+          "return": "bool"
         },
         {
           "name": "appendFile",
@@ -752,7 +752,7 @@
             "string",
             "string"
           ],
-          "return": "void"
+          "return": "bool"
         },
         {
           "name": "exists",
@@ -768,7 +768,7 @@
           "params": [
             "string"
           ],
-          "return": "void"
+          "return": "bool"
         },
         {
           "name": "remove",
@@ -776,7 +776,7 @@
           "params": [
             "string"
           ],
-          "return": "void"
+          "return": "bool"
         },
         {
           "name": "listDir",
@@ -817,7 +817,7 @@
             "string",
             "string"
           ],
-          "return": "void"
+          "return": "bool"
         },
         {
           "name": "rename",
@@ -826,7 +826,7 @@
             "string",
             "string"
           ],
-          "return": "void"
+          "return": "bool"
         },
         {
           "name": "readRange",
@@ -836,7 +836,7 @@
             "int",
             "int"
           ],
-          "returns": "map"
+          "return": "map"
         },
         {
           "name": "readTail",
@@ -845,7 +845,7 @@
             "string",
             "int"
           ],
-          "returns": "map"
+          "return": "map"
         }
       ]
     },
@@ -886,8 +886,7 @@
             "string",
             "fn"
           ],
-          "return": "void",
-          "status": "stub"
+          "return": "void"
         },
         {
           "name": "encodeURI",
@@ -1570,7 +1569,7 @@
         { "name": "hasMemory", "index": 107, "params": [], "return": "bool" },
         { "name": "clearMemory", "index": 108, "params": [], "return": "void" },
         { "name": "clearAllMemory", "index": 109, "params": [], "return": "void" },
-        { "name": "listMemory", "index": 110, "params": [], "return": "List" },
+        { "name": "listMemory", "index": 110, "params": [], "return": "array" },
         { "name": "getMemoryCount", "index": 111, "params": [], "return": "int" }
       ]
     },
@@ -1583,9 +1582,9 @@
         { "name": "getState", "index": 114, "params": [], "return": "string" },
         { "name": "transition", "index": 115, "params": [], "return": "any" },
         { "name": "canTransition", "index": 116, "params": [], "return": "bool" },
-        { "name": "list", "index": 117, "params": [], "return": "List" },
-        { "name": "getHistory", "index": 118, "params": [], "return": "List" },
-        { "name": "getStates", "index": 119, "params": [], "return": "List" }
+        { "name": "list", "index": 117, "params": [], "return": "array" },
+        { "name": "getHistory", "index": 118, "params": [], "return": "array" },
+        { "name": "getStates", "index": 119, "params": [], "return": "array" }
       ]
     },
     "map": {
