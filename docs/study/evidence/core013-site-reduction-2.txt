@@ -1,0 +1,86 @@
+CORE-013 fourth slice - codegen.tll 107 of 107 provable array reads
+====================================================================
+Date: 2027-01-02
+Baseline before: 171 unproven sites (codegen 124)
+Baseline after :  64 unproven sites (codegen 17)
+
+1. What was done
+----------------
+All 107 `arrays.get(...)` sites the checker reported in compiler/codegen.tll were
+replaced with the typed reader that matches what the surrounding code actually
+does with the value:
+
+    getMap   64
+    getText  23
+    getInt   18
+    getList   2
+    -----------
+    total   107
+
+The 107 came from the type checker's own report (TLL_TYPE_REPORT), not from a
+`grep`: one site, one line number. Both raw reports are kept next to this file
+(core013-sites-171.txt, core013-sites-64.txt) so the number can be re-derived.
+
+2. How each site was classified
+-------------------------------
+By reading the code that consumes the value, one site at a time. Grouped:
+
+  text  cg_sources (interned paths), cg_upvalueMap (upvalue names compared with
+        == to strings), keys[] walk lists in the two collectors, result lists of
+        identifier names, stmt.names in destructuring, implTypes / implFns.
+  int   registers (operands, argRegs, payloadRegs), patch lists
+        (continue/break/endJump), cg_allFnLocalCounts, capturedSlots, and the
+        pc/src/line/col fields of a cg_positions entry.
+  list  cg_positions (array of [pc, srcId, line, col]), cg_allFnInstructions
+        (array of instruction arrays).
+  map   cg_functions (function objects), cg_instructions (instruction maps),
+        every statement list, expr.params / args / elements / entries / arms /
+        variants, fnDecl.body.statements, fnExprs, refs lists.
+
+Three sites are worth calling out because the name lies:
+  - `arrays.get(stmt.names, di)` (line 1109) is a list of *strings* here (the
+    destructuring names), while the linker's `stmt.names` is a list of
+    {name, alias} maps. Same field name, two shapes: proof has to come from the
+    code, never from the field name.
+  - `arrays.get(savedStack, k)` / `(savedStack, idx)` is the finally-block stack,
+    i.e. maps, not ints, even though it is used as a stack.
+  - `arrays.get(last, 1)` reads a cg_positions entry, so `last` itself had to be
+    read with getList first, then its fields with getInt.
+
+One `arrays.get(` remains in the file - line 1691, inside a comment
+("Numeric property: p.0 -> arrays.get(p, 0)"). It is not a call site.
+
+3. Verification
+---------------
+    build + bootstrap (two stages)       stage2 statements=455, tllc 1,179,435 bytes,
+                                         errors=0
+    typechecker unproven sites           171 -> 128 (after 43) -> 64 (after 107)
+    scripts\compile-tests.bat            0 compile failures, acceptance 29
+    scripts\run-tests.bat                61 passed, 0 failed, scope 95/95
+    verify-type-budget                   PASS, frozen at 64
+    verify-typecheck-gate                PASS, 7 assertions
+    verify-builtin-signatures            PASS
+    verify-builtin-spec-conformance      PASS
+    verify-language-claims               PASS
+    verify-ledger / verify-gaps /
+    verify-workflow-yaml                 PASS
+
+No new builtin was added, so the prebuilt seed compiler/compiler.tllbc did not
+need rebuilding this time (it was rebuilt in the third slice and already knows
+the typed readers). Evidence that it is not silently stale: stage 2 still emits
+455 statements and the artifact is ~1.18 MB, the two numbers the 208-byte
+failure of the third slice violated.
+
+4. What is left
+---------------
+64 sites: codegen 17 (16 json.parse returns + 1 op-add), typechecker 18,
+linker 10, cli 7, parser 4, compiler_driver 4, formatter 2, main 2.
+By reason: arrays.get 35, json.parse 25, arrays.pop 3, op-add 1.
+
+Next: typechecker 18 / cli 7 / parser 4 / driver 4 / formatter 2 / main 2 are
+ordinary typed-read work. json.parse needs a different answer (a parse that
+returns a declared map/list, or a proof rule for the builtin) - it is 25 of the
+remaining 64 and shows up in every JSON-driven path, so it is the next real
+design question, not a mechanical edit.
+
+CORE-013 stays E0 until this number is 0.

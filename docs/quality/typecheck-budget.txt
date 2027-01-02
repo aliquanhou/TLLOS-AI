@@ -12,10 +12,10 @@
 # CORE-013 tracks the real fix: give dynamic container reads a provable return type.
 # Lowering these numbers without that fix is not progress, it is hiding.
 
-total 171
+total 64
 
 # per file: where the blind spots live
-file compiler/codegen.tll 124
+file compiler/codegen.tll 17
 file compiler/linker.tll 10
 file compiler/parser.tll 4
 file compiler/typechecker.tll 18
@@ -25,7 +25,7 @@ file tools/TLLC/formatter.tll 2
 file tools/TLLC/main.tll 2
 
 # per reason: what could not be proven
-reason builtin-return:arrays.get 142
+reason builtin-return:arrays.get 35
 reason builtin-return:arrays.pop 3
 reason builtin-return:json.parse 25
 reason op-add 1
@@ -43,3 +43,15 @@ reason op-add 1
 # tllc.tllbc with 0 statements while still printing SUCCESS). The seed was rebuilt
 # with the current tllc. Note for next time: adding a builtin means refreshing the
 # seed, not only tllc.tllbc.
+#
+# 2027-01-02 (CORE-013 fourth slice): baseline lowered 171 -> 64 by replacing all 107
+# provable arrays.get sites in compiler/codegen.tll (getMap 64 / getText 23 /
+# getInt 18 / getList 2), classified one site at a time from the surrounding code
+# (cg_functions / cg_instructions / statements / args / params are maps,
+# cg_upvalueMap / cg_sources / stmt.names are text, registers / patch lists are int,
+# cg_positions / cg_allFnInstructions are lists of lists). codegen file 124 -> 17:
+# the 17 left are 16 json.parse returns and 1 op-add, not array reads.
+# arrays.get reason 142 -> 35 (linker 5 + typechecker/parser/cli/driver/formatter/main 30).
+# Note on evidence: docs/study/evidence/core013-sites-171.txt and -64.txt are the raw
+# type-checker site reports for the two baselines, so each number can be re-derived
+# line by line instead of trusted.

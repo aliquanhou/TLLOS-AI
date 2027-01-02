@@ -68,19 +68,28 @@ CORE-015 的 `OP_MOD` 对 float 操作数按 `as.integer` 读出垃圾，同一�
 - 涨 → 红（新增盲点必须显式提交预算改动，不许 +1 混过去）；
 - 降 → 也红，直到同一次提交把预算文件一起降（一个永不下降的天花板，等于给未来的回归预留额度）。
 
-冻结值：**total 224**；`compiler/codegen.tll` 124、`compiler/linker.tll` 63、`compiler/typechecker.tll` 18、
-`tools/TLLC/cli.tll` 7、`compiler/parser.tll` 4、`tools/TLLC/compiler_driver.tll` 4、
-`tools/TLLC/formatter.tll` 2、`tools/TLLC/main.tll` 2。原因分布：`arrays.get` 195、`json.parse` 25、
-`arrays.pop` 3、`op-add` 1。
+冻结值（2027-01-02 第四片后）：**total 64**；`compiler/codegen.tll` 17、`compiler/typechecker.tll` 18、
+`compiler/linker.tll` 10、`tools/TLLC/cli.tll` 7、`compiler/parser.tll` 4、`tools/TLLC/compiler_driver.tll` 4、
+`tools/TLLC/formatter.tll` 2、`tools/TLLC/main.tll` 2。原因分布：`arrays.get` 35、`json.parse` 25、
+`arrays.pop` 3、`op-add` 1。（起点是 224 / codegen 124 / linker 63 / arrays.get 195。）
 
 门禁灵敏度（实测，非声明）：四个注入开关全红；另做一次**真实变异**——往 `compiler/parser.tll` 加一个真调用
 `arrays.get(xs, 0)` 的函数，门禁三处同红（total 225 / parser 5 / arrays.get 196），还原后 PASS。
 
 ## 6. 消减顺序（每步都要把预算一起降）
 
-**进度（2027-01-02）**：`compiler/linker.tll` 58 处 → **剩 5 处**（53 处已换成 getText 25 / getMap 24 / getList 4），
-预算 **224 → 171**（linker 63 → 10、arrays.get 195 → 142）。剩的 5 处是错误上报路径（`typeErrors`/`unresolved`/`bvs`），
-元素类型由 typechecker 决定、在 linker 里证不出来，故不动也不算隐瞒。取证：`docs/study/evidence/core013-site-reduction-1.txt`。
+**进度（2027-01-02）**：`compiler/codegen.tll` 107 处 → **全部换完**（getMap 64 / getText 23 / getInt 18 / getList 2），
+`compiler/linker.tll` 58 处 → **剩 5 处**（53 处已换成 getText 25 / getMap 24 / getList 4），
+预算 **224 → 171 → 64**（codegen 124 → 17、linker 63 → 10、arrays.get 195 → 142 → 35）。
+codegen 剩的 17 处是 16 个 `json.parse` 返回值 + 1 个 `op-add`，已不是数组读取；linker 剩的 5 处是错误上报路径
+（`typeErrors`/`unresolved`/`bvs`），元素类型由 typechecker 决定、在 linker 里证不出来，故不动也不算隐瞒。
+取证：`docs/study/evidence/core013-site-reduction-1.txt`、`-2.txt`，以及两版原始站点报告
+`core013-sites-171.txt` / `core013-sites-64.txt`（可逐行复核，不必信数字）。
+
+**分类规矩（第四片总结）**：要按「消费这个值的那段代码」判定，不能按字段名判定。同名字段两种形状是真实存在的：
+`stmt.names` 在 linker 里是 `{name, alias}` map 列表，在 codegen 里是字符串列表（解构变量名）；
+`cg_finallyStack` 叫 stack 但装的是 map；读 cg_positions 的元素要先 getList 再 getInt。猜错会当场报
+`expects map at index N, got string`，比猜对更值钱——第二片买的就是这个「猜错会响」。
 
 **踩到的坑（写下来，别再踩第二次）**：第一次全量替换后自举报 `SUCCESS: tllc.tllbc built, Size: 208 bytes`——
 208 字节的编译器不是编译器，而它没报错。原因是 `compiler/compiler.tllbc` 这个**预编译种子**建于六个 builtin 之前，
@@ -89,10 +98,11 @@ CORE-015 的 `OP_MOD` 对 float 操作数按 `as.integer` 读出垃圾，同一�
 （`tllc compile compiler/compiler.tll -o compiler/compiler.tllbc`）再自举。
 **规矩：加 builtin 要同时刷种子，不只是 tllc.tllbc。**
 
-1. `compiler/codegen.tll` 124 处：多数是「取一个已知不是数组的元素」，先按上下文分桶（token 表 / AST 子节点 / 常量池），
-   每桶换成对应的 typed accessor，一桶一提交；
-2. `compiler/linker.tll` 63 处：符号表与重定位表，元素形状统一，最容易整片替换；
-3. `json.parse` 25 处：JSON 解析结果是 `any` 树，属真异构，**先不动**——要等 §4 的 `getMap/getList` 覆盖到嵌套路径后再评估；
+1. ~~`compiler/codegen.tll` 124 处~~（已清零可证部分，剩 17 处非数组成分）；
+2. `compiler/typechecker.tll` 18 处、`tools/TLLC/cli.tll` 7 处、`compiler/parser.tll` 4 处、
+   `compiler_driver.tll` 4 处、`formatter.tll` 2 处、`main.tll` 2 处：普通类型化读取工作，逐个按消费方判定；
+3. `json.parse` 25 处：JSON 解析结果是 `any` 树，属真异构，**先不动**——要么给出「返回 map/list」的解析入口，
+   要么在类型检查器里给这个 builtin 一条证明规则，这是设计问题不是改名问题；
 4. `arrays.pop` 3 处、`op-add` 1 处：逐个看，`op-add` 大概率是「加法两侧类型不同」，属 CORE-005 范畴。
 
 **不许做的事**：把 `arrays.get` 换成 `arrays.getMap` 然后不加类型检查（等于换个名字继续读垃圾）；

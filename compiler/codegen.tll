@@ -152,7 +152,7 @@ fn cg_globalMapSet(key: string, value: any) -> void { cg_globalMap[key] = value 
 fn cg_srcId(path: string) -> int {
     let i = 0
     while i < arrays.length(cg_sources) {
-        if arrays.get(cg_sources, i) == path { return i }
+        if arrays.getText(cg_sources, i) == path { return i }
         i = i + 1
     }
     arrays.push(cg_sources, path)
@@ -181,10 +181,10 @@ fn cg_recordPos(pc: int) -> void {
     if cg_curLine <= 0 { return }
     let n = arrays.length(cg_positions)
     if n > 0 {
-        let last = arrays.get(cg_positions, n - 1)
-        if arrays.get(last, 1) == cg_curSrcId {
-            if arrays.get(last, 2) == cg_curLine {
-                if arrays.get(last, 3) == cg_curCol { return }
+        let last = arrays.getList(cg_positions, n - 1)
+        if arrays.getInt(last, 1) == cg_curSrcId {
+            if arrays.getInt(last, 2) == cg_curLine {
+                if arrays.getInt(last, 3) == cg_curCol { return }
             }
         }
     }
@@ -217,12 +217,12 @@ fn cg_newLabel() -> int {
 }
 
 fn cg_patchJump(instrIndex: int) -> void {
-    let inst = arrays.get(cg_instructions, instrIndex)
+    let inst = arrays.getMap(cg_instructions, instrIndex)
     let operands = inst.operands
     let newOperands: list = []
     let i = 0
     while i < arrays.length(operands) - 1 {
-        arrays.push(newOperands, arrays.get(operands, i))
+        arrays.push(newOperands, arrays.getInt(operands, i))
         i = i + 1
     }
     arrays.push(newOperands, arrays.length(cg_instructions))
@@ -273,7 +273,7 @@ fn cg_resolveVar(name: string) -> map {
 fn cg_collectFunctions(stmts: auto, parentName: auto, srcPath: auto) -> void {
     let i = 0
     while i < arrays.length(stmts) {
-        let stmt = arrays.get(stmts, i)
+        let stmt = arrays.getMap(stmts, i)
         if stmt != null && stmt.kind == "Fn" {
             let internalName = ""
             if parentName == null {
@@ -304,7 +304,7 @@ fn cg_collectFunctions(stmts: auto, parentName: auto, srcPath: auto) -> void {
             if implMethods != null {
                 let mi = 0
                 while mi < arrays.length(implMethods) {
-                    let mFn = arrays.get(implMethods, mi)
+                    let mFn = arrays.getMap(implMethods, mi)
                     let mangledName = stmt.typeName + "__" + mFn.name
                     mFn.internalName = mangledName
                     mFn.name = mangledName
@@ -339,7 +339,7 @@ fn cg_collectIdentsInExpr(expr: any, result: list) -> void {
     if convert.typeOf(expr) == "array" {
         let i = 0
         while i < arrays.length(expr) {
-            cg_collectIdentsInExpr(arrays.get(expr, i), result)
+            cg_collectIdentsInExpr(arrays.getMap(expr, i), result)
             i = i + 1
         }
         return
@@ -356,7 +356,7 @@ fn cg_collectIdentsInExpr(expr: any, result: list) -> void {
         let found = false
         let ri = 0
         while ri < arrays.length(result) {
-            if arrays.get(result, ri) == expr.name { found = true }
+            if arrays.getText(result, ri) == expr.name { found = true }
             ri = ri + 1
         }
         if found == false { arrays.push(result, expr.name) }
@@ -366,7 +366,7 @@ fn cg_collectIdentsInExpr(expr: any, result: list) -> void {
         "expression", "iterable", "block", "catchBlock", "finallyBlock"]
     let ki = 0
     while ki < arrays.length(keys) {
-        let k = arrays.get(keys, ki)
+        let k = arrays.getText(keys, ki)
         if expr[k] != null { cg_collectIdentsInExpr(expr[k], result) }
         ki = ki + 1
     }
@@ -375,7 +375,7 @@ fn cg_collectIdentsInExpr(expr: any, result: list) -> void {
 fn cg_listContains(lst: list, name: string) -> bool {
     let i = 0
     while i < arrays.length(lst) {
-        if arrays.get(lst, i) == name { return true }
+        if arrays.getText(lst, i) == name { return true }
         i = i + 1
     }
     return false
@@ -387,7 +387,7 @@ fn cg_collectFnExprsInExpr(expr: any, result: list) -> void {
     if convert.typeOf(expr) == "array" {
         let i = 0
         while i < arrays.length(expr) {
-            cg_collectFnExprsInExpr(arrays.get(expr, i), result)
+            cg_collectFnExprsInExpr(arrays.getMap(expr, i), result)
             i = i + 1
         }
         return
@@ -407,7 +407,7 @@ fn cg_collectFnExprsInExpr(expr: any, result: list) -> void {
         "declaration", "params", "returnType"]
     let ki = 0
     while ki < arrays.length(keys) {
-        let k = arrays.get(keys, ki)
+        let k = arrays.getText(keys, ki)
         if expr[k] != null { cg_collectFnExprsInExpr(expr[k], result) }
         ki = ki + 1
     }
@@ -417,7 +417,7 @@ fn cg_collectAllParamsAndLocals(fnDecl: map, result: list) -> void {
     // Add this function's params
     let pi = 0
     while pi < arrays.length(fnDecl.params) {
-        let p = arrays.get(fnDecl.params, pi)
+        let p = arrays.getMap(fnDecl.params, pi)
         if cg_listContains(result, p.name) == false { arrays.push(result, p.name) }
         pi = pi + 1
     }
@@ -425,7 +425,7 @@ fn cg_collectAllParamsAndLocals(fnDecl: map, result: list) -> void {
     if fnDecl.body != null && fnDecl.body.statements != null {
         let si = 0
         while si < arrays.length(fnDecl.body.statements) {
-            let stmt = arrays.get(fnDecl.body.statements, si)
+            let stmt = arrays.getMap(fnDecl.body.statements, si)
             if stmt != null && (stmt.kind == "Let" || stmt.kind == "Const") {
                 if cg_listContains(result, stmt.name) == false { arrays.push(result, stmt.name) }
             }
@@ -446,7 +446,7 @@ fn cg_collectReferencedNames(fnDecl: map) -> list {
     if fnDecl.body != null { cg_collectIdentsInExpr(fnDecl.body, allIdents) }
     let ii = 0
     while ii < arrays.length(allIdents) {
-        let name = arrays.get(allIdents, ii)
+        let name = arrays.getText(allIdents, ii)
         if cg_listContains(allBound, name) == false {
             if cg_listContains(result, name) == false { arrays.push(result, name) }
         }
@@ -460,14 +460,14 @@ fn cg_collectCapturedByNested(fnDecl: map) -> list {
     let boundNames: list = []
     let pi = 0
     while pi < arrays.length(fnDecl.params) {
-        let p = arrays.get(fnDecl.params, pi)
+        let p = arrays.getMap(fnDecl.params, pi)
         arrays.push(boundNames, p.name)
         pi = pi + 1
     }
     if fnDecl.body != null && fnDecl.body.statements != null {
         let si = 0
         while si < arrays.length(fnDecl.body.statements) {
-            let stmt = arrays.get(fnDecl.body.statements, si)
+            let stmt = arrays.getMap(fnDecl.body.statements, si)
             if stmt != null && (stmt.kind == "Let" || stmt.kind == "Const") {
                 arrays.push(boundNames, stmt.name)
             }
@@ -480,12 +480,12 @@ fn cg_collectCapturedByNested(fnDecl: map) -> list {
     if fnDecl.body == null || fnDecl.body.statements == null { return result }
     let si = 0
     while si < arrays.length(fnDecl.body.statements) {
-        let stmt = arrays.get(fnDecl.body.statements, si)
+        let stmt = arrays.getMap(fnDecl.body.statements, si)
         if stmt != null && stmt.kind == "Fn" {
             let refs = cg_collectReferencedNames(stmt)
             let ri = 0
             while ri < arrays.length(refs) {
-                let ref = arrays.get(refs, ri)
+                let ref = arrays.getText(refs, ri)
                 if cg_listContains(boundNames, ref) && cg_listContains(result, ref) == false {
                     arrays.push(result, ref)
                 }
@@ -498,11 +498,11 @@ fn cg_collectCapturedByNested(fnDecl: map) -> list {
             cg_collectFnExprsInExpr(stmt, fnExprs)
             let fi = 0
             while fi < arrays.length(fnExprs) {
-                let fnExpr = arrays.get(fnExprs, fi)
+                let fnExpr = arrays.getMap(fnExprs, fi)
                 let refs2 = cg_collectReferencedNames(fnExpr)
                 let ri2 = 0
                 while ri2 < arrays.length(refs2) {
-                    let ref2 = arrays.get(refs2, ri2)
+                    let ref2 = arrays.getText(refs2, ri2)
                     if cg_listContains(boundNames, ref2) && cg_listContains(result, ref2) == false {
                         arrays.push(result, ref2)
                     }
@@ -602,7 +602,7 @@ export fn compile(program: map) -> map {
     let globalCounter = 0
     let p1i = 0
     while p1i < arrays.length(stmts) {
-        let stmt = arrays.get(stmts, p1i)
+        let stmt = arrays.getMap(stmts, p1i)
         let kind = stmt.kind
         if kind == "Let" || kind == "Const" {
             cg_globalMapSet(stmt.name, globalCounter)
@@ -614,7 +614,7 @@ export fn compile(program: map) -> map {
     // Register top-level functions as global variables (nested functions are local)
     let fgi = 0
     while fgi < arrays.length(cg_functions) {
-        let fnObj = arrays.get(cg_functions, fgi)
+        let fnObj = arrays.getMap(cg_functions, fgi)
         if fnObj.isTopLevel == true {
             cg_globalMapSet(fnObj.name, globalCounter)
             globalCounter = globalCounter + 1
@@ -631,14 +631,14 @@ export fn compile(program: map) -> map {
     cg_enumMap = json.parse("{}")
     let eci = 0
     while eci < arrays.length(stmts) {
-        let estmt = arrays.get(stmts, eci)
+        let estmt = arrays.getMap(stmts, eci)
         if estmt.kind == "Enum" {
             let enumName = estmt.name
             let variantMap = json.parse("{}")
             let nextValue = 0
             let evi = 0
             while evi < arrays.length(estmt.variants) {
-                let v = arrays.get(estmt.variants, evi)
+                let v = arrays.getMap(estmt.variants, evi)
                 let val = nextValue
                 if v.value != null {
                     if v.value.kind == "Int" {
@@ -663,7 +663,7 @@ export fn compile(program: map) -> map {
     // IMPORTANT: must push placeholder for main to keep index alignment with cg_functions
     let p2i = 0
     while p2i < arrays.length(cg_functions) {
-        let fnObj = arrays.get(cg_functions, p2i)
+        let fnObj = arrays.getMap(cg_functions, p2i)
         if p2i == cg_mainFnIndex {
             // Placeholder for main, will be replaced after main compilation
             arrays.push(cg_allFnInstructions, null)
@@ -683,7 +683,7 @@ export fn compile(program: map) -> map {
     }
 
     // Compile main
-    cg_currentFn = arrays.get(cg_functions, cg_mainFnIndex)
+    cg_currentFn = arrays.getMap(cg_functions, cg_mainFnIndex)
     cg_regCount = 0
     cg_varMap = json.parse("{}")
     cg_labelCounter = 0
@@ -707,7 +707,7 @@ export fn compile(program: map) -> map {
     let fvi = 0
     while fvi < arrays.length(cg_functions) {
         if fvi != cg_mainFnIndex {
-            let func = arrays.get(cg_functions, fvi)
+            let func = arrays.getMap(cg_functions, fvi)
             // Skip nested functions
             if func.isTopLevel != true {
                 fvi = fvi + 1
@@ -724,14 +724,14 @@ export fn compile(program: map) -> map {
     // First pass: collect Enum declarations for variant resolution (Color.Red -> value)
     let ei = 0
     while ei < arrays.length(stmts) {
-        let estmt = arrays.get(stmts, ei)
+        let estmt = arrays.getMap(stmts, ei)
         if estmt.kind == "Enum" {
             let enumName = estmt.name
             let variantMap = json.parse("{}")
             let nextValue = 0
             let vi = 0
             while vi < arrays.length(estmt.variants) {
-                let v = arrays.get(estmt.variants, vi)
+                let v = arrays.getMap(estmt.variants, vi)
                 let val = nextValue
                 if v.value != null {
                     if v.value.kind == "Int" {
@@ -759,7 +759,7 @@ export fn compile(program: map) -> map {
     let userMainIdx = -1
     let umi = 0
     while umi < arrays.length(cg_functions) {
-        let ufn = arrays.get(cg_functions, umi)
+        let ufn = arrays.getMap(cg_functions, umi)
         if umi != cg_mainFnIndex && ufn.isTopLevel == true && ufn.decl != null && cg_isUserMainName(ufn.decl.name) {
             userMainIdx = umi
         }
@@ -767,7 +767,7 @@ export fn compile(program: map) -> map {
     }
     let mi = 0
     while mi < arrays.length(stmts) {
-        let stmt = arrays.get(stmts, mi)
+        let stmt = arrays.getMap(stmts, mi)
         let kind = stmt.kind
         if kind != "Fn" && kind != "Struct" && kind != "Enum" && kind != "Interface" && kind != "Impl" && kind != "Import" && kind != "FromImport" && kind != "Export" {
             cg_compileStatement(stmt)
@@ -813,7 +813,7 @@ export fn compile(program: map) -> map {
     // These were added to cg_functions after the second pass loop ended
     while arrays.length(cg_allFnInstructions) < arrays.length(cg_functions) {
         let dfi = arrays.length(cg_allFnInstructions)
-        let fnObj = arrays.get(cg_functions, dfi)
+        let fnObj = arrays.getMap(cg_functions, dfi)
         if fnObj.decl != null {
             cg_compileFunction(fnObj.decl)
             arrays.push(cg_allFnInstructions, cg_instructions)
@@ -830,9 +830,9 @@ export fn compile(program: map) -> map {
     let finalFunctions: list = []
     let ffi = 0
     while ffi < arrays.length(cg_functions) {
-        let func = arrays.get(cg_functions, ffi)
-        let instrs = arrays.get(cg_allFnInstructions, ffi)
-        let localCount = arrays.get(cg_allFnLocalCounts, ffi)
+        let func = arrays.getMap(cg_functions, ffi)
+        let instrs = arrays.getList(cg_allFnInstructions, ffi)
+        let localCount = arrays.getInt(cg_allFnLocalCounts, ffi)
         let newFn = { name: func.name, paramCount: func.paramCount, instructions: instrs, localCount: localCount }
         arrays.push(finalFunctions, newFn)
         ffi = ffi + 1
@@ -861,14 +861,14 @@ fn cg_compileFunction(fnDecl: map) -> void {
     let fnIdx = -1
     let fi = 0
     while fi < arrays.length(cg_functions) {
-        let f = arrays.get(cg_functions, fi)
+        let f = arrays.getMap(cg_functions, fi)
         if f.name == fnName {
             fnIdx = fi
             fi = arrays.length(cg_functions)
         }
         fi = fi + 1
     }
-    cg_currentFn = arrays.get(cg_functions, fnIdx)
+    cg_currentFn = arrays.getMap(cg_functions, fnIdx)
     cg_regCount = 0
     // CORE-017: 每个函数体从空的 finally 栈开始（外层 try 的 finally 不能渗进内层函数）
     let savedFinallyStack = cg_finallyStack
@@ -898,7 +898,7 @@ fn cg_compileFunction(fnDecl: map) -> void {
     if parentName != null {
         let pfi = 0
         while pfi < arrays.length(cg_functions) {
-            let pf = arrays.get(cg_functions, pfi)
+            let pf = arrays.getMap(cg_functions, pfi)
             if pf.name == parentName {
                 cg_parentUpvalueMap = pf.upvalueMap
                 pfi = arrays.length(cg_functions)
@@ -912,7 +912,7 @@ fn cg_compileFunction(fnDecl: map) -> void {
     let params = fnDecl.params
     let i = 0
     while i < arrays.length(params) {
-        cg_varMapSet(arrays.get(params, i)["name"], i)
+        cg_varMapSet(arrays.getMap(params, i)["name"], i)
         i = i + 1
     }
     cg_currentLocalCount = arrays.length(params)
@@ -922,7 +922,7 @@ fn cg_compileFunction(fnDecl: map) -> void {
         let bodyStmts = fnDecl.body.statements
         let bsi = 0
         while bsi < arrays.length(bodyStmts) {
-            let bs = arrays.get(bodyStmts, bsi)
+            let bs = arrays.getMap(bodyStmts, bsi)
             if bs != null && bs.kind == "Fn" {
                 if cg_varMapGet(bs.name) == null {
                     cg_varMapSet(bs.name, cg_currentLocalCount)
@@ -941,7 +941,7 @@ fn cg_compileFunction(fnDecl: map) -> void {
     if cg_parentUpvalueMap != null {
         let ri = 0
         while ri < arrays.length(referencedFromOuter) {
-            let name = arrays.get(referencedFromOuter, ri)
+            let name = arrays.getText(referencedFromOuter, ri)
             if cg_listContains(cg_parentUpvalueMap, name) && cg_listContains(cg_upvalueMap, name) == false {
                 arrays.push(cg_upvalueMap, name)
                 cg_closureEnvSize = cg_closureEnvSize + 1
@@ -951,7 +951,7 @@ fn cg_compileFunction(fnDecl: map) -> void {
     }
     let ci = 0
     while ci < arrays.length(capturedByNested) {
-        let name = arrays.get(capturedByNested, ci)
+        let name = arrays.getText(capturedByNested, ci)
         if cg_listContains(cg_upvalueMap, name) == false {
             arrays.push(cg_upvalueMap, name)
             cg_closureEnvSize = cg_closureEnvSize + 1
@@ -962,13 +962,13 @@ fn cg_compileFunction(fnDecl: map) -> void {
     // Emit BOX_LOCAL for captured parameters
     let pi = 0
     while pi < arrays.length(params) {
-        let pname = arrays.get(params, pi)["name"]
+        let pname = arrays.getMap(params, pi)["name"]
         if cg_listContains(capturedByNested, pname) {
             // Find upvalue slot
             let slot = -1
             let si = 0
             while si < arrays.length(cg_upvalueMap) {
-                if arrays.get(cg_upvalueMap, si) == pname { slot = si; si = arrays.length(cg_upvalueMap) }
+                if arrays.getText(cg_upvalueMap, si) == pname { slot = si; si = arrays.length(cg_upvalueMap) }
                 si = si + 1
             }
             cg_emit(OP_BOX_LOCAL, [pi, slot])
@@ -981,7 +981,7 @@ fn cg_compileFunction(fnDecl: map) -> void {
     // Implicit return void only if last instruction is not RET
     let needImplicitRet = true
     if arrays.length(cg_instructions) > 0 {
-        let lastInst = arrays.get(cg_instructions, arrays.length(cg_instructions) - 1)
+        let lastInst = arrays.getMap(cg_instructions, arrays.length(cg_instructions) - 1)
         if lastInst.op == OP_RET { needImplicitRet = false }
     }
     if needImplicitRet {
@@ -1005,7 +1005,7 @@ fn cg_compileBlock(block: map) -> void {
     let stmts = block.statements
     let i = 0
     while i < arrays.length(stmts) {
-        cg_compileStatement(arrays.get(stmts, i))
+        cg_compileStatement(arrays.getMap(stmts, i))
         i = i + 1
     }
 }
@@ -1028,7 +1028,7 @@ fn cg_compileStatement(stmt: map) -> void {
         let nestedFnIdx = -1
         let nfi = 0
         while nfi < arrays.length(cg_functions) {
-            if arrays.get(cg_functions, nfi).name == internalName {
+            if arrays.getMap(cg_functions, nfi).name == internalName {
                 nestedFnIdx = nfi
                 nfi = arrays.length(cg_functions)
             }
@@ -1042,10 +1042,10 @@ fn cg_compileStatement(stmt: map) -> void {
                 let capturedSlots: list = []
                 let ri = 0
                 while ri < arrays.length(referencedNames) {
-                    let rname = arrays.get(referencedNames, ri)
+                    let rname = arrays.getText(referencedNames, ri)
                     let si = 0
                     while si < arrays.length(cg_upvalueMap) {
-                        if arrays.get(cg_upvalueMap, si) == rname {
+                        if arrays.getText(cg_upvalueMap, si) == rname {
                             arrays.push(capturedSlots, si)
                             si = arrays.length(cg_upvalueMap)
                         }
@@ -1063,7 +1063,7 @@ fn cg_compileStatement(stmt: map) -> void {
                     arrays.push(operands, actualCaptureCount)
                     let csi = 0
                     while csi < actualCaptureCount {
-                        arrays.push(operands, arrays.get(capturedSlots, csi))
+                        arrays.push(operands, arrays.getInt(capturedSlots, csi))
                         csi = csi + 1
                     }
                     cg_emit(OP_CLOSURE, operands)
@@ -1091,7 +1091,7 @@ fn cg_compileStatement(stmt: map) -> void {
                 let slot = -1
                 let si = 0
                 while si < arrays.length(cg_upvalueMap) {
-                    if arrays.get(cg_upvalueMap, si) == stmt.name { slot = si; si = arrays.length(cg_upvalueMap) }
+                    if arrays.getText(cg_upvalueMap, si) == stmt.name { slot = si; si = arrays.length(cg_upvalueMap) }
                     si = si + 1
                 }
                 cg_emit(OP_BOX_LOCAL, [resolved.index, slot])
@@ -1106,7 +1106,7 @@ fn cg_compileStatement(stmt: map) -> void {
             let tupleReg = cg_compileExpression(stmt.value)
             let di = 0
             while di < arrays.length(stmt.names) {
-                let dname = arrays.get(stmt.names, di)
+                let dname = arrays.getText(stmt.names, di)
                 let dresolved = null
                 if cg_currentFn != null && cg_currentFn.name == "__main__" {
                     dresolved = cg_resolveVar(dname)
@@ -1147,7 +1147,7 @@ fn cg_compileStatement(stmt: map) -> void {
             isSelfRef = true
             let si = 0
             while si < arrays.length(cg_upvalueMap) {
-                if arrays.get(cg_upvalueMap, si) == stmt.name { selfSlot = si; si = arrays.length(cg_upvalueMap) }
+                if arrays.getText(cg_upvalueMap, si) == stmt.name { selfSlot = si; si = arrays.length(cg_upvalueMap) }
                 si = si + 1
             }
             // Step 1: Create empty box first (local is null at this point)
@@ -1170,7 +1170,7 @@ fn cg_compileStatement(stmt: map) -> void {
             let slot = -1
             let si = 0
             while si < arrays.length(cg_upvalueMap) {
-                if arrays.get(cg_upvalueMap, si) == stmt.name { slot = si; si = arrays.length(cg_upvalueMap) }
+                if arrays.getText(cg_upvalueMap, si) == stmt.name { slot = si; si = arrays.length(cg_upvalueMap) }
                 si = si + 1
             }
             cg_emit(OP_BOX_LOCAL, [resolved.index, slot])
@@ -1213,11 +1213,11 @@ fn cg_compileStatement(stmt: map) -> void {
             let prefix: list = []
             let k = 0
             while k < idx {
-                arrays.push(prefix, arrays.get(savedStack, k))
+                arrays.push(prefix, arrays.getMap(savedStack, k))
                 k = k + 1
             }
             cg_finallyStack = prefix
-            cg_compileBlock(arrays.get(savedStack, idx))
+            cg_compileBlock(arrays.getMap(savedStack, idx))
             idx = idx - 1
         }
         cg_finallyStack = savedStack
@@ -1295,7 +1295,7 @@ fn cg_compileMatch(stmt: map) -> void {
     let armCount = arrays.length(stmt.arms)
     let i = 0
     while i < armCount {
-        let arm = arrays.get(stmt.arms, i)
+        let arm = arrays.getMap(stmt.arms, i)
         let isLast = (i == armCount - 1)
         if arm.patternType == "wildcard" {
             // Wildcard: always matches, execute body
@@ -1323,7 +1323,7 @@ fn cg_compileMatch(stmt: map) -> void {
     // Patch all end jumps to current position
     let j = 0
     while j < arrays.length(endJumpList) {
-        cg_patchJump(arrays.get(endJumpList, j))
+        cg_patchJump(arrays.getInt(endJumpList, j))
         j = j + 1
     }
 }
@@ -1337,7 +1337,7 @@ fn cg_compileTry(stmt: map) -> void {
         let nextStack: list = []
         let si = 0
         while si < arrays.length(savedStack) {
-            arrays.push(nextStack, arrays.get(savedStack, si))
+            arrays.push(nextStack, arrays.getMap(savedStack, si))
             si = si + 1
         }
         arrays.push(nextStack, stmt.finallyBlock)
@@ -1431,8 +1431,8 @@ fn cg_compileForRange(stmt: map) -> void {
     let incIdx = arrays.length(cg_instructions)
     let ci = 0
     while ci < arrays.length(cg_continuePatchList) {
-        let patchIdx = arrays.get(cg_continuePatchList, ci)
-        let inst = arrays.get(cg_instructions, patchIdx)
+        let patchIdx = arrays.getInt(cg_continuePatchList, ci)
+        let inst = arrays.getMap(cg_instructions, patchIdx)
         inst.operands = [incIdx]
         ci = ci + 1
     }
@@ -1450,8 +1450,8 @@ fn cg_compileForRange(stmt: map) -> void {
     let endIdx = arrays.length(cg_instructions)
     let bi = 0
     while bi < arrays.length(cg_breakPatchList) {
-        let patchIdx = arrays.get(cg_breakPatchList, bi)
-        let inst = arrays.get(cg_instructions, patchIdx)
+        let patchIdx = arrays.getInt(cg_breakPatchList, bi)
+        let inst = arrays.getMap(cg_instructions, patchIdx)
         inst.operands = [endIdx]
         bi = bi + 1
     }
@@ -1518,8 +1518,8 @@ fn cg_compileFor(stmt: map) -> void {
     let continueTarget = arrays.length(cg_instructions)
     let ci = 0
     while ci < arrays.length(cg_continuePatchList) {
-        let contIdx = arrays.get(cg_continuePatchList, ci)
-        let inst = arrays.get(cg_instructions, contIdx)
+        let contIdx = arrays.getInt(cg_continuePatchList, ci)
+        let inst = arrays.getMap(cg_instructions, contIdx)
         inst.operands = [continueTarget]
         ci = ci + 1
     }
@@ -1535,8 +1535,8 @@ fn cg_compileFor(stmt: map) -> void {
     let breakTarget = arrays.length(cg_instructions) + 1
     let bi = 0
     while bi < arrays.length(cg_breakPatchList) {
-        let breakIdx = arrays.get(cg_breakPatchList, bi)
-        let inst = arrays.get(cg_instructions, breakIdx)
+        let breakIdx = arrays.getInt(cg_breakPatchList, bi)
+        let inst = arrays.getMap(cg_instructions, breakIdx)
         inst.operands = [breakTarget]
         bi = bi + 1
     }
@@ -1572,8 +1572,8 @@ fn cg_compileWhile(stmt: map) -> void {
     let breakTarget = arrays.length(cg_instructions) + 1
     let bi = 0
     while bi < arrays.length(cg_breakPatchList) {
-        let breakIdx = arrays.get(cg_breakPatchList, bi)
-        let inst = arrays.get(cg_instructions, breakIdx)
+        let breakIdx = arrays.getInt(cg_breakPatchList, bi)
+        let inst = arrays.getMap(cg_instructions, breakIdx)
         inst.operands = [breakTarget]
         bi = bi + 1
     }
@@ -1729,7 +1729,7 @@ fn cg_compileExpression(expr: map) -> int {
         cg_emit(OP_PUSH, [v0])
         let ei = 0
         while ei < entryCount {
-            let entry = arrays.get(expr.entries, ei)
+            let entry = arrays.getMap(expr.entries, ei)
             let kReg = cg_allocReg()
             cg_emit(OP_LOAD_CONST, [kReg, cg_addConstant(entry.key)])
             let vReg = cg_compileExpression(entry.value)
@@ -1768,11 +1768,11 @@ fn cg_compileExpression(expr: map) -> int {
             let capturedSlots: list = []
             let ri = 0
             while ri < arrays.length(referencedNames) {
-                let rname = arrays.get(referencedNames, ri)
+                let rname = arrays.getText(referencedNames, ri)
                 // Find this variable's slot in parent's upvalueMap
                 let si = 0
                 while si < arrays.length(cg_upvalueMap) {
-                    if arrays.get(cg_upvalueMap, si) == rname {
+                    if arrays.getText(cg_upvalueMap, si) == rname {
                         arrays.push(capturedSlots, si)
                         si = arrays.length(cg_upvalueMap)
                     }
@@ -1790,7 +1790,7 @@ fn cg_compileExpression(expr: map) -> int {
                 arrays.push(operands, actualCaptureCount)
                 let csi = 0
                 while csi < actualCaptureCount {
-                    arrays.push(operands, arrays.get(capturedSlots, csi))
+                    arrays.push(operands, arrays.getInt(capturedSlots, csi))
                     csi = csi + 1
                 }
                 cg_emit(OP_CLOSURE, operands)
@@ -1822,7 +1822,7 @@ fn cg_compileIdent(expr: map) -> int {
         let slot = -1
         let si = 0
         while si < arrays.length(cg_upvalueMap) {
-            if arrays.get(cg_upvalueMap, si) == expr.name { slot = si; si = arrays.length(cg_upvalueMap) }
+            if arrays.getText(cg_upvalueMap, si) == expr.name { slot = si; si = arrays.length(cg_upvalueMap) }
             si = si + 1
         }
         cg_emit(OP_GET_UPVALUE, [reg, slot])
@@ -1848,7 +1848,7 @@ fn cg_compileBinary(expr: map) -> int {
                 let slot = -1
                 let si = 0
                 while si < arrays.length(cg_upvalueMap) {
-                    if arrays.get(cg_upvalueMap, si) == expr.left["name"] { slot = si; si = arrays.length(cg_upvalueMap) }
+                    if arrays.getText(cg_upvalueMap, si) == expr.left["name"] { slot = si; si = arrays.length(cg_upvalueMap) }
                     si = si + 1
                 }
                 cg_emit(OP_SET_UPVALUE, [slot, rightReg])
@@ -2039,7 +2039,7 @@ fn cg_compileCall(expr: map) -> int {
     // Special handling: io.println -> PRINTLN opcode
     if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "io" && callee["property"] == "println" {
         if arrays.length(args) > 0 {
-            let argReg = cg_compileExpression(arrays.get(args, 0))
+            let argReg = cg_compileExpression(arrays.getMap(args, 0))
             cg_emit(OP_PRINTLN, [argReg])
         } else {
             let reg = cg_allocReg()
@@ -2053,7 +2053,7 @@ fn cg_compileCall(expr: map) -> int {
     // Special handling: io.print -> PRINT opcode
     if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "io" && callee["property"] == "print" {
         if arrays.length(args) > 0 {
-            let argReg = cg_compileExpression(arrays.get(args, 0))
+            let argReg = cg_compileExpression(arrays.getMap(args, 0))
             cg_emit(OP_PRINT, [argReg])
         }
         cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
@@ -2069,10 +2069,10 @@ fn cg_compileCall(expr: map) -> int {
     // Special handling: coroutine.spawn(fn, args...) -> SPAWN opcode
     if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "spawn" {
         if arrays.length(args) > 0 {
-            let fnReg = cg_compileExpression(arrays.get(args, 0))
+            let fnReg = cg_compileExpression(arrays.getMap(args, 0))
             let ai = 1
             while ai < arrays.length(args) {
-                let argReg = cg_compileExpression(arrays.get(args, ai))
+                let argReg = cg_compileExpression(arrays.getMap(args, ai))
                 cg_emit(OP_PUSH, [argReg])
                 ai = ai + 1
             }
@@ -2093,7 +2093,7 @@ fn cg_compileCall(expr: map) -> int {
     // Special handling: coroutine.sleep(ms) -> SLEEP opcode (P0-15.15 unified scheduler)
     if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "sleep" {
         if arrays.length(args) > 0 {
-            let msReg = cg_compileExpression(arrays.get(args, 0))
+            let msReg = cg_compileExpression(arrays.getMap(args, 0))
             cg_emit(OP_SLEEP, [msReg])
         }
         cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
@@ -2103,7 +2103,7 @@ fn cg_compileCall(expr: map) -> int {
     // P0-15.16: coroutine.waitRead(fd) -> WAIT_READ opcode (timeout=0, no deadline)
     if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "waitRead" {
         if arrays.length(args) > 0 {
-            let fdReg = cg_compileExpression(arrays.get(args, 0))
+            let fdReg = cg_compileExpression(arrays.getMap(args, 0))
             cg_emit(OP_WAIT_READ, [fdReg, 0])
         }
         cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
@@ -2113,10 +2113,10 @@ fn cg_compileCall(expr: map) -> int {
     // P0-RUNTIME-08-R2: coroutine.waitReadWithTimeout(fd, timeoutMs) -> WAIT_READ with deadline
     if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "waitReadWithTimeout" {
         if arrays.length(args) > 0 {
-            let fdReg = cg_compileExpression(arrays.get(args, 0))
+            let fdReg = cg_compileExpression(arrays.getMap(args, 0))
             let timeoutReg = 0
             if arrays.length(args) > 1 {
-                timeoutReg = cg_compileExpression(arrays.get(args, 1))
+                timeoutReg = cg_compileExpression(arrays.getMap(args, 1))
             } else {
                 timeoutReg = cg_addConstant(0)
             }
@@ -2133,7 +2133,7 @@ fn cg_compileCall(expr: map) -> int {
     // P0-15.16: coroutine.waitWrite(fd) -> WAIT_WRITE opcode
     if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "waitWrite" {
         if arrays.length(args) > 0 {
-            let fdReg = cg_compileExpression(arrays.get(args, 0))
+            let fdReg = cg_compileExpression(arrays.getMap(args, 0))
             cg_emit(OP_WAIT_WRITE, [fdReg])
         }
         cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
@@ -2143,10 +2143,10 @@ fn cg_compileCall(expr: map) -> int {
     // P0-RUNTIME-08-R2: coroutine.waitWriteWithTimeout(fd, timeoutMs) -> WAIT_WRITE with deadline
     if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "waitWriteWithTimeout" {
         if arrays.length(args) > 0 {
-            let fdReg = cg_compileExpression(arrays.get(args, 0))
+            let fdReg = cg_compileExpression(arrays.getMap(args, 0))
             let timeoutReg = 0
             if arrays.length(args) > 1 {
-                timeoutReg = cg_compileExpression(arrays.get(args, 1))
+                timeoutReg = cg_compileExpression(arrays.getMap(args, 1))
             } else {
                 timeoutReg = cg_addConstant(0)
             }
@@ -2163,7 +2163,7 @@ fn cg_compileCall(expr: map) -> int {
     // P0-15.16: coroutine.waitChannel(channelMap) -> WAIT_CHANNEL opcode
     if callee["kind"] == "Member" && callee.object["kind"] == "Ident" && callee.object["name"] == "coroutine" && callee["property"] == "waitChannel" {
         if arrays.length(args) > 0 {
-            let chReg = cg_compileExpression(arrays.get(args, 0))
+            let chReg = cg_compileExpression(arrays.getMap(args, 0))
             cg_emit(OP_WAIT_CHANNEL, [chReg])
         }
         cg_emit(OP_LOAD_CONST, [resultReg, cg_addConstant(null)])
@@ -2181,7 +2181,7 @@ fn cg_compileCall(expr: map) -> int {
         let suffixLen = strings.length(suffix)
         let fi = 0
         while fi < arrays.length(cg_functions) {
-            let fdef = arrays.get(cg_functions, fi)
+            let fdef = arrays.getMap(cg_functions, fi)
             let fname = fdef.name
             let fnameLen = strings.length(fname)
             if fnameLen > suffixLen {
@@ -2203,15 +2203,15 @@ fn cg_compileCall(expr: map) -> int {
             let argRegs: list = []
             let ai = 0
             while ai < arrays.length(args) {
-                let ar = cg_compileExpression(arrays.get(args, ai))
+                let ar = cg_compileExpression(arrays.getMap(args, ai))
                 arrays.push(argRegs, ar)
                 ai = ai + 1
             }
             let endJumpIdxs: list = []
             let ti = 0
             while ti < arrays.length(implTypes) {
-                let tname = arrays.get(implTypes, ti)
-                let fname = arrays.get(implFns, ti)
+                let tname = arrays.getText(implTypes, ti)
+                let fname = arrays.getText(implFns, ti)
                 // Compare typeReg == tname
                 let cmpReg = cg_allocReg()
                 let nameReg = cg_allocReg()
@@ -2224,14 +2224,14 @@ fn cg_compileCall(expr: map) -> int {
                 cg_emit(OP_PUSH, [selfReg])
                 let pi = 0
                 while pi < arrays.length(argRegs) {
-                    cg_emit(OP_PUSH, [arrays.get(argRegs, pi)])
+                    cg_emit(OP_PUSH, [arrays.getInt(argRegs, pi)])
                     pi = pi + 1
                 }
                 // Find function index
                 let fnIdx = -1
                 let fi2 = 0
                 while fi2 < arrays.length(cg_functions) {
-                    let fdef2 = arrays.get(cg_functions, fi2)
+                    let fdef2 = arrays.getMap(cg_functions, fi2)
                     if fdef2.name == fname {
                         fnIdx = fi2
                         break
@@ -2256,14 +2256,14 @@ fn cg_compileCall(expr: map) -> int {
             cg_emit(OP_MEMBER_GET, [fnReg, selfReg, cg_addConstant(propName)])
             let pi2 = 0
             while pi2 < arrays.length(argRegs) {
-                cg_emit(OP_PUSH, [arrays.get(argRegs, pi2)])
+                cg_emit(OP_PUSH, [arrays.getInt(argRegs, pi2)])
                 pi2 = pi2 + 1
             }
             cg_emit(OP_CALL, [resultReg, fnReg + 100000, arrays.length(args)])
             // Patch all end jumps to here
             let ei = 0
             while ei < arrays.length(endJumpIdxs) {
-                cg_patchJump(arrays.get(endJumpIdxs, ei))
+                cg_patchJump(arrays.getInt(endJumpIdxs, ei))
                 ei = ei + 1
             }
             return resultReg
@@ -2279,7 +2279,7 @@ fn cg_compileCall(expr: map) -> int {
             let argRegs: list = []
             let ai = 0
             while ai < arrays.length(args) {
-                let argReg = cg_compileExpression(arrays.get(args, ai))
+                let argReg = cg_compileExpression(arrays.getMap(args, ai))
                 arrays.push(argRegs, argReg)
                 cg_emit(OP_PUSH, [argReg])
                 ai = ai + 1
@@ -2303,7 +2303,7 @@ fn cg_compileCall(expr: map) -> int {
                 let payloadRegs = []
                 let ai = 0
                 while ai < arrays.length(args) {
-                    let argReg = cg_compileExpression(arrays.get(args, ai))
+                    let argReg = cg_compileExpression(arrays.getMap(args, ai))
                     arrays.push(payloadRegs, argReg)
                     ai = ai + 1
                 }
@@ -2319,12 +2319,12 @@ fn cg_compileCall(expr: map) -> int {
                 cg_emit(OP_LOAD_CONST, [valueKeyReg, cg_addConstant("value")])
                 cg_emit(OP_PUSH, [valueKeyReg])
                 if arrays.length(payloadRegs) == 1 {
-                    cg_emit(OP_PUSH, [arrays.get(payloadRegs, 0)])
+                    cg_emit(OP_PUSH, [arrays.getInt(payloadRegs, 0)])
                 } else if arrays.length(payloadRegs) > 1 {
                     // Multiple payload: wrap in array
                     let pi = 0
                     while pi < arrays.length(payloadRegs) {
-                        cg_emit(OP_PUSH, [arrays.get(payloadRegs, pi)])
+                        cg_emit(OP_PUSH, [arrays.getInt(payloadRegs, pi)])
                         pi = pi + 1
                     }
                     let tupleReg = cg_allocReg()
@@ -2371,7 +2371,7 @@ fn cg_compileCall(expr: map) -> int {
     // Push args for user function / indirect calls
     let i = 0
     while i < arrays.length(args) {
-        let argReg = cg_compileExpression(arrays.get(args, i))
+        let argReg = cg_compileExpression(arrays.getMap(args, i))
         cg_emit(OP_PUSH, [argReg])
         i = i + 1
     }
@@ -2393,7 +2393,7 @@ fn cg_compileCall(expr: map) -> int {
             // Fallback: linear search in cg_functions (handles renamed imports)
             let fi = 0
             while fi < arrays.length(cg_functions) {
-                let fdef = arrays.get(cg_functions, fi)
+                let fdef = arrays.getMap(cg_functions, fi)
                 if fdef.name == calleeName {
                     cg_emit(OP_CALL, [resultReg, fi, arrays.length(args)])
                     return resultReg
@@ -2698,7 +2698,7 @@ fn cg_compileArray(expr: map) -> int {
     let elements = expr.elements
     let i = 0
     while i < arrays.length(elements) {
-        let elemReg = cg_compileExpression(arrays.get(elements, i))
+        let elemReg = cg_compileExpression(arrays.getMap(elements, i))
         cg_emit(OP_PUSH, [elemReg])
         i = i + 1
     }
@@ -2711,7 +2711,7 @@ fn cg_compileMap(expr: map) -> int {
     let entries = expr.entries
     let i = 0
     while i < arrays.length(entries) {
-        let entry = arrays.get(entries, i)
+        let entry = arrays.getMap(entries, i)
         // key is stored as a string by parser, load it as constant
         let kReg = cg_allocReg()
         cg_emit(OP_LOAD_CONST, [kReg, cg_addConstant(entry.key)])
