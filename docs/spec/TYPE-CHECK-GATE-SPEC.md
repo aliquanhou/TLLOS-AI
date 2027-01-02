@@ -1,7 +1,7 @@
 # TYPE-CHECK-GATE-1（未证明站点：可枚举 · 可冻结 · 可拒绝编译）
 
 **登记：** CORE-005（编译器与语言核心）
-**状态：** 规范先行；§9 的七条断言就是 `scripts/verify-typecheck-gate.ps1`，已接入 `ci.yml`。
+**状态：** 规范先行；§9 的八条断言就是 `scripts/verify-typecheck-gate.ps1`，已接入 `ci.yml`。
 **一句话：** 检查器读不懂的地方必须能点出**是哪一行**，能被项目按文件**冻结**，能按开关**拒绝编译**；在此之前它只是日志里的一个数字。
 
 ## 0. 为什么需要它
@@ -82,7 +82,7 @@ tests/compiler/typegate/unproven-sites.tll:15	op-arith
 3. **不把未证明当错误。** 默认构建不允许因盲点变红；要让盲点变红必须显式打开严格位。
 4. **不承诺零站点。** 目标是"数量可点名、可冻结、只减不增"，不是"清空"。
 
-## 9. 验收（`scripts/verify-typecheck-gate.ps1`，7 条断言）
+## 9. 验收（`scripts/verify-typecheck-gate.ps1`，8 条断言）
 
 | # | 断言 | 反例形态 |
 | --- | --- | --- |
@@ -93,11 +93,15 @@ tests/compiler/typegate/unproven-sites.tll:15	op-arith
 | 5 | 严格位 + 清单只含**别的**文件：仍退出非零 | 清单退化成"有就行"的万能口令 |
 | 6 | 严格位 + 前缀项 `tests/compiler/typegate/*`：退出 0 | 前缀匹配不工作 |
 | 7 | 严格位 + 仓库清单 `docs/quality/typecheck-allow.txt` 编译 `tools/TLLC/main.tll`：退出 0，`blocked=0` | 仓库基线与代码不同步 |
+| 8 | `discard-value.tll` 只报**一个**站点，且落在读取那行；丢弃那行（裸 `arrays.pop(xs);`）不是站点 | 丢弃位置被当盲点（假阳性）／规则把两种位置一起停报（数字下降但证据消失） |
 
 本地与 CI 均执行；`ci.yml` 中该步骤位于 ledger 门禁之后、测试套件之前。fixture 为 `tests/compiler/typegate/unproven-sites.tll`（3 站点：`arrays.get` / `op-add` / `op-arith`），它本身**能编译、能运行**（输出 `2/2` 与 `3`），因为未证明不等于错误——这正是本规范的前提。
 
+断言 8 与 `discard-value.tll` 是 2027-01-02 CORE-013 第七片加的：**丢弃位置的调用不是盲点**（值没人读，就没有类型要证明）。它只钉"只报一个"，两个位置各自断言，因为只数总数的话，"两个位置都不报了"和"只报该报的那个"会给同一个绿灯——本仓库反复踩的就是这种下降。
+
 ## 10. 遗留（下一步，不在本规范内）
 
-1. 用元素类型把 191 个 `arrays.get` 站点消掉（真推断）。
-2. `json.parse` 返回类型：要么给 `dynamic` 名义类型，要么按调用点标注。
-3. 站点数基线进 CI 断言（"只减不增"），需先消灭非确定性来源。
+1. ~~用元素类型把 `arrays.get` 站点消掉~~：已由 typed accessor（237-242）+ `json.parseMap/parseList`（243-244）在 2027-01-02 做完，自编译 `sites 0`（`docs/quality/typecheck-budget.txt` 冻结 0）。
+2. ~~`json.parse` 返回类型~~：改为给语言加声明形状的解析入口（`json.parseMap`/`json.parseList`），`json.parse` 保留为非类型化入口。
+3. ~~站点数基线进 CI 断言~~：`scripts/verify-type-budget.ps1` 已进 CI，双向相等，现在冻结的是 0。
+4. 新代码里的 `arrays.pop` / `arrays.sort` 等**被读取**时仍会报站点（这是正确的），要真正消掉得给它们 typed 对应物——属新条目，不在本规范。

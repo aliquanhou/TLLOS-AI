@@ -256,10 +256,10 @@ promise — it is a measurement, and every row is re-measured by
 
 | Metric | Value |
 |--------|-------|
-| Functions | 218 |
-| Constants | 5809 |
-| Instructions | 31470 |
-| Globals | 446 |
+| Functions | 219 |
+| Constants | 5817 |
+| Instructions | 31490 |
+| Globals | 448 |
 | A==B==C | 9 dimensions, 0 diffs (checked by `scripts/verify-build-parity.ps1`) |
 
 ---

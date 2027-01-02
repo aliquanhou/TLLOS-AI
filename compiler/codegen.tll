@@ -232,9 +232,16 @@ fn cg_patchJump(instrIndex: int) -> void {
 fn cg_getOrCreateVar(name: string) -> int {
     let idx = cg_varMapGet(name)
     if idx == null {
-        idx = cg_currentLocalCount
-        cg_currentLocalCount = idx + 1
-        cg_varMapSet(name, idx)
+        // Handing the slot over through two int locals: `idx + 1` made the next
+        // counter value depend on a value read out of a map (any), so the add had
+        // no provable operand type. The order is unchanged, and the freshly
+        // created slot is returned from here - `return idx` would hand back the
+        // null that sent us into this branch.
+        let assigned = cg_currentLocalCount
+        let nextSlot = assigned + 1
+        cg_currentLocalCount = nextSlot
+        cg_varMapSet(name, assigned)
+        return assigned
     }
     return idx
 }

@@ -1,0 +1,98 @@
+CORE-013 seventh slice - evidence
+2027-01-02, branch fix/host-single-exit-channel, repo F:\TLLOS-AI-study
+
+RESULT: sites 9 -> 0. The self-compile of tools/TLLC/main.tll no longer reports a single
+"value read but type not provable" site. docs/study/evidence/core013-sites-0.txt is the whole
+report: one line, `sites 0`.
+
+What this does and does not mean
+--------------------------------
+It means: in this program (codegen + linker + typechecker + parser + cli + driver + formatter,
+compiled together), every dynamic container read that is actually consumed has a provable type.
+It does NOT mean the type system is complete: a newly written program that reads `arrays.pop`
+or `arrays.sort` will still get a site - correctly. That is why the budget file freezes 0 and
+fails CI for +1, instead of the counter being switched off.
+
+THE LAST 9, THREE DIFFERENT ANSWERS
+----------------------------------
+1. arrays.pop 3 (typechecker:85, typechecker:93, linker:1067) - all three were bare expression
+   statements: `arrays.pop(tc_symbols)` on its own line throws the element away. Nothing read
+   the value, so "its return type cannot be inferred" was a FALSE POSITIVE, not a blind spot.
+   Fix is in the checker, in the only place that knows the position:
+     fn tc_checkDiscarded(expr) { tc_discardValue = 1; tc_checkExpression(expr); tc_discardValue = 0 }
+   and tc_checkStatement's ExpressionStatement branch calls it. The flag is cleared at the entry
+   of every non-Call node (an operand reads the value) and read-and-cleared at the Call branch
+   before it descends into arguments (so `foo(arrays.pop(xs))` is still a site).
+   `let popped = arrays.pop(xs)` is still a site - and the gate holds both halves:
+
+   tests/compiler/typegate/discard-value.tll
+     arrays.pop(xs)                    // S-DISCARD   -> must NOT be a site
+     let popped = arrays.pop(xs)       // S-READ      -> must be the one site
+   scripts/verify-typecheck-gate.ps1 assertion 8 computes the two line numbers from those
+   markers and asserts exactly one site, on S-READ. A rule that stopped reporting both would
+   also make the number go down; counting alone cannot tell those apart.
+
+2. arrays.get 5 (linker:1221/1252/1257/1270/1275) - the diagnostics printers. The element type
+   question is not answered by inference, it is answered by the callee: all three lists hold
+   strings, each element being built by string concatenation where it is pushed -
+     tc_error():        arrays.push(tc_errors, "Line " + ... )
+     codegen:528:       arrays.push(cg_unresolved, cg_curSrc + ":" + ... )
+     codegen:542:       arrays.push(cg_builtinValue, cg_curSrc + ":" + ... )
+   so the reads are arrays.getText. Two of these also lost a now-pointless
+   convert.toString(...) wrapper.
+
+3. op-add 1 (codegen cg_getOrCreateVar:236) - `idx = cg_currentLocalCount; cg_currentLocalCount =
+   idx + 1` made the next counter value depend on a value read out of a map (any), so the add
+   had no provable operand type. Now:
+     let assigned = cg_currentLocalCount
+     let nextSlot = assigned + 1
+     cg_currentLocalCount = nextSlot
+     cg_varMapSet(name, assigned)
+     return assigned
+   Assignment order unchanged. The first attempt omitted `return assigned` and kept `return idx`
+   at the end: bootstrap printed SUCCESS, stage 2 statements went 440 -> 457 with errors=0, and
+   the produced tllc died on its very first compile with
+     Uncaught exception: arrays.getText expects an array as argument 1, got int
+   i.e. every newly created variable had been handed back a null index. Same lesson as the third
+   slice's 208-byte compiler: "self-hosting succeeded" is not evidence; compiling something with
+   the product is. Both runs are in this file for that reason.
+
+MEASUREMENTS
+------------
+before: sites 9  (docs/study/evidence/core013-sites-9.txt)
+after:  sites 0  (docs/study/evidence/core013-sites-0.txt - the entire file)
+bootstrap: stage 2 statements=457, errors=0, tllc.tllbc 1,181,483 bytes
+tllc info: Functions 219, Constants 5817, Instructions 31490 (spec/LANGUAGE.md §7 updated)
+
+BUDGET GATE, NOW AT ZERO
+------------------------
+docs/quality/typecheck-budget.txt: `total 0`, and deliberately no `file`/`reason` line - with
+zero sites those lines would be stale entries.
+scripts/verify-type-budget.ps1 learned two things:
+  - zero is a real state: file/reason lines must be absent, their presence fails;
+  - a one-line report (`sites 0`) used to be sliced as `$lines[1..0]`, which handed the header
+    back as a "site line" and failed the gate's own clean state. Guarded.
+
+Sensitivity, measured (not claimed)
+-----------------------------------
+pwsh -File scripts/verify-type-budget.ps1                 -> PASS (frozen at 0 sites)
+pwsh -File scripts/verify-type-budget.ps1 -InjectGrow     -> exit 1, "grew: measured 1, budget 0"
+pwsh -File scripts/verify-type-budget.ps1 -InjectStaleBaseline -> exit 1, "measured 0, budget -1"
+-InjectShift / -InjectReasonChurn need two entries to move a count between; at an empty set they
+are documented no-ops, which is stated in the script rather than left to look like coverage.
+REAL mutation: appended a function with `arrays.get(xs, 0)` to compiler/parser.tll, bootstrapped,
+gate exited 1 with three violations (total grew / parser.tll not in the budget / arrays.get not in
+the budget); reverted the file, bootstrapped again, gate exit 0.
+
+GATES (local, all green before the push)
+----------------------------------------
+verify-type-budget        PASS (frozen at 0 sites)
+verify-typecheck-gate     PASS (8 assertions - the 8th is the discarded/read pair)
+verify-builtin-signatures PASS (210 entries, 0 violations)
+verify-builtin-spec-conformance PASS
+verify-language-claims    PASS (§7 baseline re-measured, not copied)
+verify-ledger / verify-gaps / verify-workflow-yaml / verify-spec-anchors /
+verify-spec-examples / verify-deferred-builtins / verify-semantics-freeze PASS
+compile-tests: 30 files, 0 failures; run-tests: 62/62, scope assertions 95/95.
+
+STATUS: CORE-013 moves E0 -> E1 on this slice (budget frozen at 0, gates green, CI to be attached).

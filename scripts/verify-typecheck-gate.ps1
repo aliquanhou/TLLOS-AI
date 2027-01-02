@@ -130,6 +130,40 @@ try {
     if ($pref.ExitCode -ne 0) { Add-Fail "strict compile with prefix allowlist exited $($pref.ExitCode)" }
     else { Add-Pass 'strict with prefix allowlist: passes' }
 
+    # --- 8/9. a discarded call is not a site; a read call still is -------------
+    # CORE-013 seventh slice. `arrays.pop(xs)` as a statement throws the value
+    # away, so there is no type to prove and recording one would be a false
+    # positive. The value of this assertion is in the pair: a rule that stopped
+    # reporting both would pass "fewer sites" and fail here.
+    $discardFixture = 'tests/compiler/typegate/discard-value.tll'
+    $discardPath = Join-Path $ProjectRoot $discardFixture
+    if (-not (Test-Path -LiteralPath $discardPath)) { Add-Fail "missing $discardFixture" }
+    else {
+        $source = @(Get-Content -LiteralPath $discardPath)
+        $discardLine = 1 + [array]::FindIndex($source, [Predicate[string]] { param($l) $l -match 'S-DISCARD' })
+        $readLine = 1 + [array]::FindIndex($source, [Predicate[string]] { param($l) $l -match 'S-READ' })
+        if ($discardLine -le 0 -or $readLine -le 0) { Add-Fail 'discard-value.tll lost its S-DISCARD / S-READ markers' }
+        else {
+            $drep = Join-Path $Work 'discard.txt'
+            $null = Invoke-Tllc -Source $discardFixture -ExtraEnv @{ TLL_TYPE_REPORT = $drep }
+            if (-not (Test-Path -LiteralPath $drep)) { Add-Fail 'discarded-value fixture wrote no report' }
+            else {
+                $dlines = @(Get-Content -LiteralPath $drep)
+                $dsites = @($dlines[1..($dlines.Count - 1)] | Where-Object { $_ -ne '' })
+                if ($dsites.Count -ne 1) {
+                    Add-Fail "discarded-value fixture reported $($dsites.Count) site(s), expected exactly 1 (the read line)"
+                }
+                elseif ($dsites[0] -notmatch (':' + $readLine + "`t")) {
+                    Add-Fail "the one site is not on the read line $readLine : $($dsites[0])"
+                }
+                elseif (@($dsites | Where-Object { $_ -match (':' + $discardLine + "`t") }).Count -ne 0) {
+                    Add-Fail "the discarded call on line $discardLine is still reported as an unproven site"
+                }
+                else { Add-Pass "discarded call is not a site, read call on line $readLine still is" }
+            }
+        }
+    }
+
     # --- 7. the committed allowlist covers a real self-compile ----------------
     $real = Invoke-Tllc -Source 'tools/TLLC/main.tll' -ExtraEnv @{ TLL_STRICT_TYPES = '1'; TLL_TYPE_ALLOW = $RepoAllow }
     if ($real.ExitCode -ne 0) {

@@ -12,20 +12,41 @@
 # CORE-013 tracks the real fix: give dynamic container reads a provable return type.
 # Lowering these numbers without that fix is not progress, it is hiding.
 
-total 9
+# 2027-01-02 (CORE-013 seventh slice): this file now freezes ZERO. The self-compile
+# reports `sites 0`, so there is no per-file and no per-reason line left, and the
+# gate treats any site at all as growth. That is the whole point of the number:
+# from here on, one silently unchecked read fails CI instead of joining a list.
+#
+# How the last 9 went, each for its own reason, all in this slice:
+#  - arrays.pop 3 (typechecker 2, linker 1): all three were bare expression
+#    statements - the element was thrown away, so nothing ever read it. Recording
+#    "return type cannot be inferred" there was a false positive, not a blind spot.
+#    The checker now knows that position (tc_checkDiscarded): the expression is
+#    still checked and its arguments are still read, but a call whose result is
+#    discarded is not a site. `let x = arrays.pop(xs)` still is, and the gate now
+#    holds both halves - a rule that stopped reporting both would also make the
+#    number fall, which is why counting alone is not evidence.
+#  - arrays.get 5 (linker): the diagnostics printers over typeErrors / unresolved /
+#    builtinValueList. All three lists hold strings (each element is built where it
+#    is pushed, by string concatenation), so the read is arrays.getText - the
+#    element-type question disappears because the callee declares the answer.
+#  - op-add 1 (codegen cg_getOrCreateVar): `idx = cg_currentLocalCount; ... idx + 1`
+#    made the next counter value depend on a value read out of a map (any). The
+#    slot is now handed over through two int locals; assignment order and returned
+#    value are unchanged. (The first attempt dropped the return: it self-hosted
+#    "successfully" into a compiler that crashed on its own first compile - see
+#    docs/study/evidence/core013-site-reduction-5.txt.)
+#
+# Nothing here was removed by renaming a builtin, widening the checker, or lowering
+# a number without a fix.
 
-# per file: where the blind spots live
-# (parser.tll, formatter.tll and main.tll reached zero in the fifth slice and were
-#  removed - a file line with no measured site is a stale entry and fails the gate;
-#  cli.tll and compiler_driver.tll joined them in the sixth)
-file compiler/linker.tll 6
-file compiler/typechecker.tll 2
-file compiler/codegen.tll 1
+total 0
 
-# per reason: what could not be proven
-reason builtin-return:arrays.get 5
-reason builtin-return:arrays.pop 3
-reason op-add 1
+# There is deliberately no `file` line and no `reason` line below: with zero sites,
+# any such line would be a stale entry and the gate fails it. When the first site
+# ever comes back, this file has to grow a `total 1` and say which file and why -
+# that is the conversation this file exists to force.
+
 
 # 2027-01-02 (CORE-013 third slice): baseline lowered 224 -> 171 by replacing 53 of
 # the 58 arrays.get call sites in compiler/linker.tll with provable reads

@@ -68,26 +68,36 @@ CORE-015 的 `OP_MOD` 对 float 操作数按 `as.integer` 读出垃圾，同一�
 - 涨 → 红（新增盲点必须显式提交预算改动，不许 +1 混过去）；
 - 降 → 也红，直到同一次提交把预算文件一起降（一个永不下降的天花板，等于给未来的回归预留额度）。
 
-冻结值（2027-01-02 第六片后）：**total 9**；`compiler/linker.tll` 6、`compiler/typechecker.tll` 2、
-`compiler/codegen.tll` 1（parser / formatter / main 第五片归零，cli / compiler_driver 第六片归零，其 file 行已删——
-留着就是「没有证据的声明」，门禁按陈旧条目判红）。
-原因分布：`arrays.get` 5、`arrays.pop` 3、`op-add` 1。（`json.parse` 25 已清零。）
-（起点是 224 / codegen 124 / linker 63 / arrays.get 195。）
+冻结值（2027-01-02 第七片后）：**total 0**——自编译报 `sites 0`，预算文件里没有 `file` 行也没有 `reason` 行
+（留一条就是陈旧条目，门禁判红）。从这一刻起，多出**一个**站点就是红，不再有「先记进清单」的余地。
+（起点 224 / codegen 124 / linker 63 / arrays.get 195。）
 
-门禁灵敏度（实测，非声明）：四个注入开关全红；另做一次**真实变异**——往 `compiler/parser.tll` 加一个真调用
-`arrays.get(xs, 0)` 的函数，门禁三处同红（total 225 / parser 5 / arrays.get 196），还原后 PASS。
+门禁灵敏度（实测，非声明）：三个注入开关（`-InjectGrow` / `-InjectShift` / `-InjectReasonChurn`）里，
+零基线只有 `-InjectGrow` 与 `-InjectStaleBaseline` 有意义（后两个要在两条计数之间搬动，空集合无法搬），两者实测都红；
+另做一次**真实变异**——往 `compiler/parser.tll` 加一个真调用 `arrays.get(xs, 0)` 的函数，门禁三处同红
+（total 1 / parser 1 / arrays.get 1，「not in the budget」），还原后 PASS。
 
 ## 6. 消减顺序（每步都要把预算一起降）
 
 **进度（2027-01-02）**：`compiler/codegen.tll` 107 处 → **全部换完**（getMap 64 / getText 23 / getInt 18 / getList 2）；
 codegen 之外的 30 处 → **全部换完**（typechecker 16、cli 6、parser 4、formatter 2、main 2；getMap 21 / getText 9）；
-`compiler/linker.tll` 58 处 → **剩 5 处**。预算 **224 → 171 → 64 → 34 → 9**
-（codegen 124 → 17 → 1、linker 63 → 10 → 6、typechecker 18 → 2、cli 7 → 1 → 0、driver 4 → 0；
-parser / formatter / main 归零后 file 行删除）。
-剩下的 9 处已经不是「还没来得及改的数组读取」：arrays.pop 3、linker 错误路径 arrays.get 5、op-add 1。
-linker 剩的 5 处元素类型由 typechecker 决定、在 linker 里证不出来，故不动也不算隐瞒。
-取证：`docs/study/evidence/core013-site-reduction-1/2/3/4.txt`，以及四版原始站点报告
-`core013-sites-171.txt` / `-64.txt` / `-34.txt` / `-9.txt`（可逐行复核，不必信数字）。
+`compiler/linker.tll` 58 处 → **只剩错误上报的 5 处，第七片也换完了**。预算 **224 → 171 → 64 → 34 → 9 → 0**。
+取证：`docs/study/evidence/core013-site-reduction-1/2/3/4/5.txt`，以及五版原始站点报告
+`core013-sites-171.txt` / `-64.txt` / `-34.txt` / `-9.txt` / `-0.txt`（`-0.txt` 全文就是一行 `sites 0`，可逐行复核，不必信数字）。
+
+**第七片：最后 9 处，三种不同的答案**（2027-01-02）：
+1. `arrays.pop` 3 处（typechecker 2、linker 1）全是**裸表达式语句**——元素被丢掉，没有任何人读它。
+   记「返回类型推断不出」是**假阳性**，不是盲点。检查器现在认得这个位置（`tc_checkDiscarded`）：表达式照样检查、
+   实参照样读、错误照样报，但**结果被丢弃的调用不是站点**；`let x = arrays.pop(xs)` 仍然是。
+   门禁同时钉住两半（`tests/compiler/typegate/discard-value.tll` + 断言 8），因为「两个位置都不报了」与
+   「只报该报的那个」会给同一个下降。
+2. `arrays.get` 5 处（linker 的 `typeErrors` / `unresolved` / `builtinValueList` 打印）→ `arrays.getText`：
+   三个列表的元素都在 push 处用字符串拼出来，元素类型问题由**被调用方声明**回答，不再需要在 linker 里推断。
+3. `op-add` 1 处（`cg_getOrCreateVar`）：`idx = cg_currentLocalCount; … idx + 1` 让计数器新值依赖一个从 map 里
+   读出来的值（any）。改成两个 int 局部中转，赋值顺序与返回值不变。
+   **这里有代价**：第一次改漏了 `return`（新槽位没返回），stage 2 仍打 SUCCESS、产物也对，但新 tllc 一编译就崩
+   （`arrays.getText expects an array as argument 1, got int`）。判据还是那几个产物之外的信号：语句数、体积、以及
+   「拿它去编译一次」。这就是为什么每片都要有能跑的证据，而不只是能在自举里通过。
 
 **第六片：`json.parse` 25 → 0，靠的是给语言加两个入口，不是给检查器放宽**（2027-01-02）：
 新增 `json.parseMap(243) -> map`、`json.parseList(244) -> array`，形状写在**被调用方**而不是调用点的期望里；
@@ -123,10 +133,18 @@ sites 34 → 9）。验收 `tests/acceptance/30_json_typed_parse.tll` 钉住两�
    并入第 3 项）；
 3. ~~`json.parse` 25 处~~（第六片：给了「返回 map/list」的解析入口 `json.parseMap` / `json.parseList`，
    25 处全部换掉，`json.parse` 保留为非类型化入口）；
-4. `arrays.pop` 3 处：六个 typed reader 里没有 pop 对应物（popInt/popMap…），弹出的值仍是 `any`，
-   同样属语言级决定；`op-add` 1 处大概率是「加法两侧类型不同」，属 CORE-005 范畴。
+4. ~~`arrays.pop` 3 处~~（第七片：三处都是裸表达式语句，值被丢弃——按「丢弃位置的调用不是站点」处理，
+   检查器新增 `tc_checkDiscarded`，门禁用 `discard-value.tll` 同时钉住「丢弃不报」与「读取仍报」）；
+   ~~`op-add` 1 处~~（第七片：`cg_getOrCreateVar` 用两个 int 局部中转，赋值顺序与返回值不变）。
+
+**到这里 `sites 0`：CORE-013 的机制部分收口。** 但要说清楚这个 0 意味着什么：它意味着**自编译这一份程序**里
+没有任何一处「读了值却证不出类型」；不等于语言从此在任何程序里都证得出（新写的代码里 `arrays.pop` / `arrays.sort`
+被读取时仍会报站点，那是正确行为）。把 0 当成「类型系统完备」的证据就是新的假凭据——所以预算文件里冻结的是 0，
+多一个就红，而不是把计数器关掉。
 
 **不许做的事**：把 `arrays.get` 换成 `arrays.getMap` 然后不加类型检查（等于换个名字继续读垃圾）；
-把预算文件调高而不写理由。
+把预算文件调高而不写理由；
 把 builtin 的返回类型名写成检查器不认识的大小写（`"map"`）——那不是没有站点，那是站点消失了而类型没拿到，
-第六片就是这样白丢了几十处「看起来已经换过」的读取。
+第六片就是这样白丢了几十处「看起来已经换过」的读取；
+把「值被丢弃」当成「任何位置都不必报」——`tc_checkDiscarded` 只对表达式语句的**顶层调用**生效，
+参数、运算数、赋值右侧都还在读那个值，标志在进入任何非 Call 节点时就被清掉。

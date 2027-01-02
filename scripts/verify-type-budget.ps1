@@ -65,8 +65,18 @@ foreach ($line in (Get-Content -LiteralPath $BudgetPath)) {
     Fail "unparseable budget line: $line"
 }
 if ($budgetTotal -lt 0) { Fail 'budget file has no total line' }
-if ($budgetFile.Count -eq 0) { Fail 'budget file has no file lines' }
-if ($budgetReason.Count -eq 0) { Fail 'budget file has no reason lines' }
+# A zero budget is a real state, not a missing file: CORE-013 drove the
+# self-compile to `sites 0` on 2027-01-02. Zero means there is nothing left to
+# freeze per file or per reason, and any site at all is growth - so file/reason
+# lines must be absent, and their presence would be a stale entry.
+if ($budgetTotal -eq 0) {
+    if ($budgetFile.Count -gt 0) { Fail "budget total is 0 but $($budgetFile.Count) file line(s) remain - stale entries" }
+    if ($budgetReason.Count -gt 0) { Fail "budget total is 0 but $($budgetReason.Count) reason line(s) remain - stale entries" }
+}
+else {
+    if ($budgetFile.Count -eq 0) { Fail 'budget file has no file lines' }
+    if ($budgetReason.Count -eq 0) { Fail 'budget file has no reason lines' }
+}
 
 # ---------- measure ---------------------------------------------------------
 Push-Location $ProjectRoot
@@ -94,7 +104,10 @@ if ($Violations.Count -eq 0) {
     if ($lines.Count -lt 1 -or $lines[0] -notmatch '^sites (\d+)$') { Fail "report header is not 'sites N': $($lines[0])" }
     else {
         $declared = [int]$Matches[1]
-        $sites = @($lines[1..($lines.Count - 1)] | Where-Object { $_ -ne '' })
+        # A zero-site report is one line: `sites 0`. Slicing 1..0 would hand back
+        # the header as a "site line" and the gate would fail its own clean state.
+        $sites = @()
+        if ($lines.Count -gt 1) { $sites = @($lines[1..($lines.Count - 1)] | Where-Object { $_ -ne '' }) }
         if ($sites.Count -ne $declared) { Fail "header says $declared sites, body has $($sites.Count)" }
         foreach ($s in $sites) {
             if ($s -notmatch '^(.+):(\d+)\t(.+)$') { Fail "report line is not 'path:line<TAB>reason': $s"; continue }
@@ -108,9 +121,16 @@ if ($Violations.Count -eq 0) {
 }
 
 # ---------- planted drift (sensitivity) -------------------------------------
-if ($InjectGrow -and $measuredTotal -gt 0) {
-    $first = @($measuredFile.Keys)[0]
-    $measuredFile[$first]++; $measuredTotal++
+# -InjectGrow plants one extra site no matter what the baseline is: with a zero
+# budget the only drift that exists is "a site came back", and the gate must
+# catch it. The other two injectors need at least two entries to move a count
+# between, so they are no-ops when the measured set is empty (nothing to shift).
+if ($InjectGrow) {
+    if ($measuredTotal -gt 0) {
+        $first = @($measuredFile.Keys)[0]
+        $measuredFile[$first]++
+    }
+    $measuredTotal++
 }
 if ($InjectShift -and $measuredFile.Count -ge 2) {
     $ks = @($measuredFile.Keys | Sort-Object)

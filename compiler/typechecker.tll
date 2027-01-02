@@ -21,6 +21,12 @@ let tc_unproven = 0         // sites where a type could not be inferred (not err
 // build can enumerate them and a project can freeze the set it accepts.
 let tc_unprovenSites: list = []
 let tc_src = ""             // source file of the statement being checked
+// A value nobody reads needs no type. `arrays.pop(xs)` on its own line throws the
+// element away, so recording "uninferable return type" there is a false positive,
+// not a blind spot - and a budget that counts false positives can never be driven
+// to zero honestly. The flag is set only for the top node of a discarded
+// expression statement; anything that reads the value clears it.
+let tc_discardValue = 0
 
 // ============ TypeInfo helpers ============
 
@@ -285,6 +291,16 @@ export fn unprovenSites() -> list {
 
 // ============ Statement checking ============
 
+// The value of an expression statement goes nowhere. This is the only place that
+// knows it, so it is the only place that can say it: the expression is still
+// checked (its arguments are read, its errors still fire), but a call whose
+// return type cannot be inferred is not a site here.
+fn tc_checkDiscarded(expr: map) -> void {
+    tc_discardValue = 1
+    tc_checkExpression(expr)
+    tc_discardValue = 0
+}
+
 fn tc_checkStatement(stmt: map) -> void {
     if stmt == null { return }
     let kind = stmt["kind"]
@@ -303,7 +319,7 @@ fn tc_checkStatement(stmt: map) -> void {
     if kind == "Import" { return }
     if kind == "Export" { tc_checkStatement(stmt["declaration"]); return }
     if kind == "Block" { tc_checkBlock(stmt); return }
-    if kind == "ExpressionStatement" { tc_checkExpression(stmt["expression"]); return }
+    if kind == "ExpressionStatement" { tc_checkDiscarded(stmt["expression"]); return }
 }
 
 fn tc_checkLet(stmt: map) -> void {
@@ -438,6 +454,12 @@ fn tc_checkExpression(expr: map) -> map {
     if expr == null { return typeUnknown() }
     let kind = expr["kind"]
 
+    // tc_discardValue is only ever true for the top node of a discarded expression
+    // statement. Every other node here either combines the value (an operator) or
+    // passes it on (an argument), i.e. reads it, so the flag is cleared - and the
+    // Call branch below clears it before descending into its own arguments.
+    if kind != "Call" { tc_discardValue = 0 }
+
     if kind == "Int" { return typeInt() }
     if kind == "Float" { return typeFloat() }
     if kind == "String" { return typeStr() }
@@ -529,6 +551,9 @@ fn tc_checkExpression(expr: map) -> map {
     }
 
     if kind == "Call" {
+        // Read-and-clear: only this call node can be in the discarded position.
+        let valueDiscarded = tc_discardValue
+        tc_discardValue = 0
         // Builtin module call: `arrays.length(x)` etc. The callee is a Member
         // whose object is a module symbol, so the return type comes from the
         // builtin symbol table instead of defaulting to auto.
@@ -546,7 +571,9 @@ fn tc_checkExpression(expr: map) -> map {
                     }
                     let rtName = builtinReturnTypeName(obj["name"], tc_propName(callee))
                     if rtName == "" {
-                        tc_unprovenSite(expr["line"], "builtin-return:" + tc_callName(obj, callee))
+                        if valueDiscarded == 0 {
+                            tc_unprovenSite(expr["line"], "builtin-return:" + tc_callName(obj, callee))
+                        }
                         return typeAuto()
                     }
                     return tc_typeFromName(rtName)

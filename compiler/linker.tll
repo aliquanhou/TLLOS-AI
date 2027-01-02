@@ -1218,7 +1218,7 @@ export fn linkAndCompile(entryFile: string) -> map {
         io.println("[TypeChecker] " + convert.toString(arrays.length(typeErrors)) + " type warning(s):")
         let ti = 0
         while ti < arrays.length(typeErrors) {
-            io.println("  " + arrays.get(typeErrors, ti))
+            io.println("  " + arrays.getText(typeErrors, ti))
             ti = ti + 1
         }
     }
@@ -1249,12 +1249,12 @@ export fn linkAndCompile(entryFile: string) -> map {
         let unresolved = unresolvedList()
         let ui = 0
         while ui < arrays.length(unresolved) {
-            io.eprintln("error: " + convert.toString(arrays.get(unresolved, ui)))
+            io.eprintln("error: " + arrays.getText(unresolved, ui))
             ui = ui + 1
         }
         let errMap = json.parseMap("{}")
         errMap["hasError"] = true
-        errMap["error"] = convert.toString(arrays.length(unresolved)) + " unresolved function call(s); the first is: " + convert.toString(arrays.get(unresolved, 0))
+        errMap["error"] = convert.toString(arrays.length(unresolved)) + " unresolved function call(s); the first is: " + arrays.getText(unresolved, 0)
         return errMap
     }
 
@@ -1267,12 +1267,12 @@ export fn linkAndCompile(entryFile: string) -> map {
         let bvs = builtinValueList()
         let bi = 0
         while bi < arrays.length(bvs) {
-            io.eprintln("error: " + convert.toString(arrays.get(bvs, bi)))
+            io.eprintln("error: " + arrays.getText(bvs, bi))
             bi = bi + 1
         }
         let errMap = json.parseMap("{}")
         errMap["hasError"] = true
-        errMap["error"] = convert.toString(arrays.length(bvs)) + " builtin(s) used as a value; the first is: " + convert.toString(arrays.get(bvs, 0))
+        errMap["error"] = convert.toString(arrays.length(bvs)) + " builtin(s) used as a value; the first is: " + arrays.getText(bvs, 0)
         return errMap
     }
 

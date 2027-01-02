@@ -1,0 +1,19 @@
+// CORE-013 (seventh slice) fixture: a discarded call and a read call are not the
+// same thing, and the report must say so.
+//
+// `arrays.pop(xs)` on its own line throws the element away - nothing ever reads
+// it, so "its return type cannot be inferred" is a false positive, not a blind
+// spot. `let popped = arrays.pop(xs)` does read it, so the site must still be
+// reported on that line.
+//
+// The gate asserts both halves: exactly one site, on the read line, and none on
+// the discarded line. Checking only the count would go green for a rule that
+// stopped reporting both, which is the failure mode this repository keeps
+// running into - a number going down that proves nothing.
+
+fn main() {
+    let xs: list = [1, 2, 3]
+    arrays.pop(xs)                    // S-DISCARD
+    let popped = arrays.pop(xs)       // S-READ
+    io.println(convert.toString(popped))
+}
