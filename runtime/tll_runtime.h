@@ -219,13 +219,13 @@ char *tll_to_json(TLLValue v);
  *   - 字符串 + 字符串 = 字符串拼接
  *   - 除法始终返回 float
  *   - 取模仅支持 int
+ *   - 零除数的规则只有一处实现（vm.c 的 OP_DIV / OP_MOD），见 spec/SEMANTICS.md §A2；
+ *     这里不再提供 tll_div / tll_mod —— 它们曾返回 null，与 VM 的可捕获错误相矛盾
  *   - 类型错误返回 tll_null()
  */
 TLLValue tll_add(TLLValue a, TLLValue b);
 TLLValue tll_sub(TLLValue a, TLLValue b);
 TLLValue tll_mul(TLLValue a, TLLValue b);
-TLLValue tll_div(TLLValue a, TLLValue b);
-TLLValue tll_mod(TLLValue a, TLLValue b);
 
 /* === Comparison Operations ===
  * 返回 TLLValue(TLL_BOOL 类型)。

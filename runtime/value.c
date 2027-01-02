@@ -300,9 +300,16 @@ static char *int_to_string(long long v) {
 
 static char *float_to_string(double v) {
     char buf[64];
-    if (v == (long long)v) {
+    /* NUM-8 / NUM-9 (spec/SEMANTICS.md §B): the text of a float must not depend on
+       which C library built the host. Before this, NaN printed as "-nan(ind)" on
+       MinGW+msvcrt and as "nan" on glibc, and `v == (long long)v` reached a cast
+       that is undefined for inf and for |v| >= 2^63 - both were silent. */
+    if (isnan(v)) return strdup("nan");
+    if (isinf(v)) return strdup(v < 0 ? "-inf" : "inf");
+    if (fabs(v) < 9223372036854775808.0 && v == floor(v)) {
         snprintf(buf, sizeof(buf), "%lld.0", (long long)v);
     } else {
+        /* %g is 6 significant digits on purpose: frozen in §B2, known lossy (§B6). */
         snprintf(buf, sizeof(buf), "%g", v);
     }
     return strdup(buf);

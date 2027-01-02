@@ -84,7 +84,7 @@ if "%CCTYPE%"=="tcc" (
         echo ERROR: Failed to compile sqlite3.c
         exit /b 1
     )
-    "%CC%" -O2 -std=c99 -D_WIN32 -I..\..\runtime "-Wl,--stack,67108864" -o tllvm.exe main.c debugger.c vm.c http_server.c ..\..\runtime\value.c ..\..\runtime\arithmetic.c ..\..\runtime\io.c json.c builtin.c ffi_builtin.c bytes_builtin.c sqlite_builtin.c crypto_builtin.c password_builtin.c hmac_builtin.c http_client_builtin.c sqlite3.o -lm -lbcrypt -lwinhttp -lws2_32 -lpthread
+    "%CC%" -O2 -fwrapv -std=c99 -D_WIN32 -I..\..\runtime "-Wl,--stack,67108864" -o tllvm.exe main.c debugger.c vm.c http_server.c ..\..\runtime\value.c ..\..\runtime\arithmetic.c ..\..\runtime\io.c json.c builtin.c ffi_builtin.c bytes_builtin.c sqlite_builtin.c crypto_builtin.c password_builtin.c hmac_builtin.c http_client_builtin.c sqlite3.o -lm -lbcrypt -lwinhttp -lws2_32 -lpthread
 )
 if errorlevel 1 (
     echo ERROR: Build failed. If the linker complains about -lpthread or -lbcrypt,

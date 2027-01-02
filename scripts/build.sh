@@ -50,9 +50,9 @@ $CC -O1 -std=gnu99 -I../../runtime -c sqlite3.c -o sqlite3.o || { echo "ERROR: s
 
 UNAME=$(uname -s)
 if [ "$UNAME" = "Darwin" ]; then
-    $CC -O2 -std=gnu99 -D_DARWIN_C_SOURCE -I../../runtime -o tllvm $TLL_C_SOURCES sqlite3.o -lm -lpthread -framework Security -framework CoreFoundation
+    $CC -O2 -fwrapv -std=gnu99 -D_DARWIN_C_SOURCE -I../../runtime -o tllvm $TLL_C_SOURCES sqlite3.o -lm -lpthread -framework Security -framework CoreFoundation
 else
-    $CC -O2 -std=gnu99 -D_POSIX_C_SOURCE=200809L -D_GNU_SOURCE -I../../runtime -o tllvm $TLL_C_SOURCES sqlite3.o -lm -lpthread -ldl -lssl -lcrypto
+    $CC -O2 -fwrapv -std=gnu99 -D_POSIX_C_SOURCE=200809L -D_GNU_SOURCE -I../../runtime -o tllvm $TLL_C_SOURCES sqlite3.o -lm -lpthread -ldl -lssl -lcrypto
 fi
 
 # Step 3: Verify

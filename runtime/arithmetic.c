@@ -72,22 +72,12 @@ TLLValue tll_mul(TLLValue a, TLLValue b) {
     return tll_null();
 }
 
-TLLValue tll_div(TLLValue a, TLLValue b) {
-    /* Division always returns float (TLL semantic) */
-    double da = (a.type == TLL_INT) ? (double)a.as.integer : a.as.floating;
-    double db = (b.type == TLL_INT) ? (double)b.as.integer : b.as.floating;
-    if (db == 0.0) return tll_null(); /* division by zero -> null */
-    return tll_float(da / db);
-}
-
-TLLValue tll_mod(TLLValue a, TLLValue b) {
-    /* Modulo only supports int */
-    if (a.type == TLL_INT && b.type == TLL_INT) {
-        if (b.as.integer == 0) return tll_null();
-        return tll_int(a.as.integer % b.as.integer);
-    }
-    return tll_null();
-}
+/* tll_div / tll_mod were removed on 2027-01-02 (CORE-015, spec/SEMANTICS.md §A).
+ * They had no caller anywhere in the tree, and their zero-divisor rule (return
+ * null) contradicted the rule the live VM used (raise a catchable error). Keeping
+ * a second, unused answer to "what is x/0" is exactly the third state CORE-015
+ * exists to remove, so the rule now lives in one place only: vm.c's OP_DIV and
+ * OP_MOD, which scripts/verify-semantics-freeze.ps1 asserts. */
 
 /* === Comparison Operations === */
 

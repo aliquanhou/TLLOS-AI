@@ -14,7 +14,10 @@
 #   ../../runtime/io.c            - basic IO and runtime lifecycle
 
 CC = gcc
-CFLAGS = -O2 -Wall -Wextra -std=c99 -D_POSIX_C_SOURCE=200809L -I../../runtime
+# -fwrapv is required, not cosmetic: NUM-1 (spec/SEMANTICS.md §A1) freezes signed
+# overflow to two-complement wrap, and without this flag that wrap is undefined
+# behaviour the optimiser is free to exploit. CORE-015, 2027-01-02.
+CFLAGS = -O2 -fwrapv -Wall -Wextra -std=c99 -D_POSIX_C_SOURCE=200809L -I../../runtime
 LDFLAGS = -lm
 
 # Windows-specific

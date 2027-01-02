@@ -151,6 +151,37 @@ static char *str_sub(const char *s, int start, int end) {
     return tll_string_n(s + start, end - start).as.string;
 }
 
+/* === UTF-8 encoder (one implementation) ===
+ * Used by convert.toChar (76) and strings.fromCharCode (225). Both answer the
+ * UTF-8 encoding of a code point, so an escape sequence ("\u4e2d"), a toChar and
+ * a fromCharCode cannot disagree about whether a "character" is one byte or its
+ * UTF-8 bytes. Returns the byte count, 0 for an invalid code point (surrogate,
+ * negative, > U+10FFFF) - the callers answer "" there, which is the documented
+ * total-function choice in spec/SEMANTICS.md §C7.
+ * Before 2027-01-02 convert.toChar truncated to one byte, so "\u4e2d" lexed to
+ * 0x2D ("-") and "\u00e9" became a lone 0xE9 that is not valid UTF-8 at all. */
+static int tll_utf8_encode(long cp, char *buf) {
+    int n = 0;
+    if (cp < 0 || cp > 0x10FFFFL || (cp >= 0xD800 && cp <= 0xDFFF)) { buf[0] = '\0'; return 0; }
+    if (cp < 0x80) {
+        buf[n++] = (char)cp;
+    } else if (cp < 0x800) {
+        buf[n++] = (char)(0xC0 | (cp >> 6));
+        buf[n++] = (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        buf[n++] = (char)(0xE0 | (cp >> 12));
+        buf[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        buf[n++] = (char)(0x80 | (cp & 0x3F));
+    } else {
+        buf[n++] = (char)(0xF0 | (cp >> 18));
+        buf[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        buf[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        buf[n++] = (char)(0x80 | (cp & 0x3F));
+    }
+    buf[n] = '\0';
+    return n;
+}
+
 /* === Builtin dispatch === */
 
 
@@ -755,9 +786,10 @@ TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
             }
             case 75: /* toBool */
                 return tll_bool(tll_truthy(v));
-            case 76: { /* toChar */
-                int c = (v.type==TLL_INT)?(int)v.as.integer:0;
-                char buf[2] = {(char)c, 0};
+            case 76: { /* toChar — UTF-8 encoding of the code point, see §C7 */
+                long cp = (v.type==TLL_INT)?(long)v.as.integer:0;
+                char buf[5];
+                tll_utf8_encode(cp, buf);
                 return tll_string(buf);
             }
             case 77: { /* charCode */
@@ -1481,28 +1513,11 @@ TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
     if (idx == 225) { /* strings.fromCharCode(codePoint) -> str (UTF-8) */
         /* The symmetric half of charCodeAt. Without it a program cannot build a
            character from a code point, so percent-decoding, HTML escaping and
-           template rendering all have to leave the language. */
+           template rendering all have to leave the language.
+           Encoding lives in tll_utf8_encode (shared with convert.toChar). */
         if (argCount < 1 || args[0].type != TLL_INT) return tll_string("");
-        long cp = (long)args[0].as.integer;
-        if (cp < 0 || cp > 0x10FFFFL || (cp >= 0xD800 && cp <= 0xDFFF)) return tll_string("");
         char buf[5];
-        int n = 0;
-        if (cp < 0x80) {
-            buf[n++] = (char)cp;
-        } else if (cp < 0x800) {
-            buf[n++] = (char)(0xC0 | (cp >> 6));
-            buf[n++] = (char)(0x80 | (cp & 0x3F));
-        } else if (cp < 0x10000) {
-            buf[n++] = (char)(0xE0 | (cp >> 12));
-            buf[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-            buf[n++] = (char)(0x80 | (cp & 0x3F));
-        } else {
-            buf[n++] = (char)(0xF0 | (cp >> 18));
-            buf[n++] = (char)(0x80 | ((cp >> 12) & 0x3F));
-            buf[n++] = (char)(0x80 | ((cp >> 6) & 0x3F));
-            buf[n++] = (char)(0x80 | (cp & 0x3F));
-        }
-        buf[n] = '\0';
+        tll_utf8_encode((long)args[0].as.integer, buf);
         return tll_string(buf);
     }
     if (idx == 221) { /* tcp.connectNonBlocking(host, port) -> fd (non-blocking connect in progress) */

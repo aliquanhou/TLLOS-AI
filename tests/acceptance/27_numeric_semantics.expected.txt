@@ -1,0 +1,62 @@
+A1 max+1 = -9223372036854775808
+A1 min-1 = 9223372036854775807
+A1 max*2 = -2
+A1 -min = -9223372036854775808
+A2 7/2 = 3.5 float
+A2 -7/2 = -3.5
+A2 1/0 = division by zero
+A2 0/0 = division by zero
+A2 1.0/0.0 = division by zero
+A3 -7%2 = -1
+A3 7%-2 = 1
+A3 7%0 = modulo by zero
+A3 7.5%2 = modulo requires integer operands
+A3 7%2.5 = modulo requires integer operands
+A4 1<<63 = -9223372036854775808
+A5 3.99 = 3
+A5 -3.99 = -3
+A5 12abc = 12
+A5 abc = 0
+A5 true = 1
+A6 1==1.0 = true
+A6 1==str1 = false
+B1 nan==nan = false
+B2 3.5 = 3.5
+B2 1.0 = 1.0
+B2 1/3 = 0.333333
+B2 sqrt2 = 1.41421
+B2 1e300 = 1e+300
+B3 -0.0 = 0.0
+B4 nan = nan
+B4 inf = inf
+B4 -inf = -inf
+B5 json = {"a":0.3}
+B6 lossy = false
+C2 hello-len = 6
+C2 cjk-len = 6
+C3 charCodeAt(1) = 195
+C3 charAt(1) hex = c3
+C3 cjk-charCodeAt(0) = 230
+C3 cjk-sub(0,1) hex = e6
+C4 reverse bytes = 97ade589b1e6
+C5 charCodeAt(-1) = 0
+C5 bytes.get past end = -1
+C5 isText(ff) = true
+C5 isText(00) = false
+C6 roundtrip = true
+C6 bytes==bytes = true
+C6 bytes==string = false
+C7 esc-u4e2d = e4b8ad
+C7 literal-cjk = e4b8ad
+C7 esc-u00e9 = c3a9
+C7 esc-x41 = 41
+C7 esc-surrogate-len = 0
+C7 toChar = e4b8ad
+C7 fromCharCode = e4b8ad
+C7 toChar-invalid-len = 0
+D1 by-int = x by-str = x
+D1 keys = [1]
+D2 distinct = 3
+D3 order = [a, b] a = 9
+D4 missing = [] null
+D5 key-kind = array

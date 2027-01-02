@@ -1,0 +1,155 @@
+CORE-015：数值 / 字符串 / 哈希语义第一次被"冻结"，而不是"碰巧如此"
+============================================================
+日期：2027-01-02（UTC+8）
+仓库：F:\TLLOS-AI-study，分支 fix/host-single-exit-channel
+上一片：commit eb28992（CORE-012 第四片 builtin 签名面，CI run 53247438744 success 31/31）
+本文每一句都抄自当轮真跑输出。
+
+0. 结论先说
+-----------
+1) CORE-015 要的是"每项一条规范 + 一正一反用例"。这一片把 24 条规则落成三件套：
+   spec/SEMANTICS.md（每条一句规范 + 触发用例 id）、tests/acceptance/27_numeric_semantics.tll
+   （每条一个 `// RULE <id>` 用例，输出 62 行逐字节比对）、
+   scripts/verify-semantics-freeze.ps1（6 段断言，已进 ci.yml 第 17 步）。
+2) 三条规则原先只是**偶然成立**，不是规范：
+   · 有符号整数溢出"会回绕"——但全树用 `-O2` 编译，标准里那是未定义行为（UB），
+     gcc 今天不优化掉不代表明天不优化掉。
+   · NaN 的文本是 C 库给的：MinGW+msvcrt 打 `-nan(ind)`，glibc 打 `nan`。
+     一个声称 UTF-8、确定性输出的语言，NaN 长什么样由 C 库决定？
+   · `x/0` 有三个答案：VM 里 `1/0` → `inf`、`0/0` → `-nan(ind)`，`7%0` → 可捕获异常
+     `modulo by zero`，而 runtime/arithmetic.c 里还躺着一对**没人调用**的 tll_div/tll_mod
+     返回 null。`docs/study/2026-12-30-TLLOS-AI-独立验收报告.md` 第 104 行早就记下了
+     "除法与取模的零处理不一致"。
+3) 还撞出第四条硬缺陷：`"\u4e2d"` 词法解析成 **0x2D（字符 `-`）**，`"\u00e9"` 变成一个
+   孤立 0xE9（根本不是合法 UTF-8）。同一文件里直接写的字面量 `中` 却是正确的 e4b8ad。
+   根因是 convert.toChar 用 `char buf[2]` 截成一个字节，而 lexer 的 `\u`/`\x` 都走它；
+   同时 strings.fromCharCode 早就会正确编 UTF-8 —— 即"给我这个码点"有两个答案。
+
+1. 起点勘查（先证明"没冻结"，不是先写文档）
+----------------------------------------
+- spec/LANGUAGE.md 只声明了三件事：`int` 是 64-bit signed、`float` 是 IEEE-754 double、
+  `string` 是 UTF-8。溢出、除零、浮点文本、字符串索引单位、map 键规则**一个字都没有**。
+- 所以本片不是"抄一遍现状"，而是先用探针程序（appendix A）把每条行为测出来，
+  再把"测出来的"与"应该是的"分开：能证明是错值的改实现，只是没写下来的写文档。
+
+2. 三条被"补上保证"的规则（改代码，不只是写句子）
+----------------------------------------------
+2.1 §A1 整数回绕 → 加 -fwrapv
+   改动：scripts/build.bat（gcc 分支链接行）、scripts/build.sh（两个平台各一行）、
+   host/c/Makefile（CFLAGS）。门禁第 6 段断言 4 个位置都在。
+   理由：`-O2` 下 `LLONG_MAX + 1` 是 UB，`-fwrapv` 把"回绕"从巧合变成义务。
+   实测：A1 四行（max+1 / min-1 / max*2 / -min）在加 flag 前后都打印同一组值，
+   区别只在于现在它是**保证**。
+
+2.2 §B3/§B4 浮点文本 → runtime/value.c 自己回答
+   改动前：`if (v == (long long)v)` 先做一次 `(long long)inf` 的转换——对 inf 和
+   |v| ≥ 2^63 都是 UB；NaN 落到 `%g`，于是平台文本泄漏到语言输出。
+   改动后：isnan → `"nan"`；isinf → `"inf"` / `"-inf"`；整值且 |v| < 2^63 → `%lld.0`；
+   其余仍 `%g`（6 位有效数字，§B2 明确冻结，§B6 明确记为有损）。
+   实测：`math.sqrt(-1.0)` 由 `-nan(ind)` 变 `nan`；`1e308*10.0` → `inf`；`-0.0` → `0.0`。
+
+2.3 §A2/§A3 零除数只有一个答案 → vm.c 抛出、算术辅助函数删除
+   改动前：OP_DIV 直接 `tll_float(dx/dy)`；OP_MOD 先读 `as.integer`（对 float 操作数
+   是 union 垃圾读，和 CORE-012 里 arrays.get 的 bug 同一类），再判零。
+   改动后：OP_DIV 零除数 → throw_exception("division by zero")；
+   OP_MOD 先判类型，非 int → throw_exception("modulo requires integer operands")，
+   再判零 → "modulo by zero"。
+   同时删掉 runtime/arithmetic.c 的 tll_div/tll_mod 与 tll_runtime.h 的声明：
+   它们没有调用者，却给出第二个答案（null），正是 CORE-015 要消灭的第三态。
+   实测（探针，改前 → 改后）：
+     `1/0`        inf                → 可捕获 "division by zero"
+     `0/0`        -nan(ind)          → 可捕获 "division by zero"
+     `7.5 % 2`    （未测，读 union） → 可捕获 "modulo requires integer operands"
+     `7 % 2.5`    （未测，读 union） → 可捕获 "modulo requires integer operands"
+
+2.4 §C7 转义与码点构造 → 一个 UTF-8 编码器
+   改动：host/c/builtin.c 新增 `static int tll_utf8_encode(long cp, char *buf)`，
+   convert.toChar（索引 76）与 strings.fromCharCode（索引 225）都改调它；
+   lexer 的 `\u` / `\x` 因此自动继承。
+   实测（改前 → 改后）：
+     `"\u4e2d"`       2d（"-"）        → e4b8ad
+     `"\u00e9"`       e9（非法 UTF-8） → c3a9
+     `"\x41"`         41               → 41（不变）
+     字面量 `中`       e4b8ad           → e4b8ad（不变，证明两者现在一致）
+     `"\uD800"`       00（截断）       → 长度 0（代理区不产出字节）
+
+3. 有意**没有**改的三处（写进 known_limit，不装作已解决）
+----------------------------------------------------
+3.1 §B6 浮点文本有损：`convert.toString(0.1+0.2)` 是 `0.3`，因为 `%g` 只有 6 位有效数字；
+    `json.stringify` 复用同一文本，所以 JSON 里的浮点也会丢精度。
+    改成最短往返（Ryu/Grisu 类）是独立工作量，本片只把它钉进规范，禁止"改 B2 不改 B6"。
+3.2 §C4 没有码点索引：strings.length/charAt/substring/charCodeAt 全是字节偏移，
+    切在多字节字符中间会切出非法 UTF-8 片段（实测 `charAt("héllo",1)` 的十六进制是 `c3`）；
+    strings.reverse 按字节倒，中文会乱。本片把"这是字节口径"写成规范，
+    没有改成码点口径——那会是一次大改（编译器自己大量依赖字节偏移）。
+3.3 §C5 bytes.isText 只回答"有没有 0x00"（BYTES-TYPE-SPEC-1 §3.3 的定义），
+    `isText(fromHex("ff"))` 因此是 true。不是缺陷，但必须写清楚，否则下一个人会当缺陷"修"。
+
+4. 门禁 scripts/verify-semantics-freeze.ps1（6 段 + 4 次真实变异）
+--------------------------------------------------------------
+1. spec table : spec/SEMANTICS.md 里的规则行集合必须**恰好**等于冻结集合
+                （A1–A6 / B1–B6 / C1–C7 / D1–D5，共 24 条），多一条少一条都红。
+2. coverage   : 每条规则必须在验收程序里有 `// RULE <id>` 标记，反之标记也必须对应真规则
+                （删用例换绿是这套机制最怕的失败模式，所以从两个方向都查）。
+3. behaviour  : 从源码重新编译验收程序、跑到文件、与 .expected.txt **逐字节**比对
+                （长度、首处差异字节、行号都给出来），并断言退出码 0。
+4. host text  : runtime/ + host/c/ + stdlib/ 的**非注释代码**里不许出现平台浮点文本
+                （`-nan(ind)` / `nan(ind)` / `1.#INF` / `1.#IND` / `#QNAN`），
+                且 runtime/value.c 必须持有 `isnan(v)` / `isinf(v)` / `strdup("nan")` /
+                `"-inf"/"inf"` 这套判定。
+5. one rule   : vm.c 的 OP_DIV 块必须含 throw_exception 与 "division by zero"；
+                OP_MOD 块必须含类型判断、"modulo requires integer operands"、"modulo by zero"；
+                arithmetic.c / 头文件不许再出现 tll_div / tll_mod。
+6. wrap flag  : -fwrapv 必须在 build.bat、build.sh（两条 tllvm 链接行全覆盖）、Makefile 里。
+
+真实变异（不是开关自证；每次改文件 → 跑门禁 → 还原）：
+  · 删掉 `// RULE B5` 标记 → exit 1，`FAIL rule B5 is frozen in the spec but has no // RULE B5 case`
+  · 在 runtime/value.c 活代码里插一行 `"-nan(ind)"` → exit 1，两条 FAIL 命中该字面量
+  · 把 tll_div 加回 arithmetic.c → exit 1，`FAIL runtime/arithmetic.c re-publishes tll_div`
+  · 把 .expected.txt 第 0 字节改成 X → exit 1，`output differs at byte 0 (line 1): expected 0x58, got 0x41`
+  · 四处还原后再跑 → SEMANTICS_FREEZE=PASS
+另有三条内置开关（-InjectRuleDrift / -InjectHostText / -InjectZeroRuleSplit）供快速自检，
+它们不改文件、只打印对照行。
+
+5. 本地全量门禁（当轮实跑，逐条 exit=0）
+--------------------------------------
+compile-tests 0 失败；run-tests **59/59**（原 58，新增 27_numeric_semantics.tll）；
+作用域 95/95；examples 5/5；compile-diag 13/13；spec-examples 25 块（run=6 expr=12 meta=7）；
+language-claims OK；opcode-conformance PASS；builtin-signatures PASS；
+**semantics-freeze PASS**；deferred 15/15；mcp 31/31；spec-anchors 22/22；
+builtin-spec-conformance PASS；typecheck 7 断言；debug 29/29；readiness READY；
+build-parity OK；ledger PASS；gaps 94 登记 / 13 未关闭 / 去重 4；web-ledger PASS；
+bench 19 项 PASS（smoke 1×1×25ms，spread 0.00%）；release 14/14 PASS（34 files, 3,902.7 KB）。
+集成 20 套见第 7 节。
+
+6. 台账联动
+----------
+语言台账 md + csv（第 50 行）CORE-015 由 E0 改 **E1**，
+evidence 追加本片，known_limit 写三处有损（浮点文本 / 无码点索引 / isText 口径），
+next_action 指向 CORE-013（容器元素类型）与 CORE-014（并发与内存模型）。
+spec/LANGUAGE.md §9 的验收程序计数 26 → 27（language-claims 门禁按树实测）。
+ci.yml 在 Builtin signatures 之后新增第 17 步
+`Semantics freeze (24 rules: numbers, text, bytes, map keys)`。
+
+7. 没做的事（明确交代）
+---------------------
+- 没有最短往返浮点格式化（§B6 仍是有损）；没有码点级字符串操作（§C4）；
+- 没有给 63 条 opcode 写动态语义用例；没有 OPCODES.md 反向生成器；
+- 没有并发语义（CORE-014 仍未动）：`vm-per-worker` 下全局量各一份这件事还没写进任何规范；
+- 没有实测 Linux/macOS 构建上的浮点文本（门禁只保证"不由 C 库决定"，
+  CI 三平台会跑同一份断言，那是第一次真跨平台证据）；
+- 没有给 tcc 分支加 -fwrapv（tcc 不在本机使用；若有人用 tcc 构建，
+  §A1 仍是"它恰好回绕"，门禁第 6 段只覆盖 bat/sh/Makefile 三个路径，这点写在规范 §A1 下）。
+
+appendix A：探针程序（可复跑）
+----------------------------
+$env:PATH="F:\TLLOS-AI-study\toolchain\mingw64\bin;..."
+cd F:\TLLOS-AI-study
+& host\c\tllvm.exe tools\TLLC\tllc.tllbc compile <probe.tll> -o <probe.tllbc>
+& host\c\tllvm.exe <probe.tllbc>
+探针用 fn show(label,v) + fn guard(label,thunk) 打出 "label = value [type]"，
+覆盖：整数上溢/下溢/乘溢出、7/2、-7/2、-7%2、7%-2、除零、取模零、浮点取模、
+1<<63、-min、1.0/3.0、sqrt(2)、-0.0、1e308*10、sqrt(-1)、0.1+0.2、toInt 四种输入、
+int==float、int=="1"、strings.length("héllo")、charAt/substring/charCodeAt、
+strings.reverse("汉字")、bytes.fromString/toText/toHex/get 越界、isText(ff/00)、
+map 整型键、键顺序、缺键、keys() 类型。

@@ -1643,12 +1643,28 @@ static void tll_vm_exec(TLLVM *vm) {
                 break;
             }
             case OP_DIV: {
+                /* NUM-2 (spec/SEMANTICS.md §A2): a zero divisor has exactly one answer,
+                   and it is the same channel modulo already used - a catchable error.
+                   Before this, `1/0` answered inf, `0/0` answered -nan(ind) (the C
+                   runtime's own text), and the dead helper tll_div in
+                   runtime/arithmetic.c answered null: three answers to one question. */
                 double dx = (regs[b].type==TLL_INT?(double)regs[b].as.integer:regs[b].as.floating);
                 double dy = (regs[c].type==TLL_INT?(double)regs[c].as.integer:regs[c].as.floating);
+                if (dy == 0.0) {
+                    throw_exception(vm, frame, tll_string("division by zero"));
+                    break;
+                }
                 regs[a] = tll_float(dx / dy);
                 break;
             }
             case OP_MOD:
+                /* NUM-3: modulo is integer-only. Reading as.integer off a float operand
+                   is the same union-reading bug class CORE-012 found in arrays.get - it
+                   answered garbage with no diagnostic. Name it instead. */
+                if (regs[b].type != TLL_INT || regs[c].type != TLL_INT) {
+                    throw_exception(vm, frame, tll_string("modulo requires integer operands"));
+                    break;
+                }
                 if (regs[c].as.integer == 0) {
                     throw_exception(vm, frame, tll_string("modulo by zero"));
                     break;

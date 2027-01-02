@@ -155,6 +155,18 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-builtin-signatures.ps1
 
+      # CORE-015: NUM-STR-KEY-1. 24 rules (integer wrap, division/modulo by zero,
+      # float text, byte-offset strings, escapes, map keys) each with a sentence in
+      # spec/SEMANTICS.md, a case in tests/acceptance/27_numeric_semantics.tll and an
+      # assertion here. Three of the rules were only accidental before this: signed
+      # overflow under plain -O2 is undefined behaviour (now -fwrapv), NaN spelling
+      # came from the C library ("-nan(ind)" on msvcrt), and x/0 had three different
+      # answers. The gate also fails if a frozen rule loses its case - deleting the
+      # case to go green is the failure mode it exists to prevent.
+      - name: Semantics freeze (24 rules: numbers, text, bytes, map keys)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-semantics-freeze.ps1
+
       # TOOL-001: the harness has to run, and the committed baseline has to be
       # internally true. CI deliberately does NOT judge the 5% reproducibility
       # here - a 2 vCPU runner cannot hold 5% for a microbenchmark, so a red

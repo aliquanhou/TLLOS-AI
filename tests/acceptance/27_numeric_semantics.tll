@@ -1,0 +1,140 @@
+// 27_numeric_semantics.tll — one executable case per rule of spec/SEMANTICS.md
+// (NUM-STR-KEY-1, CORE-015). Every line carries its rule id so
+// scripts/verify-semantics-freeze.ps1 can prove the spec table and this program
+// cover the same set of rules. Output is byte-compared against
+// 27_numeric_semantics.expected.txt; nothing here may depend on the clock, the
+// host C library's NaN spelling, or the optimiser.
+//
+// Byte offsets, not code points: where §C says a slice may cut a code point, this
+// program prints the byte value / hex instead of the raw fragment, because a
+// program whose expected output contains invalid UTF-8 cannot be byte-compared
+// meaningfully.
+
+fn caught(thunk: fn) -> string {
+    try {
+        let v = thunk()
+        return "no-throw:" + convert.toString(v)
+    } catch e {
+        return convert.toString(e)
+    }
+}
+
+// RULE A1 - 64-bit two's complement, overflow wraps
+io.println("A1 max+1 = " + convert.toString(9223372036854775807 + 1))
+io.println("A1 min-1 = " + convert.toString((-9223372036854775807 - 1) - 1))
+io.println("A1 max*2 = " + convert.toString(9223372036854775807 * 2))
+io.println("A1 -min = " + convert.toString(-(-9223372036854775807 - 1)))
+
+// RULE A2 - division always float; zero divisor is a catchable "division by zero"
+io.println("A2 7/2 = " + convert.toString(7 / 2) + " " + convert.typeOf(7 / 2))
+io.println("A2 -7/2 = " + convert.toString(-7 / 2))
+io.println("A2 1/0 = " + caught(fn() { return 1 / 0 }))
+io.println("A2 0/0 = " + caught(fn() { return 0 / 0 }))
+io.println("A2 1.0/0.0 = " + caught(fn() { return 1.0 / 0.0 }))
+
+// RULE A3 - modulo is integer-only; a float operand is named, not read as garbage
+io.println("A3 -7%2 = " + convert.toString(-7 % 2))
+io.println("A3 7%-2 = " + convert.toString(7 % -2))
+io.println("A3 7%0 = " + caught(fn() { return 7 % 0 }))
+io.println("A3 7.5%2 = " + caught(fn() { return 7.5 % 2 }))
+io.println("A3 7%2.5 = " + caught(fn() { return 7 % 2.5 }))
+
+// RULE A4 - shifts wrap the same way
+io.println("A4 1<<63 = " + convert.toString(1 << 63))
+
+// RULE A5 - convert.toInt truncates, takes a prefix, never throws
+io.println("A5 3.99 = " + convert.toString(convert.toInt(3.99)))
+io.println("A5 -3.99 = " + convert.toString(convert.toInt(-3.99)))
+io.println("A5 12abc = " + convert.toString(convert.toInt("12abc")))
+io.println("A5 abc = " + convert.toString(convert.toInt("abc")))
+io.println("A5 true = " + convert.toString(convert.toInt(true)))
+
+// RULE A6 - numeric comparison crosses int/float, never crosses into text
+io.println("A6 1==1.0 = " + convert.toString(1 == 1.0))
+io.println("A6 1==str1 = " + convert.toString(1 == "1"))
+
+// RULE B1 - IEEE equality, so NaN is not equal to itself
+io.println("B1 nan==nan = " + convert.toString(math.sqrt(-1.0) == math.sqrt(-1.0)))
+
+// RULE B2 - integral prints as int.0, otherwise %g with 6 significant digits
+io.println("B2 3.5 = " + convert.toString(3.5))
+io.println("B2 1.0 = " + convert.toString(1.0))
+io.println("B2 1/3 = " + convert.toString(1.0 / 3.0))
+io.println("B2 sqrt2 = " + convert.toString(math.sqrt(2.0)))
+io.println("B2 1e300 = " + convert.toString(1e300))
+
+// RULE B3 - negative zero has no sign in text form
+io.println("B3 -0.0 = " + convert.toString(-0.0))
+
+// RULE B4 - NaN and infinities are host-independent text
+io.println("B4 nan = " + convert.toString(math.sqrt(-1.0)))
+io.println("B4 inf = " + convert.toString(1e308 * 10.0))
+io.println("B4 -inf = " + convert.toString(-1e308 * 10.0))
+
+// RULE B5 - JSON reuses the same text form
+io.println("B5 json = " + json.stringify({"a": 0.1 + 0.2}))
+
+// RULE B6 - known limit: the text form is lossy
+let third = 1.0 / 3.0
+io.println("B6 lossy = " + convert.toString(convert.toFloat(convert.toString(third)) == third))
+
+// RULE C1 / C2 - length and indexing count bytes ("\u00e9" is the escape form of e-acute)
+io.println("C2 hello-len = " + convert.toString(strings.length("h\u00e9llo")))
+io.println("C2 cjk-len = " + convert.toString(strings.length("汉字")))
+
+// RULE C3 - charAt/substring/charCodeAt are byte offsets; a cut is a byte fragment
+io.println("C3 charCodeAt(1) = " + convert.toString(strings.charCodeAt("h\u00e9llo", 1)))
+io.println("C3 charAt(1) hex = " + bytes.toHex(bytes.fromString(strings.charAt("h\u00e9llo", 1))))
+io.println("C3 cjk-charCodeAt(0) = " + convert.toString(strings.charCodeAt("汉字", 0)))
+io.println("C3 cjk-sub(0,1) hex = " + bytes.toHex(bytes.fromString(strings.substring("汉字", 0, 1))))
+
+// RULE C4 - known limit: reverse is byte-wise, so CJK text is garbled (shown as bytes)
+io.println("C4 reverse bytes = " + bytes.toHex(bytes.fromString(strings.reverse("汉字"))))
+
+// RULE C5 - out-of-range answers sentinels; isText is only "no NUL"
+io.println("C5 charCodeAt(-1) = " + convert.toString(strings.charCodeAt("汉字", -1)))
+io.println("C5 bytes.get past end = " + convert.toString(bytes.get(bytes.fromString("ab"), 9)))
+io.println("C5 isText(ff) = " + convert.toString(bytes.isText(bytes.fromHex("ff"))))
+io.println("C5 isText(00) = " + convert.toString(bytes.isText(bytes.fromHex("00"))))
+
+// RULE C6 - bytes/string conversion round-trips; bytes never equals string
+io.println("C6 roundtrip = " + convert.toString(bytes.toText(bytes.fromString("h\u00e9")) == "h\u00e9"))
+io.println("C6 bytes==bytes = " + convert.toString(bytes.fromString("a") == bytes.fromString("a")))
+io.println("C6 bytes==string = " + convert.toString(bytes.fromString("a") == "a"))
+
+// RULE C7 - escapes and toChar/fromCharCode all emit UTF-8 from one encoder
+io.println("C7 esc-u4e2d = " + bytes.toHex(bytes.fromString("\u4e2d")))
+io.println("C7 literal-cjk = " + bytes.toHex(bytes.fromString("中")))
+io.println("C7 esc-u00e9 = " + bytes.toHex(bytes.fromString("\u00e9")))
+io.println("C7 esc-x41 = " + bytes.toHex(bytes.fromString("\x41")))
+io.println("C7 esc-surrogate-len = " + convert.toString(strings.length("\uD800")))
+io.println("C7 toChar = " + bytes.toHex(bytes.fromString(convert.toChar(20013))))
+io.println("C7 fromCharCode = " + bytes.toHex(bytes.fromString(strings.fromCharCode(20013))))
+io.println("C7 toChar-invalid-len = " + convert.toString(strings.length(convert.toChar(-1))))
+
+// RULE D1 - keys are strings; a non-string key is converted, on write and on read
+let m = {}
+m[1] = "x"
+io.println("D1 by-int = " + convert.toString(m[1]) + " by-str = " + convert.toString(m["1"]))
+io.println("D1 keys = " + convert.toString(map.keys(m)))
+
+// RULE D2 - key equality is byte equality
+let k = {}
+k["a"] = 1
+k["a "] = 2
+k["A"] = 3
+io.println("D2 distinct = " + convert.toString(arrays.length(map.keys(k))))
+
+// RULE D3 - insertion order survives a re-assignment
+let o = {}
+o["a"] = 1
+o["b"] = 2
+o["a"] = 9
+io.println("D3 order = " + convert.toString(map.keys(o)) + " a = " + convert.toString(o["a"]))
+
+// RULE D4 - a missing key is null
+let z = {}
+io.println("D4 missing = [" + convert.toString(z["nope"]) + "] " + convert.typeOf(z["nope"]))
+
+// RULE D5 - the key set is homogeneous by construction
+io.println("D5 key-kind = " + convert.typeOf(map.keys(o)))
