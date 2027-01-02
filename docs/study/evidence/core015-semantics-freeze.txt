@@ -153,3 +153,27 @@ cd F:\TLLOS-AI-study
 int==float、int=="1"、strings.length("héllo")、charAt/substring/charCodeAt、
 strings.reverse("汉字")、bytes.fromString/toText/toHex/get 越界、isText(ff/00)、
 map 整型键、键顺序、缺键、keys() 类型。
+
+
+10. 认证过程中撞出的一个真问题（不是本次语义改动，但由本次改动引入）
+==========================================================
+第一版提交 e467b0b 推送后：workflow_dispatch 返回 422，推送触发的 run
+53251661539 结论 failure 且 jobs 为空，run 名退化成文件路径
+".github/workflows/ci.yml"——这是「文件不是合法 YAML」的指纹，不是测试失败。
+
+原因：新加的这一步写成了
+  - name: Semantics freeze (24 rules: numbers, text, bytes, map keys)
+YAML 里未加引号的 ": " 是映射指示符，整个 ci.yml 解析失败；GitHub 在第一步
+之前就拒绝运行，所以本地全绿也永远发现不了——判据本身没跑起来。
+
+两处修：
+  1. 步名改成 "numbers, text, bytes, map keys - 24 rules"（语义不变，不会再被误解析）；
+  2. 新增 scripts/verify-workflow-yaml.ps1：未加引号的 ": "、缺 name:/on:、
+     没有 run:/uses: 的空步骤三类都判红。它能在推送前本地跑（这是唯一能在
+     「ci.yml 自己坏了」时还起作用的守卫），也作为 ci.yml 第 3 步在远端跑。
+
+灵敏度：-InjectUnquotedColon 复现 2027-01-02 这行原文，29 处命中、FAIL；
+不加开关时 3 个 workflow 文件 0 违规、PASS。
+
+结果：commit 0453f78 → run 53251893885 success 33/33（含新第 3 步 Workflow lint
+与第 18 步 Semantics freeze）。失败的那次 53251661539 保留在记录里，不删。
