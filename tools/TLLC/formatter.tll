@@ -52,13 +52,20 @@ fn printInfo(path: string, program: map) -> void {
     io.println("globalCount:       " + convert.toString(program["globalCount"]))
     let fns = program["functions"]
     let i = 0
+    let totalInstrs = 0
+    while i < arrays.length(fns) {
+        totalInstrs = totalInstrs + arrays.length(arrays.get(fns, i)["instructions"])
+        i = i + 1
+    }
+    io.println("Instructions:      " + convert.toString(totalInstrs))
+    i = 0
     io.println("")
     io.println("Functions:")
     while i < arrays.length(fns) {
         let func = arrays.get(fns, i)
         let name = func["name"]
         let params = func["paramCount"]
-        let instrs = func["instructionCount"]
+        let instrs = arrays.length(func["instructions"])
         io.println("  [" + convert.toString(i) + "] " + name
             + " (params=" + convert.toString(params)
             + ", instrs=" + convert.toString(instrs) + ")")

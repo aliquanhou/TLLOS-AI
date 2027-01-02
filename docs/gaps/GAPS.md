@@ -1,7 +1,7 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `1b265ed`。
+> 源提交 `9ab2291`。
 
 ## 总览
 
@@ -24,7 +24,7 @@
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
-| CORE-012 | language | 规范↔实现一一对应（不存在能跑但规范没写、或规范写了但实现没有的第三态） | 目前只有 CORE-016 这一种形状被人工发现并关闭；2027-01-02 起加上 spec/SYNTAX.md 代码块门禁（只覆盖这一份文档，LANGUAGE.md 与 opc… | 先把 spec/SYNTAX.md 与 parser 逐条对齐（for 与 catch 按实现改文档）；已做——2027-01-02 22 个块全带 run/expr/meta 标记并由 scripts/verify-spec-examples.ps1 真编译，C 风格 for 与 catch (e) 进负向对照；同片发现 CORE-017。下一步把同一套声明即被测搬到 spec/LANGUAGE.md 与 opcode/builtin 声明面 | ledger:language |
+| CORE-012 | language | 规范↔实现一一对应（不存在能跑但规范没写、或规范写了但实现没有的第三态） | 目前只有 CORE-016 这一种形状被人工发现并关闭；2027-01-02 起加代码块门禁与表格计数门禁；仍未做的是 OPCODES.json 与 vm.c/codegen.tl… | 先把 spec/SYNTAX.md 与 parser 逐条对齐（for 与 catch 按实现改文档）；已做——2027-01-02 22 个块全带 run/expr/meta 标记并由 scripts/verify-spec-examples.ps1 真编译，C 风格 for 与 catch (e) 进负向对照；同片发现 CORE-017。已搬完 spec/LANGUAGE.md 与 builtin 注册面；下一步做 opcode 三向对照门禁（OPCODES.json ↔ codegen.tll ↔ host/c/vm.c），再给 builtin 签名挂调用点探针 | ledger:language |
 | CORE-013 | language | 类型系统闭环（动态容器读的元素类型可证明、白名单只减不增） | 豁免到文件粒度：文件内站点数从 219 长到 222（CORE-010/011 的诊断代码）不会让任何门禁变红 | 先给动态容器读一个可证明返回类型的签名（arrays.get 带元素类型或返回 outcome 联合）再把总数基线写进 CI 做只减不增断言 | ledger:language |
 | CORE-014 | language | 并发与内存模型写进规范（共享语义、happens-before、协程调度、跨 worker 数据） | 默认仍是 serialized（1 worker、单一全局状态）；vm-per-worker 下全局量按 worker 各自一份、没有跨 worker 层 | 先写 docs/language/memory-model.md v0 再补一个可失败的竞态门禁（同一程序在两种模式下结果都要被规范解释） | ledger:language |
 | CORE-015 | language | 数值/字符串/哈希语义冻结（整数宽度与溢出、浮点、UTF-8、bytes 与 string、map 键相等与哈希） | 未冻结即改不动：任何一处语义一旦被生态依赖就不能再改 | 每项先写一句规范再写一正一反两个用例；先做 map 键哈希与整数溢出两项 | ledger:language |

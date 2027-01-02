@@ -1,0 +1,203 @@
+CORE-012 第二片：把 spec/LANGUAGE.md 的表格与计数也变成"声明即被测"
+=====================================================================
+日期：2027-01-02（UTC+8）
+仓库：F:\TLLOS-AI-study，分支 fix/host-single-exit-channel
+上一片：commit 1b265ed（SYNTAX.md 代码块门禁）+ 9ab2291（CORE-017）
+证据口径：本文件里每一句结论都抄自当轮真跑的输出，不做推断。
+
+0. 结论先说
+------------
+1) spec/LANGUAGE.md 与实现有 5 处实质漂移，全部已按实测改正：
+   §3 语句表（C 风格 for、catch (e)）、§5 模块表（8 模块/98 → 24 模块/202）、
+   §7 自举基线（152/3867/18463/330 → 218/5777/31374/446）、
+   §8（46 opcode definitions / 98 builtin specs → 63 定义 46 冻结 / 202 槽位 24 模块）、
+   §9（98 builtin tests / 32 验收 → 180 实现 / 25 个验收程序）。
+2) spec/BUILTINS.json 自己的 total_range 漏了 236（map.keys），已补。
+3) 顺带修掉一个真缺陷：tllc info 的每函数 instrs= 一直打印空白，因为 formatter.tll
+   读的是不存在的 instructionCount 键（字节码里是 instructions 数组），现改为长度，
+   并新增一行总指令数。
+4) 新增门禁 scripts/verify-language-claims.ps1（17 条断言，全绿），
+   并把 verify-spec-examples.ps1 从"只扫 SYNTAX.md"改成按文件清单扫（两份文档 25 块）。
+
+1. 起点：改之前真实是什么样
+--------------------------
+1.1 代码块
+  spec/LANGUAGE.md 共 255 行，```tll 块 3 个（L93-97 类型推断、L188-191 import、
+  L195-198 export），三处都没有标记。把 verify-spec-examples.ps1 扩到扫两份文档后首跑：
+
+    --- spec/SYNTAX.md
+    --- spec/LANGUAGE.md
+      FAIL  spec/LANGUAGE.md block at line 94: no marker (add run / expr / meta after the tll fence)
+      FAIL  spec/LANGUAGE.md block at line 189: no marker (add run / expr / meta after the tll fence)
+      FAIL  spec/LANGUAGE.md block at line 196: no marker (add run / expr / meta after the tll fence)
+    SPEC EXAMPLES GATE FAILED: 3 problem(s)
+
+1.2 §3 语句表（改前原文）
+    | For | `for (init; cond; update) { }` | C-style for loop |
+    | Try/Catch | `try { } catch (e) { }` | Exception handling |
+  这两行正是 CORE-012 第一片在 SYNTAX.md 里已实测被 parser 拒绝的写法
+  （`expected loop variable` / `expected '{'`），LANGUAGE.md 却一直原样写着。
+
+1.3 §5 模块表（改前原文）
+  只列 8 个 genesis 模块，Strings 记 25、fs 记 12，合计行写 "Total | 0-97 | 98"，
+  并注 "idx 98-119 are reserved for agent/workflow"。实测注册：
+
+    total_defined=202  modules=24
+    【按首索引排序】
+    io 3 (0-2) / json 2 (3-4) / math 19 (5-23) / strings 27 (24-48, 132, 225)
+    arrays 23 (49-71) / convert 7 (72-78) / fs 14 (79-90, 223-224) / http 7 (91-97)
+    agent 14 (98-111) / workflow 8 (112-119) / process 6 (120-122,127-128,131)
+    time 4 (123-126) / io_stderr 2 (129-130) / tcp 13 (133-143, 221-222)
+    coroutine 1 (144) / sqlite 9 (150-158) / crypto_ext 7 (160-166)
+    password 5 (180-184) / hmac 3 (190-191, 194) / sha256 2 (192-193)
+    httpc 10 (200-209) / ffi 5 (210-214) / bytes 10 (226-235) / map 1 (236)
+    SUM=202
+
+  也就是说"98"只是 v1.1 冻结核心 0-97 的条数，被当成注册总数写了很久。
+
+1.4 §7 自举基线（改前原文）
+    | Functions | 152 |  | Constants | 3867 |
+    | Instructions | 18463 |  | Globals | 330 |
+  tllc info 实测（改 info 之前，每函数 instrs 是空的）：
+
+    === Bytecode Info: compiler\compiler.tllbc ===
+    Functions: 205  Constants: 5952  mainFunctionIndex: 204  globalCount: 438
+    [0] __mod_0__isDigit (params=1, instrs=)
+
+  三行里 4 个数字全是旧的，而且"Instructions"根本没有被打印过 —— 这条基线写下来
+  之后没有任何机器去量它。
+
+1.5 §8/§9（改前原文）
+    §8: | `OPCODES.md` | 46 opcode definitions |  | `BUILTINS.md` | 98 builtin function specifications |
+    §9: 1. All 46 opcode semantics tests  2. All 98 builtin behavior tests  3. Full 32/32 language acceptance tests
+  实测：OPCODES.json total_defined=63，freeze_scope="0-45 frozen (bytecode v1.1)"；
+  BUILTINS.json 202 槽位/24 模块，其中 22 个 deferred（agent 14 + workflow 8）→ 实装 180；
+  tests/acceptance/*.tll = 25。
+
+1.6 BUILTINS.json 自身不自洽
+    total_range = "0-97, 120-144, 150-158, 160-166, 180-184, 190-194, 200-209, 210-214, 221-222, 223-225, 226-235"
+  非 deferred 槽位并集实为 "0-97, 120-144, 150-158, 160-166, 180-184, 190-194, 200-214, 221-236"
+  —— 少了 236（map.keys），且 200-209/210-214 与 221-222/223-225/226-235 写成了碎段。
+
+2. 改法（只改规范与读数工具，不动语义）
+--------------------------------------
+2.1 tllc info：把"读不到的键"换成真键
+  tools/TLLC/formatter.tll printInfo 原来读 func["instructionCount"]，而 codegen.tll:294/316
+  产出的函数对象只有 instructions（数组）。改为 arrays.length(func["instructions"])，
+  并先把所有函数的 instructions 长度累加，多打一行 "Instructions: <total>"。
+  自举后实测（同一份字节码，改法前后）：
+
+    === Bytecode Info: tools\TLLC\tllc.tllbc ===
+    Functions: 218  Constants: 5777  mainFunctionIndex: 217  globalCount: 446  Instructions: 31374
+    [0] __mod_0__parseArgs (params=1, instrs=242)
+
+2.2 spec/LANGUAGE.md
+  · §2.3 类型推断块 → ```tll expr（实测套进 main 编译通过）
+  · §6.1 import 块 → ```tll meta（`.relative/path` 无法解析，属形状而非可跑示例）
+  · §6.2 export 块 → ```tll run（`fn myFunction() { return 42 } export myFunction` 编译通过）
+  · §3 语句表：For 改 `for x in expr { }`（列表或 a..b 区间，b 不含），Try/Catch 改 `catch e`，
+    If/Else、While 注明括号可选，补 Break/Continue 两行（实测均可编译），
+    并在表前写清"每行都由 scripts/verify-language-claims.ps1 真编译"。
+  · §5：整表按 BUILTINS.json 重算（24 行 + 合计 202 + 三作用域说明：0-97 FROZEN、
+    98-119 deferred、其余 82 槽 additive），并写明"202 slots defined, 180 implemented,
+    22 deferred"；reserved 段（159/167-179/185-189/195-199/215-219）按 JSON 写清。
+  · §7：改为"这是测量不是承诺"，4 个数字换成 218/5777/31374/446，注明由 tllc info 量。
+  · §8：OPCODES.md 行改"63 defined opcodes, 46 of them frozen (0-45)"，BUILTINS.md 行改
+    "202 builtin slots across 24 modules"。
+  · §9：改成 1) 46 冻结 opcode 语义 2) 180 个已实现 builtin（202 减 22 deferred）
+    3) 25 个验收程序。
+2.3 spec/BUILTINS.json：total_range 改成规范化的实测并集。
+
+3. 新门禁 scripts/verify-language-claims.ps1（17 条断言）
+--------------------------------------------------------
+A §3 语句表：13 个语句各有探针，按表里写的语法真编译（表里若写回 C 风格 for 或
+  catch (e)，Syntax 列直接红；Description 里说明"1.1 没有这种写法"不算漂移）。
+B §5 模块表：逐行从 BUILTINS.json 重算 category/count/indices（含 **Total** 行去星号后
+  比较），并校"202 defined / 180 implemented / 22 deferred"这句话。
+C BUILTINS.json 自洽：total_defined == 槽位条目数；索引全局唯一；total_range ==
+  非 deferred 模块索引并集。
+D §7：跑 tllc info tools/TLLC/tllc.tllbc，逐行比对 Functions/Constants/Instructions/Globals。
+E §8/§9：opcode 定义数/冻结数（从 freeze_scope "0-N" 反推）、builtin 槽位与模块数、
+  实现数、tests/acceptance/*.tll 数量。
+F §1.2："46 Opcodes (0-45)" 自洽；"98 Builtins (0-97)" 与 0..97 内实际槽位数相符。
+
+全绿输出：
+
+    --- A. §3 statement table
+      PASS  §3: 13 documented statements compile as written
+      PASS  §3 syntax cells carry no documented-away form (no C-style for, no catch (e))
+    --- B. §5 module table
+      PASS  §5 lists all 24 registered modules with matching category/count/indices
+      PASS  §5 total row matches the registry (202 slots)
+      PASS  §5 prose matches the registry (202 defined / 180 implemented / 22 deferred)
+    --- C. BUILTINS.json self-consistency
+      PASS  total_defined equals the number of registered slots (202)
+      PASS  every index is registered exactly once (202 slots)
+      PASS  total_range equals the union of non-deferred slots ('0-97, 120-144, 150-158, 160-166, 180-184, 190-194, 200-214, 221-236')
+    --- D. §7 self-hosting baseline
+      PASS  §7 baseline matches a fresh measurement (218 functions / 5777 constants / 31374 instructions / 446 globals)
+    --- E. §8/§9 counts
+      PASS  OPCODES.json agrees with itself (63 opcodes listed)
+      PASS  §8 opcode counts match the registry (63 defined / 46 frozen)
+      PASS  §9 conformance floor names the same 46 frozen opcodes
+      PASS  §8 builtin counts match the registry (202 slots / 24 modules)
+      PASS  §9 implemented builtin count matches the registry (180)
+      PASS  §9 acceptance program count matches the suite (25)
+    --- F. §1.2 frozen-scope counts
+      PASS  §1.2 opcode row is self-consistent (46 Opcodes (0-45))
+      PASS  §1.2 builtin row matches the registry (98 slots in 0-97)
+    LANGUAGE CLAIMS OK: every checkable claim in spec/LANGUAGE.md matches the registry, the compiler artifact and the test tree
+
+  首跑并不全绿（过程留证）：4 条红 —— §3 误把 Description 里的说明当漂移（只看 Syntax 列后修）、
+  §5 合计格带 ** 粗体导致"看起来一样却判不等"（比较前去星号）、§5 合计索引手写碎段、
+  BUILTINS.json total_range 真错（补 236 后修）。
+
+4. 负向对照：门禁必须真的会红
+----------------------------
+把规范里的数字改错，门禁必须红；还原必须绿。实测两次：
+
+    §7 Functions 218 → 999
+      FAIL  §7 Functions: table '999' vs measured '218' (tllc info ...\tools\TLLC\tllc.tllbc)
+      LANGUAGE CLAIMS GATE FAILED: 1 problem(s)      EXIT=1
+
+    §5 合计 202 → 203
+      FAIL  §5 total count: table '203' vs total_defined '202'
+      LANGUAGE CLAIMS GATE FAILED: 1 problem(s)      EXIT=1
+
+    还原后                                          EXIT=0
+
+代码块侧沿用第一片的负向对照（C 风格 for → `expected loop variable`、
+catch (e) → `expected '{'`），本轮两份文档一起跑，两条对照仍是拒绝且理由对得上。
+
+5. 台账联动
+----------
+docs/ledger/LANGUAGE-LEDGER.md 与 data/language_ledger.csv 的 CORE-012 行补第二片证据，
+grade 仍为 E0 —— 第三态还剩两处没被机器看着：OPCODES.json 只声明编号与冻结范围，
+未与 host/c/vm.c、codegen.tll 的实发对照；202 个 builtin 的 params/return 未逐条实测。
+next_action 改为这两项。随后 build-gaps.ps1 重生成（94 登记 / 14 未关闭 / 去重 5）、
+verify-gaps.ps1 与 verify-ledger.ps1（md=50 csv=50，E0 14 / E1 36）全绿。
+
+6. 本轮全量门禁（本机）
+----------------------
+build EXIT=0 / bootstrap EXIT=0 / compile-tests 0 失败 / run-tests 57/57、
+作用域 95/95；run-examples 5/5；compile-diagnostics 13/13；spec-examples OK（2 文档 25 块：
+run=6 expr=12 meta=7）；language-claims OK（17）；deferred 15/15；mcp 31/31；
+spec-anchors 22/22；builtin-conformance PASS；typecheck 7 断言；debug 29/29；
+build-parity OK；ledger PASS；gaps OK；web-ledger PASS；readiness READY。
+
+7. 没做的事（如实记）
+--------------------
+· OPCODES.json 与 vm.c/codegen.tll 的实发对照（下一片）。
+· 202 个 builtin 的 params/return 逐条实测（需要每条一个调用点探针，量大）。
+· §4 运算符表、§6.3 解析规则仍是人工判断：运算符表可以探针化，解析规则暂时只能靠用例。
+· §7 的 "A==B==C 9 dimensions" 行由 verify-build-parity.ps1 负责，本门禁只断言这行存在，
+  不重算哈希（重算要三次全量自举，代价太大）。
+· BUILTINS.json 的 note 是历史叙事（记到 TLL-105 的 191 条），未按 202 改写 —— 门禁只校
+  机读字段，不校这段人写的变更史。
+
+8. 复跑命令
+----------
+  pwsh -NoProfile -File scripts/verify-language-claims.ps1
+  pwsh -NoProfile -File scripts/verify-spec-examples.ps1
+  cmd /c scripts\bootstrap-tllc.bat
+  F:\TLLOS-AI-study\host\c\tllvm.exe F:\TLLOS-AI-study\tools\TLLC\tllc.tllbc info F:\TLLOS-AI-study\tools\TLLC\tllc.tllbc

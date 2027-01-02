@@ -90,7 +90,7 @@ actually exist. Element and key types are not expressible today; that is CORE-01
 
 TLL supports local type inference. Variable types are inferred from initial values. Explicit type annotations are optional.
 
-```tll
+```tll expr
 let x = 42          // inferred as int
 let y: float = 3.14 // explicit annotation
 let f = fn(a) { a } // inferred as fn(any) -> any
@@ -100,17 +100,23 @@ let f = fn(a) { a } // inferred as fn(any) -> any
 
 ## 3. Statements
 
+Every row below is checked against the compiler by `scripts/verify-language-claims.ps1`:
+the syntax cell is compiled as written, and the forms that 1.1 rejects are compiled as
+negative controls. The table is not allowed to describe a form the parser refuses.
+
 | Statement | Syntax | Description |
 |-----------|--------|-------------|
 | Variable | `let name = expr` | Mutable variable declaration |
 | Constant | `const name = expr` | Immutable constant |
 | Function | `fn name(params) { body }` | Function declaration |
-| If/Else | `if (cond) { } else { }` | Conditional |
-| While | `while (cond) { }` | While loop |
-| For | `for (init; cond; update) { }` | C-style for loop |
+| If/Else | `if cond { } else { }` | Conditional (parentheses optional, as in C-family) |
+| While | `while cond { }` | While loop |
+| For | `for x in expr { }` | Iterates a list, or the range `a..b` (b exclusive). There is no C-style `for (init; cond; update)` in 1.1 |
+| Break | `break` | Leave the innermost loop |
+| Continue | `continue` | Skip to the next iteration |
 | Return | `return expr` | Return from function |
-| Try/Catch | `try { } catch (e) { }` | Exception handling |
-| Finally | `try { } finally { }` | Always-executed block |
+| Try/Catch | `try { } catch e { }` | Exception handling; the caught name is not parenthesised |
+| Finally | `try { } finally { }` | Always-executed block (runs on the return path too — see `SYNTAX.md` §6) |
 | Throw | `throw expr` | Throw exception |
 | Import | `from "./path" import name` | Import from module |
 | Export | `export name` | Export symbol |
@@ -154,19 +160,53 @@ let f = fn(a) { a } // inferred as fn(any) -> any
 
 ## 5. Builtin Modules
 
-| Module | Index Range | Count | Category |
-|--------|------------|-------|----------|
-| `io` | 0-2 | 3 | Host ABI |
-| `json` | 3-4 | 2 | Stdlib |
-| `math` | 5-23 | 19 | Stdlib |
-| `strings` | 24-48 | 25 | Stdlib |
-| `arrays` | 49-71 | 23 | Stdlib |
-| `convert` | 72-78 | 7 | Stdlib |
-| `fs` | 79-90 | 12 | Host ABI |
-| `http` | 91-97 | 7 | Host ABI |
-| **Total** | **0-97** | **98** | |
+A builtin is addressed by a (module, index) pair. Slots are **stable**: an unused slot is
+never recycled, so the ranges below are sparse rather than contiguous. This table used to
+list only the eight genesis modules and claim a total of 98; that was the v1.1 core set
+alone and had not been recomputed since the host-ABI extensions were registered. It is now
+the full registry, measured from `spec/BUILTINS.json` — which stays the machine-readable
+authority, and `scripts/verify-language-claims.ps1` recomputes every row of this table from
+it on each run.
 
-> **Note**: idx 98-119 are reserved for `agent`/`workflow` (deferred, not in v1.1).
+| Module | Category | Count | Indices |
+|--------|----------|-------|---------|
+| `io` | Host ABI | 3 | 0-2 |
+| `json` | Stdlib | 2 | 3-4 |
+| `math` | Stdlib | 19 | 5-23 |
+| `strings` | Stdlib | 27 | 24-48, 132, 225 |
+| `arrays` | Stdlib | 23 | 49-71 |
+| `convert` | Stdlib | 7 | 72-78 |
+| `fs` | Host ABI | 14 | 79-90, 223-224 |
+| `http` | Host ABI | 7 | 91-97 |
+| `agent` | Agent runtime (deferred) | 14 | 98-111 |
+| `workflow` | Workflow runtime (deferred) | 8 | 112-119 |
+| `process` | Host ABI | 6 | 120-122, 127-128, 131 |
+| `time` | Host ABI | 4 | 123-126 |
+| `io_stderr` | Host ABI | 2 | 129-130 |
+| `tcp` | Host ABI | 13 | 133-143, 221-222 |
+| `coroutine` | Host ABI | 1 | 144 |
+| `sqlite` | Host ABI | 9 | 150-158 |
+| `crypto_ext` | Host ABI | 7 | 160-166 |
+| `password` | Host ABI | 5 | 180-184 |
+| `hmac` | Host ABI | 3 | 190-191, 194 |
+| `sha256` | Host ABI | 2 | 192-193 |
+| `httpc` | Host ABI | 10 | 200-209 |
+| `ffi` | Host ABI | 5 | 210-214 |
+| `bytes` | Stdlib | 10 | 226-235 |
+| `map` | Stdlib | 1 | 236 |
+| **Total** | | **202** | 0-144, 150-158, 160-166, 180-184, 190-194, 200-214, 221-236 |
+
+The 202 slots split into three scopes, and only the first is frozen:
+
+| Scope | Slots | Status |
+|-------|-------|--------|
+| Core | 0-97 | FROZEN in v1.1 — the "98 Builtins" of §1.2 |
+| Agent / workflow | 98-111 and 112-119 | Defined and compiler-emittable, **not implemented**: a call compiles and fails at run time (EXT-001) |
+| Host-ABI extensions | the remaining 82 slots | Active, additive, not frozen in v1.1 |
+
+So: 202 slots defined, 180 implemented, 22 deferred. Indices 159 / 167-179 / 185-189 /
+195-199 / 215-219 are declared uncovered in `BUILTINS.json` (`reserved`): the host
+dispatches those ranges but every one of them falls through to a default branch.
 
 ### 5.1 Compiler Intrinsics
 
@@ -185,14 +225,14 @@ They remain available as builtin functions (idx 0, 1) for indirect calls.
 
 ### 6.1 Import Syntax
 
-```tll
+```tll meta
 from "./relative/path" import name
 from "./module" import name1, name2
 ```
 
 ### 6.2 Export Syntax
 
-```tll
+```tll run
 fn myFunction() { return 42 }
 export myFunction
 ```
@@ -208,15 +248,19 @@ export myFunction
 
 ## 7. Self-Hosting Baseline
 
-TLL v1.1 compiler self-hosts with deterministic builds:
+The self-hosted compiler is `tools/TLLC/tllc.tllbc`, the artifact `bootstrap-tllc.bat`
+produces from `compiler/*.tll`. Its size is not a design target, so this table is not a
+promise — it is a measurement, and every row is re-measured by
+`scripts/verify-language-claims.ps1` with `tllc info` (this row set used to read
+152 / 3867 / 18463 / 330, which nothing had recomputed since the registry grew):
 
 | Metric | Value |
 |--------|-------|
-| Functions | 152 |
-| Constants | 3867 |
-| Instructions | 18463 |
-| Globals | 330 |
-| A==B==C | 9 dimensions, 0 diffs |
+| Functions | 218 |
+| Constants | 5777 |
+| Instructions | 31374 |
+| Globals | 446 |
+| A==B==C | 9 dimensions, 0 diffs (checked by `scripts/verify-build-parity.ps1`) |
 
 ---
 
@@ -228,13 +272,13 @@ This is the master index. Detailed specifications:
 |----------|---------|
 | `SYNTAX.md` | Complete grammar and syntax rules |
 | `BYTECODE.md` | .tllbc file format specification |
-| `OPCODES.md` | 46 opcode definitions (operands, semantics) |
+| `OPCODES.md` | 63 defined opcodes, 46 of them frozen (0-45) |
 | `VALUE_MODEL.md` | Runtime value representation and memory model |
 | `CLOSURE.md` | Closure, upvalue, and environment semantics |
 | `MODULE.md` | Module resolution and linking semantics |
 | `PACKAGE.md` | Package manifest and dependency resolution |
 | `HOST_ABI.md` | Host interface specification (io/fs/http/etc.) |
-| `BUILTINS.md` | 98 builtin function specifications |
+| `BUILTINS.md` | 202 builtin slots across 24 modules |
 
 ---
 
@@ -242,9 +286,11 @@ This is the master index. Detailed specifications:
 
 A VM implementation is **TLL v1.1 Conformant** if it passes:
 
-1. All 46 opcode semantics tests
-2. All 98 builtin behavior tests
-3. Full 32/32 language acceptance tests
+1. The semantics of all 46 frozen opcodes (0-45). Opcodes 46-62 are additive and may
+   still change operand layout, so they are not part of the conformance floor.
+2. The behaviour of all 180 implemented builtins — 202 registered slots minus the 22
+   deferred agent/workflow slots, which must throw a catchable error instead.
+3. All 25 acceptance programs under `tests/acceptance/*.tll`.
 4. Closure tests (A-H, 8 categories)
 5. Exception tests (6 categories)
 6. Module system tests
