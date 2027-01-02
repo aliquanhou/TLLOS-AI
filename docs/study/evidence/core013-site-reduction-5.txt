@@ -96,3 +96,23 @@ verify-spec-examples / verify-deferred-builtins / verify-semantics-freeze PASS
 compile-tests: 30 files, 0 failures; run-tests: 62/62, scope assertions 95/95.
 
 STATUS: CORE-013 moves E0 -> E1 on this slice (budget frozen at 0, gates green, CI to be attached).
+
+CI ATTESTATION
+--------------
+code commit ee928bb pushed to fix/host-single-exit-channel
+  workflow_dispatch(472915007) -> run 53298753390, head ee928bb
+  result: FAILURE at step 26 "Gap register consistency (generated from the ledgers)"
+          CORE-013 等级与来源不一致：register=E0 source=E1
+  why: the ledger row was flipped to E1, but docs/gaps/register.csv and GAPS.md are
+  GENERATED from the ledgers and were still the E0 snapshot. I had run verify-gaps in
+  this same session and seen it green - before the flip. The rule the failure proves:
+  run the gates after the last edit, not before it. A generated register that lags a
+  ledger flip is exactly the kind of stale claim this repository keeps hunting.
+
+fix commit 805a9a8 (scripts/build-gaps.ps1 regenerated; no code/spec/test/budget change)
+  workflow_dispatch(472915007) -> run 53299751083, head 805a9a8
+  result: success, 34/34 steps, 0 failed
+
+Both runs are on the branch history, so the claim "it passed CI" is recheckable
+without trusting this file. The final green run is 53299751083 on 805a9a8, which
+contains the slice-7 code (ee928bb) plus the regenerated registers.
