@@ -176,6 +176,15 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-semantics-freeze.ps1
 
+      # CORE-013 first half. The checker never guesses: what it cannot prove it
+      # records and keeps compiling. Until now nothing stopped that set from
+      # growing (219 -> 222 -> 224), because the allowlist exempts whole files.
+      # The budget freezes total + per-file + per-reason and asserts equality in
+      # both directions, so a decrease also has to be written down.
+      - name: Type budget (unproven sites frozen, both directions)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-type-budget.ps1
+
       # TOOL-001: the harness has to run, and the committed baseline has to be
       # internally true. CI deliberately does NOT judge the 5% reproducibility
       # here - a 2 vCPU runner cannot hold 5% for a microbenchmark, so a red

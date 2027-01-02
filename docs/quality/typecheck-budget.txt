@@ -1,0 +1,31 @@
+# typecheck-budget.txt - the frozen size of "unproven type" in this repository.
+#
+# Read by scripts/verify-type-budget.ps1. Every number here is what the checker
+# actually reported when compiling tools/TLLC/main.tll (a full self-compile of
+# codegen, linker, typechecker, parser, cli, driver, formatter). It is not a target
+# and not a wish: the gate asserts exact equality, in both directions.
+#
+#   grows  -> the gate fails (a new blind spot was introduced)
+#   shrinks -> the gate also fails, until this file is lowered in the same commit
+#             (a budget nobody lowers silently protects future regressions)
+#
+# CORE-013 tracks the real fix: give dynamic container reads a provable return type.
+# Lowering these numbers without that fix is not progress, it is hiding.
+
+total 224
+
+# per file: where the blind spots live
+file compiler/codegen.tll 124
+file compiler/linker.tll 63
+file compiler/parser.tll 4
+file compiler/typechecker.tll 18
+file tools/TLLC/cli.tll 7
+file tools/TLLC/compiler_driver.tll 4
+file tools/TLLC/formatter.tll 2
+file tools/TLLC/main.tll 2
+
+# per reason: what could not be proven
+reason builtin-return:arrays.get 195
+reason builtin-return:arrays.pop 3
+reason builtin-return:json.parse 25
+reason op-add 1

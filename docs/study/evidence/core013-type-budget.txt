@@ -1,0 +1,77 @@
+CORE-013 第一片 · 类型站点预算（只减不增的那一半）
+=================================================
+日期：2027-01-02　仓库：F:\TLLOS-AI-study　分支：fix/host-single-exit-channel
+
+1. 结论
+-------
+CORE-013 拆两半：**预算面**（本条）与**签名面**（`arrays.get` 的可证明返回类型）。
+本片只做预算面，所以 CORE-013 仍记 **E0**——按本仓库口径，半条不算一条，不勾。
+
+现在「unproven site 数量」是一个可以被门禁抓住的数：涨 1 红、降 1 也红（必须同一次提交
+把预算文件一起降）。历史 219 → 222 → 224 的漂移，从此不再可能悄悄发生。
+
+2. 为什么原来抓不住
+-------------------
+`compiler/typechecker.tll` 的策略是「证不出就记账，继续编译」，这是对的。
+但冻结机制 `docs/quality/typecheck-allow.txt` 按**文件**豁免：文件进了名单，
+它内部站点从 100 长到 1000，`verify-typecheck-gate.ps1` 的 7 条断言全绿。
+它证明的只是「机制能冻结」，不是「站点在减少」——台账早就写了这句，本片才把它变成代码。
+
+3. 实测基线（2027-01-02，TLL_TYPE_REPORT，编译 tools/TLLC/main.tll）
+------------------------------------------------------------------
+total 224
+
+per file    compiler/codegen.tll      124
+            compiler/linker.tll        63
+            compiler/typechecker.tll   18
+            tools/TLLC/cli.tll          7
+            compiler/parser.tll         4
+            tools/TLLC/compiler_driver.tll 4
+            tools/TLLC/formatter.tll    2
+            tools/TLLC/main.tll         2
+
+per reason  builtin-return:arrays.get  195
+            builtin-return:json.parse   25
+            builtin-return:arrays.pop    3
+            op-add                       1
+
+和台账里记的 222 差 2：台账那次是 CORE-012 第四片之前的量，本片以实测为准。
+
+4. 门禁 assertions（scripts/verify-type-budget.ps1）
+--------------------------------------------------
+  a. 先真编译 tools/TLLC/main.tll（整份自举覆盖 codegen/linker/typechecker/parser/cli/driver/formatter），
+     TLL_TYPE_REPORT 落盘；编译必须 exit 0，报告头必须 'sites N' 且与正文行数一致。
+  b. total 必须**等于**预算（大也红、小也红）。
+  c. per file 必须逐文件相等；预算里有而实测没有的文件 → 红（陈旧条目）；
+     实测有而预算没有的文件 → 红（新文件的盲点没登记）。
+  d. per reason 同样逐条相等。
+  e. 预算文件里出现无法解析的行 → 红（防止注释被误写成数据）。
+
+5. 灵敏度（实测，不是声明）
+--------------------------
+四个注入开关，全部 exit 1：
+  -InjectGrow            measured 225 / budget 224                  → 红
+  -InjectShift           codegen 123（总数不变，只在文件间搬一个）    → 红
+  -InjectReasonChurn     arrays.get 194（只在原因间搬一个）           → 红
+  -InjectStaleBaseline   budget 223（模拟「降了但没改基线」）         → 红
+
+另做一次**真实变异**（不是开关）：往 compiler/parser.tll 末尾加
+
+    fn __type_budget_probe(xs) { return arrays.get(xs, 0) }
+
+重跑门禁，三处同时红：total 225 / file parser 5 / reason arrays.get 196；
+把文件还原后 PASS（224）。记录在案：这条门禁抓的是真代码，不是自己的开关。
+
+6. 没做的事（交代清楚）
+----------------------
+  * 签名面没做：`arrays.getInt/getFloat/getText/getBytes/getList/getMap/getBool` 七个
+    typed accessor 尚未进 C / BUILTINS.json / builtin_symbols.tll，所以没有任何一个
+    调用点被真正「证明」；195 个 arrays.get 站点一个都还没消。
+  * 消减顺序见 docs/language/type-closure.md §6（codegen 分桶 → linker 整片 → json.parse 暂不动）。
+  * 预算文件不设「只降不升」的自动下限：降多少由每片的实际消减决定，门禁只要求「数与代码一致」。
+
+7. 复跑
+-------
+  pwsh -NoProfile -File scripts/verify-type-budget.ps1
+  pwsh -NoProfile -File scripts/verify-type-budget.ps1 -InjectGrow      # 应 exit 1
+  pwsh -NoProfile -File scripts/verify-typecheck-gate.ps1               # 旧门禁仍绿
