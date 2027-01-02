@@ -1,18 +1,18 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `81ece03`。
+> 源提交 `a6017b6`。
 
 ## 总览
 
 | 项 | 数量 |
 |---|---|
-| 登记总数 | 94 |
-| 未关闭 | 10 |
-| 未关闭·去重后 | 1 |
+| 登记总数 | 95 |
+| 未关闭 | 11 |
+| 未关闭·去重后 | 2 |
 | P0（挡住对外可用） | 5 |
 | P0·去重后 | 0 |
-| P1（能跑但不够生产） | 5 |
+| P1（能跑但不够生产） | 6 |
 | P2（体验与生态） | 0 |
 | 已关闭（E1） | 84 |
 
@@ -30,7 +30,7 @@
 | HTTP-020 | language | 响应压缩（gzip/deflate） ≈ WEB-025 | 文本响应体积无优化 | 宿主接 zlib，或 TLL 纯实现 deflate（store 模式起步） | ledger:language |
 | HTTP-022 | language | 动态响应体上限 256 MiB ≈ WEB-020 | 动态生成 >256 MiB 直接 500，且大响应全量在内存 | 动态响应改分块写（依赖 HTTP-007 chunked） | ledger:language |
 
-## P1 · 能跑但不够生产 (5)
+## P1 · 能跑但不够生产 (6)
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
@@ -39,6 +39,7 @@
 | DATA-003 | language | 模板引擎（HTML 插值/布局/默认转义） ≈ WEB-021 | 对标 PHP 的核心优势（模板即页面）缺失；手拼 HTML 即 XSS 风险面 | `stdlib/view.tll`：`{{name}}` 插值默认转义 + 布局继承 + 局部视图 | ledger:language |
 | EXT-001 | language | `agent.*`（98–111）/ `workflow.*`（112–119）内置 | 22 个名字仍只在 spec 登记、宿主无实现（C 只把静默 null 换成可捕获错误，没有实现任何能力）；builtin.c 旧静默分支保留为不可达兜底 | A 实现 / B 从 spec 撤下 两条待业主拍板；C 可随时回退（只动 vm.c 一处） | ledger:language |
 | EXT-002 | language | 官方 Web 站模板（session/auth/upload/CRUD-UI） ≈ WEB-023 | "开箱即用"叙事没有物证；首个 Web 应用仍要从 `app-http` 手改 | 依赖 HTTP-015/016/017 后再出 `app-web` | ledger:language |
+| WEB-036 | web | handler 内挂起（coroutine.spawn 后再 yield/sleep）行为未定义：串行模式静默空 body 200 | handler（及 httpd stream 回调）里调用挂起形式后必须能恢复并返回自己的响应；或编译器明确拒绝这种写法。现状两者都不是：串行模式静默空 200，vm-per-wo… | M3 | ledger:web |
 
 ## 已关闭 · E1（有可失败的门禁） (84)
 
@@ -59,7 +60,7 @@
 | CORE-011 | language | 内建函数当值取用静默得到 null | 把内建函数当值存进变量后调用必须在编译期拒绝或得到可调用的函数值 绝不允许求值为 null | 判据已满足；将来若要支持内建一等公民（当回调传）需另行设计函数值携带 builtin index | manual |
 | CORE-012 | language | 规范↔实现一一对应（不存在能跑但规范没写、或规范写了但实现没有的第三态） | 代码块、表格计数、opcode 三面已钉住；builtin 签名面由 verify-builtin-signatures.ps1 钉住（登记表与检查器与运行时三方一致）。残余两处：… | builtin 签名面已钉住；下一步按残余补：先做 EXT-001 让 agent/workflow 有实现从而定签名 再考虑给宽容式实现补参数类型诊断（属 CORE-005 类型闭环） | ledger:language |
 | CORE-013 | language | 类型系统闭环（动态容器读的元素类型可证明、白名单只减不增） | 自编译站点 0 ≠ 类型系统完备：新写代码里 `arrays.pop`/`arrays.sort`/`json.parse` 被**读取**时仍按设计报站点；六种 typed re… | 本条收口转 E1。后续两件同等重要：① 何时给 `arrays.pop`/`arrays.sort` 补 typed 对应物，以出现真实消费者为准，补时要同时加「读取仍报站点」的负例；② CORE-014 并发与内存模型仍 E0，先写 docs/language/memory-model.md v0，再谈竞态门禁 | ledger:language |
-| CORE-014 | language | 并发与内存模型写进规范（共享语义、happens-before、协程调度、跨 worker 数据） | ① 码类锚点只证明「这句话指向了那行 C」，不证明运行行为：MM-1（一 VM 一协程）、MM-3（round-robin 扫描）、MM-7（无 join / 无返回值）、MM-1… | ① 语言级两模式竞态门禁：同一份 .tll 分别在串行与 vm-per-worker 下跑一遍，两条结果都要被 MEMORY-MODEL 的规则解释（这是 MM-13/14 从「服」升级为「测」的前提）；② 协程生命周期用例：spawn 大量协程后销毁，断言帧不累积；③ 决定是否把规范升格进 `spec/MEMORY.md` 并纳入 conformance floor；④ MM-15 的 17 参数行为要不要从「丢最前面」改成「编译期拒绝」，那是语言决定，不是修 bug | ledger:language |
+| CORE-014 | language | 并发与内存模型写进规范（共享语义、happens-before、协程调度、跨 worker 数据） | ① 码类锚点只证明这句话指向了那行 C，不证明运行行为：MM-1（一 VM 一协程）、MM-3（round-robin 扫描）、MM-7（无 join / 无返回值）、MM-11（… | ① 定 WEB-036 的修法（二选一，都要动结构）：让 `tll_vm_exec` 在 invoke 模式认准「发起调用的那个协程」、切走再切回来继续跑到返回；或编译期拒绝「会被当 handler/回调传出去的函数」里出现挂起形式（编译器目前没有这条信息）。② 协程生命周期用例：spawn 大量协程后销毁，断言帧不累积；并量 WEB-036 遗留帧会不会累积。③ 决定是否把规范升格 `spec/MEMORY.md` 进 conformance floor。④ MM-15 的 17 参数行为是「丢最前面 + 末位 null」还是改编译期拒绝——语言决定。⑤ 跨 worker 共享状态层（会话表/计数器）是否立项，决定「并行 + VM 内存状态」能不能成立。 | ledger:language |
 | CORE-015 | language | 数值/字符串/哈希语义冻结（整数宽度与溢出、浮点、UTF-8、bytes 与 string、map 键相等与哈希） | 三处已知有损且明确不装作已解决：§B6 浮点文本用 %g 只有 6 位有效数字（convert.toString(0.1+0.2) 为 0.3 且 json.stringify 复… | 规则集已冻结（24 条加门禁加验收程序）；下一步两件同级项：CORE-013 给动态容器读一个可证明的元素类型并做站点数只减不增断言 与 CORE-014 写并发与内存模型（vm-per-worker 下全局量各一份这件事还没进任何规范） | ledger:language |
 | CORE-016 | language | 泛型不属于 TLL 1.1：编译期明确拒绝（不再能跑但不在规范） | 拒绝是暂态决定不是终局：v1.2 若要做泛型须先写规范再实现；TLL-E003 是本项目第一个语法认得出但不属于规范的错误码 | v1.2 泛型提案（若要做）先落规范、再实现、最后才解禁语法 | ledger:language |
 | CORE-017 | language | try 带 finally 时 return 的路径语义（值不丢、外层 finally 要跑、非返回分支不提前返回） | 多处 return 会让该函数体积增大（代码展开）；寄存器随 cg_allocReg 单调增长，本仓库实测未超限 | 若将来压体积，改函数级返回槽+运行期标志+单份 finally，前提是先有可证明的路径用例；本轮不做 | ledger:language |

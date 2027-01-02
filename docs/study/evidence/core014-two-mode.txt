@@ -1,0 +1,139 @@
+CORE-014 second slice - one program, two host modes
+===================================================
+2027-01-02
+
+WHY THIS SLICE
+--------------
+The first slice measured the coroutine contract inside ONE VM, and listed as its own
+biggest hole: "the language-level two-mode gate is not done - MM-13/MM-14 evidence comes
+from the service-layer integration suite, not from a language-level case". That is the
+hole this slice closes.
+
+The host offers two modes. `serialized` (default) puts one mutex around the whole TLL
+region on one VM, so module-level state is shared across requests. `vm-per-worker`
+(TLL_HTTP_VM_PER_WORKER=1) gives every worker its own VM with a deep copy of the globals,
+so handlers really overlap. The memory model said what each mode does; nothing ran the
+SAME program under BOTH and checked each answer against the model.
+
+tests/integration/memory-model-two-mode/ is one .tll compiled once and served twice:
+serialized on 18261, vm-per-worker x8 on 18262. 40 assertions. run-integration.ps1
+enumerates by directory, so it entered CI without touching ci.yml.
+
+MEASURED, AND WHAT IT CORRECTED
+-------------------------------
+MM-12 (fork depth). I wrote that in a worker copy the seven-level map "becomes null".
+Measured: `reach=7` and the seventh key is STILL THERE, with a null value. HS_FORK_MAX_DEPTH
+caps the depth of the value, not the container chain. Serialized answers
+`{"reach":7,"leaf":"bottom","leafType":"string"}`; all eight workers answer
+`{"reach":7,"leaf":null,"leafType":"null"}`, identically on every request. Deterministic
+truncation, not a race - so it can be asserted exactly, and it is.
+
+MM-13 (copy or re-run?). The fixture appends "boot" to a mark file passed as argv[3] at the
+top of main(). With eight workers the file still has ONE line: main() runs once per
+process, and the worker VMs are copies taken when the listener starts - after the program's
+own startup code, not before it. That also explains why a coroutine workload can only be
+measured once, and why boot-time observations are inherited by every worker.
+
+MM-14 (state across requests). Serialized: four sequential /bump answer 1,2,3,4 and a burst
+of eight answers 5..12. vm-per-worker: the burst answers 1,1,1,1,1,1,1,1. A trap recorded
+in the suite header: in vm-per-worker mode four SEQUENTIAL /bump calls also answer 1,2,3,4,
+because the dispatcher hands each new connection to a free worker and today that is usually
+the same one. Sequential traffic cannot tell the two modes apart. The assertion is
+therefore written only in the concurrent direction ("not one shared sequence"), and the
+worker-side sequence itself is deliberately NOT asserted - that would pin a dispatcher
+detail, not the memory model.
+
+MM-4/MM-5 (coroutines inside the VM) in both modes: 20 coroutines x 8 shared increments with
+a yield between each, run in main() before listen. Serialized and worker both report
+`sum=160 done=20`. The mode picks which VM answers, never what a VM does inside.
+
+THE DEFECT THIS SLICE FOUND: MM-16 / WEB-036
+--------------------------------------------
+I expected "a handler that suspends is abandoned, empty 200". Measured half of it. The same
+route, `/suspend-after-spawn` (spawn one coroutine, then coroutine.sleep(1), then return a
+map):
+
+  serialized     200, Content-Length: 0, log line `[http] GET /suspend-after-spawn 200 0
+                 0ms`, no error, no warning
+  vm-per-worker  `{"never":"arrived"}` from every worker
+
+And `/suspend` (sleep with no other coroutine in the VM) answers normally in both modes. So
+the boundary is "is there another coroutine to switch to", not "handler vs not".
+
+Root cause, read in host/c/vm.c: tll_vm_invoke sets invokeTargetStackSize = callStackSize,
+pushes the handler frame and calls tll_vm_exec. OP_YIELD / OP_SLEEP go through
+coroutine_yield, which swaps vm->callStack for another coroutine's stack. The exec loop's
+first check is `callStackSize <= targetStack`; after the swap that is true (or true again
+immediately), so it breaks out as if the invoked function had returned. tll_vm_invoke then
+reads INVOKE_RET_REG (4095) of the parent frame - which nobody wrote - and answers null. The
+abandoned handler frame stays on the main coroutine's stack and is never reclaimed.
+
+Why the modes differ: the serialized VM has a registered main coroutine (index 0, from
+tll_vm_run), so the switch lands somewhere with a stale handler frame; a worker VM has no
+registered main coroutine, so control comes back to the suspended handler and it finishes.
+
+This is not written up as a behaviour, because there is nothing to specify. MM-16 says
+"unspecified", and the suite asserts that the two modes continue to DISAGREE: if they ever
+agree, the gate goes red - either the defect was fixed (retire the assertion, close
+WEB-036) or it got worse (both empty). Same trick as http-concurrency's reverse assertion.
+
+GATE
+----
+scripts/verify-memory-model.ps1 now:
+  1. rule table MM-1..MM-16, each once, type in {测,码,服,测+码,测+服}
+  2. measured markers may live in the acceptance program (`// MM-n` anywhere) or in the
+     two-mode fixture (`// MM-n:` at line start); a rule marked in BOTH files fails; a
+     fixture marker must be paired with the same id inside that suite's test.ps1
+  3/4/5 unchanged (acceptance program compiled and byte-compared; anchors for every rule
+     that also claims 码/服 - which keeps -InjectBrokenAnchor meaningful for MM-12 after it
+     moved from 码 to 测+码; four-way coroutine surface table)
+  6. NEW: it RUNS the two-mode suite. A gate that only greps markers would pass on a fixture
+     someone edited and never executed.
+
+Sensitivity, measured with real mutations rather than switches only:
+  flip /deep's worker-side expectation ('7/null' -> '7/string')  -> red: the two-mode suite
+      exited 1
+  delete the fixture's `// MM-14:` marker                          -> red: rules claim to be
+      measured but have no assertion: MM-14
+  rename MM-14 inside test.ps1                                     -> red: fixture marks
+      MM-14 as measured but test.ps1 has no assertion naming it
+  restored                                                         -> green
+  the three pre-existing -Inject switches                          -> all exit 1
+
+ARTIFACTS
+---------
+  tests/integration/memory-model-two-mode/main.tll           one program, six routes
+  tests/integration/memory-model-two-mode/test.ps1           40 assertions, both modes
+  scripts/verify-memory-model.ps1                            + section 6, marker pairing
+  docs/language/memory-model.md                              MM-16 added; MM-12/13/14 now
+                                                             测+码 / 测+服 / 测+服; sections
+                                                             0/5/6/7/8 updated
+  docs/spec/HTTP-SERVICE-SPEC.md                             section 6.12: handlers must not
+                                                             suspend (points at MM-16/WEB-036)
+  docs/ledger/data/language_ledger.csv + LANGUAGE-LEDGER.md  CORE-014 evidence, v0.2.10-dev
+  docs/ledger/data/web_production_ledger.csv                 WEB-036 (open, P1)
+  docs/gaps/register.csv + GAPS.md                           rebuilt by build-gaps.ps1
+
+NUMBERS (local, this slice)
+---------------------------
+  gates            13/13 green (verify-memory-model reports 16 rules: 12 measured -
+                   8 single-VM / 4 two-mode, 10 anchored)
+  compile-tests    31 files, 0 failures
+  run-tests        63/63, scope 95/95
+  integration      21/21 suites (memory-model-two-mode is the 21st)
+  gaps             95 registered, 11 open, 2 real after dedup: EXT-001, WEB-036
+  compiler         untouched: self-compile sites 0, type budget total 0, tllc.tllbc not
+                   rebuilt (no compiler/*.tll change)
+
+RESIDUAL
+--------
+  1. WEB-036 itself is unfixed: handlers cannot suspend, so "concurrency inside a handler"
+     does not exist as a capability. Fixing it means either teaching invoke mode which
+     coroutine it is waiting for, or rejecting the form at compile time - both need a
+     decision, neither is done here.
+  2. The abandoned frame stays on the main coroutine's stack; whether repeated abandons
+     accumulate has no case yet (part of the coroutine-lifecycle item).
+  3. No cross-worker shared state layer still: MM-12/MM-14 measured that per-worker copies
+     are the only semantics available.
+  4. Worker-side /bump asserts only "not one shared sequence". Which worker takes a
+     connection is a dispatcher detail, not a contract, and is deliberately not asserted.

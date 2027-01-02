@@ -194,6 +194,16 @@
     让线上的会话表静默换语义。
     *推论*：把登录态/会话放在 VM 全局里的应用，只能在串行模式下写；要并行又要在 VM 里存状态，
     需要宿主提供跨 worker 共享层（尚未提供，另立条目）。
+12. **handler 里不得挂起。** handler（含 `httpd` 的 stream 回调）由 `tll_vm_invoke` 在请求
+    线程上**嵌套**调用，不经过 VM 的调度主循环。于是 `coroutine.spawn/yield/sleep/waitChannel`
+    在里面能否把控制交回来，取决于该 VM 里有没有别的协程可切：串行模式下 VM 注册着主协程，
+    handler 的帧被挂到主协程栈上，调用被**放弃**，客户端拿到 **200 + 空 body**（无错误、无日志）；
+    `vm-per-worker` 的 worker VM 没有注册主协程，控制回到原处、同一段代码正常应答。
+    这条是**未定义**而不是「两种都行」：规范侧记在 `docs/language/memory-model.md` MM-16，
+    台账另立缺陷 **WEB-036**。
+    *判据*：`tests/integration/memory-model-two-mode` 的 `/suspend-after-spawn` 两侧断言，写成
+    跳闸——哪天两种模式一致了先红，提醒要么缺陷修好退断言、要么变得更糟。在修好之前，handler
+    要并发就得**先做完再返回**，或者把工作放回 `main` 的协程里、handler 只读结果。
 
 ## 7. 优雅关闭
 

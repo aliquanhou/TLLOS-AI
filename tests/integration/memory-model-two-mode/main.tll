@@ -1,0 +1,162 @@
+// MEMORY-MODEL-1 (CORE-014 second slice): one program, two host modes.
+//
+// The first slice measured the coroutine contract inside a single VM. What it could
+// not measure is the promise around that VM: the host offers `serialized` (one VM
+// behind a lock) and `vm-per-worker` (one VM per worker), and the memory model says
+// what each may and may not preserve. This fixture is the same .tll compiled once and
+// served twice, so the two answers differ only because of the mode.
+//
+// The boot measurements happen in `main`, before `httpd_listen`, and `main` runs exactly
+// ONCE per process even with eight workers: the workers are copies taken when the
+// listener starts, not re-runs of the program. So boot is where a coroutine contract can
+// be measured without touching the handler-suspension hole (see MM-16 below), and the
+// suite counts boot marks to prove the "copy, not re-run" part.
+//
+// Routes stay plain, each tied to a rule in docs/language/memory-model.md:
+//
+//   GET /bump    module-level int counter. Serialized: one sequence.
+//                vm-per-worker: each worker owns its own copy.        (MM-14)
+//   GET /deep    module-level seven-level map, read from a handler, so the answer is
+//                what that handler's VM actually holds.                (MM-12)
+//   GET /boot    what the VM measured before it started listening:     (MM-12/MM-13)
+//                the fork depth it sees and the coroutine sum it got.
+//   GET /ping    the listener still answers after a burst in either mode.
+//   GET /suspend, /suspend-after-spawn   the two sides of MM-16.
+//
+// Start: tllvm main.tllbc <addr>      (TLL_HTTP_VM_PER_WORKER=1 TLL_HTTP_WORKERS=8 to switch)
+
+from "../../../stdlib/httpd" import httpd_newRouter, httpd_get, httpd_json, httpd_listen
+
+let counter: int = 0
+
+// Seven nested containers under one global, same key at every level.
+let deep = { a: { a: { a: { a: { a: { a: { a: "bottom" } } } } } } }
+
+let coroSum: int = 0
+let coroDone: int = 0
+
+// MM-12: how many map levels are still walkable before the copy ran out.
+fn m3Walk(m: any, depth: int) -> int {
+    if convert.typeOf(m) != "map" {
+        return depth
+    }
+    if !arrays.includes(map.keys(m), "a") {
+        return depth
+    }
+    return m3Walk(m["a"], depth + 1)
+}
+
+// Rules 4 and 5: no lock, no atomicity, just "one coroutine runs at a time". If the
+// scheduler ever preempted inside the read-modify-write below, this sum would come
+// out below 160 and the model would be wrong rather than merely vague.
+fn coroWorker(n: int) -> void {
+    let i = 0
+    while i < n {
+        coroSum = coroSum + 1
+        i = i + 1
+        coroutine.yield()
+    }
+    coroDone = coroDone + 1
+}
+
+// MM-14: the counter lives in the VM heap, so the two modes answer differently. Serialized
+// mode adds up across requests; a worker adds up only inside itself. test.ps1 asserts the
+// serialized side to an exact sequence and the worker side only by "not one shared
+// sequence", because the answers there depend on which free worker takes the connection.
+fn bump(req: map) -> map {
+    counter = counter + 1
+    return httpd_json({ count: counter }, 200)
+}
+
+fn deepProbe(req: map) -> map {
+    let leaf = deep["a"]["a"]["a"]["a"]["a"]["a"]["a"]
+    return httpd_json({ reach: m3Walk(deep, 0), leafType: convert.typeOf(leaf), leaf: leaf }, 200)
+}
+
+fn ping(req: map) -> map {
+    return httpd_json({ ok: 1 }, 200)
+}
+
+// MM-16: suspending inside an invoked entry point is UNSPECIFIED, and the two modes
+// disagree on the same route - measured, not guessed, and registered as WEB-036:
+//
+//   coroutine.sleep with NO other coroutine in the VM: the yield finds nobody to run and
+//   the handler carries on, so /suspend answers in both modes.
+//
+//   coroutine.spawn followed by a suspend: the invocation is abandoned. In serialized mode
+//   the abandoned frame is stranded on the VM's registered main coroutine and the client
+//   gets an empty 200 with no error and no log; in a worker VM control comes back and the
+//   handler answers. test.ps1 asserts that they DISAGREE, so fixing the defect turns the
+//   gate red on purpose.
+fn idleWorker() -> void {
+    coroutine.yield()
+    coroutine.yield()
+}
+
+fn suspendAlone(req: map) -> map {
+    coroutine.sleep(1)
+    return httpd_json({ tolerated: 1 }, 200)
+}
+
+fn suspendAfterSpawn(req: map) -> map {
+    coroutine.spawn(idleWorker)
+    coroutine.sleep(1)
+    return httpd_json({ never: "arrived" }, 200)
+}
+
+// What the VM measured at boot, so a plain handler can report it. Not io.println:
+// stdout is block-buffered and the fixture is killed, so those lines never reach disk.
+let bootReach: int = 0
+let bootLeafType: string = ""
+let bootSum: int = 0
+let bootDone: int = 0
+let bootSpins: int = 0
+
+fn boot(req: map) -> map {
+    return httpd_json({ reach: bootReach, leafType: bootLeafType, sum: bootSum,
+                        done: bootDone, spins: bootSpins }, 200)
+}
+
+fn main() {
+    // MM-13: main runs once per process, and the per-worker copies are made
+    // when the listener starts - after this line, not before it. The mark file lets the
+    // suite count boots instead of trusting a docstring.
+    let args = process.argv
+    if arrays.length(args) > 3 {
+        fs.appendFile(convert.toString(arrays.get(args, 3)), "boot\n")
+    }
+
+    // MM-12: observed inside the VM that will serve - the fork copy stops at depth 6.
+    let leaf = deep["a"]["a"]["a"]["a"]["a"]["a"]["a"]
+    bootReach = m3Walk(deep, 0)
+    bootLeafType = convert.typeOf(leaf)
+
+    // Rules 4 and 5: twenty coroutines, 160 shared increments, a yield between each. The
+    // sum is exact either way - the mode decides which VM answers, never what a VM does
+    // inside.
+    let workers = 20
+    let per = 8
+    let spawned = 0
+    while spawned < workers {
+        coroutine.spawn(coroWorker, per)
+        spawned = spawned + 1
+    }
+    let spins = 0
+    while coroDone < workers && spins < 4000 {
+        coroutine.sleep(1)
+        spins = spins + 1
+    }
+    bootSum = coroSum
+    bootDone = coroDone
+    bootSpins = spins
+
+    let addr = convert.toString(arrays.get(process.argv, 2))
+    let router = httpd_newRouter()
+    httpd_get(router, "/bump", bump)
+    httpd_get(router, "/deep", deepProbe)
+    httpd_get(router, "/boot", boot)
+    httpd_get(router, "/ping", ping)
+    httpd_get(router, "/suspend", suspendAlone)
+    httpd_get(router, "/suspend-after-spawn", suspendAfterSpawn)
+    httpd_listen(router, addr)
+}
