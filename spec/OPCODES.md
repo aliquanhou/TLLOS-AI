@@ -4,10 +4,20 @@
 **Total Opcodes**: 63 (0-62)
 **Freeze scope**: 0-45 frozen (bytecode v1.1); 46-62 are additive and may still change operand layout
 
-> 由 `spec/OPCODES.json` 生成的产物，请勿手改（`node scripts/gen-opcodes-md.js` 重新生成）。
-> Generated from `spec/OPCODES.json`; do not edit by hand.
+> `spec/OPCODES.json` 是唯一权威；本表的 63 行（名称/值/操作数/arity/描述）由
+> `scripts/verify-opcode-conformance.ps1` 逐行比对，任一格不一致即红。纯 PowerShell，
+> 零 Node 依赖（CI 第 11 行明确写了不引入 Node）。
 >
-> TLL-104: opcodes 0-45 were previously the only documented entries; 46-62 (bitwise, coroutine, MOV, exception) existed in host/c/tllvm.h and host/c/vm.c but were absent from spec. Entries 46-62 registered in this revision from the C side only; five opcodes are machine-present but not reachable from source and are listed in not_emitted_by_compiler. Rebased onto feature/v2-structured-errors-stacktrace (2026-12-29): the trunk had already hand-written rows 46-62 into OPCODES.md while OPCODES.json still listed 46 entries, so this registration closes the JSON/MD split rather than duplicating it. Three operand rows were corrected against cg_emit() call sites: SPAWN (2 operands, not 3), YIELD (1 operand emitted but ignored by VM), WAIT_READ/WAIT_WRITE (timeout always emitted as a second operand). TLL-104c (2026-12-29): every opcode now carries arity {min,max}, derived from the 251 cg_emit call sites in compiler/codegen.tll plus host/c/vm.c reads, and enforced by scripts/opcode-arity.js (declared range must equal the observed range, so widening a range to hide a mismatch fails the gate).
+> **2027-01-02 更正凭据（CORE-012 第三片）**：本行此前写"由 `node scripts/gen-opcodes-md.js`
+> 生成"、TLL-104c 又写 arity "由 `scripts/opcode-arity.js` 强制"——这两个脚本在本仓库
+> 都不存在，CI 里也没有 Node 步骤，也就是说那 63 条 arity 从未被任何机器比对过。
+> 现在由 `scripts/verify-opcode-conformance.ps1` 真做：从 `compiler/codegen.tll` 的 251 个
+> 字面量 `cg_emit` 调用点实测顶层操作数个数（嵌套调用里的逗号不算），声明区间必须等于
+> 实测区间；`dynamic_arity:true` 的（今天只有 CLOSURE）必须确实存在非常量调用点且
+> `arity.max` 为 null，不许拿"动态"当幌子。同一门禁还校 `host/c/tllvm.h` 枚举、
+> `host/c/vm.c` 的 `case`、`not_emitted_by_compiler` 与本表本身，并抓"文档里点名但
+> 仓库里不存在"的脚本。
+> Historical: TLL-104: opcodes 0-45 were previously the only documented entries; 46-62 (bitwise, coroutine, MOV, exception) existed in host/c/tllvm.h and host/c/vm.c but were absent from spec. Entries 46-62 registered in this revision from the C side only; five opcodes are machine-present but not reachable from source and are listed in not_emitted_by_compiler. Rebased onto feature/v2-structured-errors-stacktrace (2026-12-29): the trunk had already hand-written rows 46-62 into OPCODES.md while OPCODES.json still listed 46 entries, so this registration closes the JSON/MD split rather than duplicating it. Three operand rows were corrected against cg_emit() call sites: SPAWN (2 operands, not 3), YIELD (1 operand emitted but ignored by VM), WAIT_READ/WAIT_WRITE (timeout always emitted as a second operand).
 
 ---
 
