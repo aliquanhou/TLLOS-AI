@@ -1,7 +1,7 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `0d03a2a`。
+> 源提交 `6424ccf`。
 
 ## 总览
 
@@ -24,7 +24,7 @@
 
 | id | 领域 | 缺口 | 关闭判据 | 下一步 | 来源 |
 |---|---|---|---|---|---|
-| CORE-013 | language | 类型系统闭环（动态容器读的元素类型可证明、白名单只减不增） | 豁免到文件粒度：文件内站点数从 219 长到 222（CORE-010/011 的诊断代码）不会让任何门禁变红 | 预算面已钉住（224，双向断言）；下一步做签名面：按 `docs/language/type-closure.md` §4 落 7 个 typed accessor（C 槽位 + BUILTINS.json + builtin_symbols.tll + `tests/acceptance/28_typed_reads.tll`），再按 §6 顺序整片消减并把预算一起降 | ledger:language |
+| CORE-013 | language | 类型系统闭环（动态容器读的元素类型可证明、白名单只减不增） | 豁免到文件粒度；其次：195 处 arrays.get 站点一处未消（预算只钉住 224）；typed read 只覆盖 6 种值类型（bytes / function / bui… | 第三片＝真正赚勾的那片：按 docs/language/type-closure.md §6，从 compiler/linker.tll（63 处、形状统一）与 compiler/codegen.tll（124 处、先分桶）把 arrays.get 换成 typed accessor，同一提交把 docs/quality/typecheck-budget.txt 降下来（降了不改预算门禁会红）；site 数降到 0 且预算归零，本条才转 E1 | ledger:language |
 | CORE-014 | language | 并发与内存模型写进规范（共享语义、happens-before、协程调度、跨 worker 数据） | 默认仍是 serialized（1 worker、单一全局状态）；vm-per-worker 下全局量按 worker 各自一份、没有跨 worker 层 | 先写 docs/language/memory-model.md v0 再补一个可失败的竞态门禁（同一程序在两种模式下结果都要被规范解释） | ledger:language |
 | HTTP-015 | language | 二进制安全 body（NUL 字节） ≈ WEB-013 | multipart 上传、图片/PDF/zip 动态生成、二进制下载全部做不了（静态文件例外，走 `file_path`） | 引入 bytes 类型（长度+指针）或 base64 通道由宿主解码 | ledger:language |
 | HTTP-016 | language | Cookie / Session ≈ WEB-011 | 无登录态，无 `$_SESSION` 等价；用户态只能靠 query 或自定义头 | `stdlib/cookie.tll` + `stdlib/session.tll`（内存/文件后端，HMAC 签名） | ledger:language |

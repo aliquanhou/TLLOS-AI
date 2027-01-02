@@ -1,7 +1,7 @@
 # 类型闭环（CORE-013）：把「读不出来」变成「读得出来，或读错就报」
 
-状态：**进行中**。本文件是设计稿 v0，对应台账 CORE-013；台账等级仍是 **E0**——预算面已经落地（见 §5），
-签名面（§4）尚未实现，按本仓库口径，半条不算一条。
+状态：**进行中**（两片已落地，第三片未做）。本文件是设计稿 v1，对应台账 CORE-013；台账等级仍是 **E0**——
+预算面（§5）与签名面（§4）都已实现，但**一处 `arrays.get` 站点都还没消**（§6），按本仓库口径，半条不算一条。
 
 ## 1. 问题不是「检查器不够聪明」
 
@@ -23,7 +23,8 @@
 
 1. **编译期有确定返回类型**——不需要从调用点反推，也不需要泛型实参；
 2. **运行期类型不符时必须抛可捕获错误**，并且错误里带「期望类型 / 实际类型」；
-3. **越界行为与既有 `arrays.get` 一致**（不静默返回 null 让调用方去猜）。
+3. **越界必须抛可捕获错误**，不静默返回 null。（原稿写的是「与既有 `arrays.get` 一致」，实现时改成抛错：
+   typed accessor 声明了固定返回类型，返回 null 就等于声明撒谎，而 null 读成 int 是 0——正是要消灭的那个缺陷换身衣服。）
 
 第 2 条是关键。今天 `arrays.get` 返回的东西没有任何保证：把它当索引用就会读到 union 垃圾
 （CORE-012 的 `arrays.get(a, math.floor(1.9))` 实测返回 `a[0]` 而非 `a[1]`、`math.floor` 声明 int 实返 float；
@@ -40,15 +41,25 @@ CORE-015 的 `OP_MOD` 对 float 操作数按 `as.integer` 读出垃圾，同一�
 
 **决定走 B。** `arrays.get` 保留（有真异构槽位），但它的站点数被预算钉住只减不增（§5）。
 
-## 4. 签名面（未实现，下一片）
+## 4. 签名面（已落地，2027-01-02 · 六条，不是七条）
 
-- `host/c/builtin.c`：7 个新 builtin 槽位，共用一次 `tll_array_get_checked(arr, idx, want_tag, fn_name)`；
-  类型不符 → 抛 `expects <type> at index <i>, got <type>`；越界 → 与 `arrays.get` 同一条错误。
-- `spec/BUILTINS.json`：登记 7 条，`returns` 分别是 int/float/string/bytes/array/map/bool。
-- `compiler/builtin_symbols.tll`：7 条固定返回类型（这一步就是「可证明」的来源）。
-- 验收：`tests/acceptance/28_typed_reads.tll`——每种取值正确一次、类型不符每类各抛一次、越界一次，
-  逐字节比对（`catch e { }` 语法，勿写 `catch (e)`）。
-- 门禁：`verify-builtin-signatures.ps1` 会自动覆盖到新槽位（无需改动，但要确认排除名单没有把它们吞掉）。
+- `host/c/builtin.c`：**6** 个新槽位 237-242（getInt/getFloat/getText/getList/getMap/getBool），共用一段
+  「查参数是数组 → 查索引是 int → 查越界 → 查元素类型」的分派；错误文本统一 `expects <type> at index <i>, got <type>`，
+  类型名用 `convert.typeOf` 同一套词汇。
+- **没有 `getBytes`**：`builtin_symbols.tll` 里没有 `bytes` 类型名，bytes 模块自己的 entries 也全返回 `""`（不可证明）。
+  硬加一条只能声明 `""`，等于把它要消灭的 unproven site 装回去。第七条等 CORE-016。`function` / `builtin` 同类。
+- `host/c/vm.c` 新开 `tll_vm_throw`：builtin 原先**没有任何抛错能力**（只能返回值），这正是「读错类型静默出垃圾」的根。
+  抛错走 `modulo by zero` 同一条通道；`do_call` 里 builtin 抛过就不再写 resultReg（否则会盖掉 catch 正要读的寄存器，
+  实测过：`e == ""` 为真、打印为空）。
+- `spec/BUILTINS.json` 登记 6 条（total_defined 202→208、total_range 尾巴 221-242）；`spec/BUILTINS.md` 同步；
+  `compiler/codegen.tll` 6 条名字→编号；`compiler/builtin_symbols.tll` 6 条固定返回类型（「可证明」的来源）。
+- 验收：`tests/acceptance/28_typed_reads.tll`（每类正确读一次、类型不符各抛一次、越界/负索引/空数组/
+  非数组/非 int 索引各一次、抛后局部变量完好），另加 `tests/acceptance/29_catch_register.tll`——八种调用形状逐一对齐，
+  因为「守卫有没有用」取决于寄存器分配，只钉一种形状会给出假绿。
+- 门禁：`verify-builtin-signatures.ps1` 需要 6 条 `$argOverride`（默认 dummy `[]` 只会走抛错路径），
+  其余三个关系门禁无需改动，实测全绿。
+- 取证：`docs/study/evidence/core013-typed-reads.txt`（含两次真实变异：去掉类型检查 → 28 的 C1/E1 变红；
+  去掉 resultReg 守卫 → 29 的 s1/s6 丢消息）。
 
 ## 5. 预算面（已落地，2027-01-02）
 
@@ -65,7 +76,7 @@ CORE-015 的 `OP_MOD` 对 float 操作数按 `as.integer` 读出垃圾，同一�
 门禁灵敏度（实测，非声明）：四个注入开关全红；另做一次**真实变异**——往 `compiler/parser.tll` 加一个真调用
 `arrays.get(xs, 0)` 的函数，门禁三处同红（total 225 / parser 5 / arrays.get 196），还原后 PASS。
 
-## 6. 消减顺序（每步都要把预算一起降）
+## 6. 消减顺序（每步都要把预算一起降）——第三片，还没开始
 
 1. `compiler/codegen.tll` 124 处：多数是「取一个已知不是数组的元素」，先按上下文分桶（token 表 / AST 子节点 / 常量池），
    每桶换成对应的 typed accessor，一桶一提交；

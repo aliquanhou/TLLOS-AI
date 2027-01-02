@@ -82,9 +82,15 @@
 | 48 | `strings.words` | `(string) -> array<string>` |
 | 132 | `strings.concatMany` | `(array<string>) -> string` |
 
-## arrays (Stdlib) — idx 49-71
+## arrays (Stdlib) — idx 49-71, 237-242
 
 > No 'set' function. Use direct index assignment: arr[idx] = val
+
+> 237-242 are the six typed reads (CORE-013). `get` answers `any`, so every call
+> of it is an unproven site for the type checker; these answer one fixed type each
+> and raise a catchable error on a wrong element type, a bad index or a non-array
+> argument. There is no getBytes: the checker has no bytes type name yet, so its
+> return type could only be "" (unprovable).
 
 | # | Name | Signature |
 |---|------|-----------|
@@ -111,6 +117,12 @@
 | 69 | `arrays.flat` | `(arr, int?) -> array` |
 | 70 | `arrays.fill` | `(arr, value, int?, int?) -> array` |
 | 71 | `arrays.range` | `(int, int, int?) -> array<int>` |
+| 237 | `arrays.getInt` | `(arr, int) -> int` |
+| 238 | `arrays.getFloat` | `(arr, int) -> float` |
+| 239 | `arrays.getText` | `(arr, int) -> string` |
+| 240 | `arrays.getList` | `(arr, int) -> array` |
+| 241 | `arrays.getMap` | `(arr, int) -> map` |
+| 242 | `arrays.getBool` | `(arr, int) -> bool` |
 
 ## convert (Stdlib) — idx 72-78
 

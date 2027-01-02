@@ -123,6 +123,18 @@ $argOverride = @{
     'http.parseJSON' = @('"{}"')
     'json.parse' = @('"{}"')
     'json.stringify' = @('0')
+    # CORE-013 typed reads are deliberately partial: they raise on a wrong
+    # element type or a bad index instead of answering null. The dummy `[]`
+    # would therefore only ever exercise the raise path, so each one is given a
+    # one-element array holding exactly the element it documents. What the gate
+    # then checks is the same thing it checks for every other builtin: the
+    # value that comes back is the type the registry promises.
+    'arrays.getInt' = @('[0]', '0')
+    'arrays.getFloat' = @('[0.0]', '0')
+    'arrays.getText' = @('[""]', '0')
+    'arrays.getList' = @('[[]]', '0')
+    'arrays.getMap' = @('[{}]', '0')
+    'arrays.getBool' = @('[true]', '0')
 }
 
 # ---------- 1. read the registry, strictly ----------

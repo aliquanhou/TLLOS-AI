@@ -174,7 +174,7 @@ it on each run.
 | `json` | Stdlib | 2 | 3-4 |
 | `math` | Stdlib | 19 | 5-23 |
 | `strings` | Stdlib | 27 | 24-48, 132, 225 |
-| `arrays` | Stdlib | 23 | 49-71 |
+| `arrays` | Stdlib | 29 | 49-71, 237-242 |
 | `convert` | Stdlib | 7 | 72-78 |
 | `fs` | Host ABI | 14 | 79-90, 223-224 |
 | `http` | Host ABI | 7 | 91-97 |
@@ -194,9 +194,9 @@ it on each run.
 | `ffi` | Host ABI | 5 | 210-214 |
 | `bytes` | Stdlib | 10 | 226-235 |
 | `map` | Stdlib | 1 | 236 |
-| **Total** | | **202** | 0-144, 150-158, 160-166, 180-184, 190-194, 200-214, 221-236 |
+| **Total** | | **208** | 0-144, 150-158, 160-166, 180-184, 190-194, 200-214, 221-242 |
 
-The 202 slots split into three scopes, and only the first is frozen:
+The 208 slots split into three scopes, and only the first is frozen:
 
 | Scope | Slots | Status |
 |-------|-------|--------|
@@ -204,7 +204,7 @@ The 202 slots split into three scopes, and only the first is frozen:
 | Agent / workflow | 98-111 and 112-119 | Defined and compiler-emittable, **not implemented**: a call compiles and fails at run time (EXT-001) |
 | Host-ABI extensions | the remaining 82 slots | Active, additive, not frozen in v1.1 |
 
-So: 202 slots defined, 180 implemented, 22 deferred. Indices 159 / 167-179 / 185-189 /
+So: 208 slots defined, 186 implemented, 22 deferred. Indices 159 / 167-179 / 185-189 /
 195-199 / 215-219 are declared uncovered in `BUILTINS.json` (`reserved`): the host
 dispatches those ranges but every one of them falls through to a default branch.
 
@@ -257,8 +257,8 @@ promise — it is a measurement, and every row is re-measured by
 | Metric | Value |
 |--------|-------|
 | Functions | 218 |
-| Constants | 5777 |
-| Instructions | 31374 |
+| Constants | 5801 |
+| Instructions | 31446 |
 | Globals | 446 |
 | A==B==C | 9 dimensions, 0 diffs (checked by `scripts/verify-build-parity.ps1`) |
 
@@ -278,7 +278,7 @@ This is the master index. Detailed specifications:
 | `MODULE.md` | Module resolution and linking semantics |
 | `PACKAGE.md` | Package manifest and dependency resolution |
 | `HOST_ABI.md` | Host interface specification (io/fs/http/etc.) |
-| `BUILTINS.md` | 202 builtin slots across 24 modules |
+| `BUILTINS.md` | 208 builtin slots across 24 modules |
 
 ---
 
@@ -288,9 +288,9 @@ A VM implementation is **TLL v1.1 Conformant** if it passes:
 
 1. The semantics of all 46 frozen opcodes (0-45). Opcodes 46-62 are additive and may
    still change operand layout, so they are not part of the conformance floor.
-2. The behaviour of all 180 implemented builtins — 202 registered slots minus the 22
+2. The behaviour of all 186 implemented builtins — 208 registered slots minus the 22
    deferred agent/workflow slots, which must throw a catchable error instead.
-3. All 27 acceptance programs under `tests/acceptance/*.tll`.
+3. All 29 acceptance programs under `tests/acceptance/*.tll`.
 4. Closure tests (A-H, 8 categories)
 5. Exception tests (6 categories)
 6. Module system tests

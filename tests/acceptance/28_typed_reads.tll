@@ -1,0 +1,119 @@
+// CORE-013 (second half): six reads whose answer type is not a guess
+//
+// arrays.get answers `any`, so the type checker records an "unproven site" at
+// every call: 195 of them in this repository's own compiler and host code
+// (docs/quality/typecheck-budget.txt). The budget keeps that number from
+// growing, but it cannot make it smaller, because an `any` read as the wrong
+// type is not a compile error in TLL 1.1 - there are no generics (CORE-016).
+//
+// These six answer one fixed type each, so the site becomes provable at the
+// call itself. A wrong element type or a bad index raises a catchable error
+// instead of handing back the raw union value. That hand-back used to travel:
+// 1.5 read as int came back 0, and a map read as int came back a pointer.
+//
+// There is no getBytes. The checker has no bytes type name, so the return type
+// would be "" = unprovable, i.e. it would reintroduce the very site it exists
+// to remove. That absence is the boundary of this slice, not an oversight.
+
+fn asInt(xs: List, i: int) -> string {
+    try {
+        return "ok " + convert.typeOf(arrays.getInt(xs, i)) + " " + convert.toString(arrays.getInt(xs, i))
+    } catch e {
+        return "raise " + convert.toString(e)
+    }
+}
+
+fn asFloat(xs: List, i: int) -> string {
+    try {
+        return "ok " + convert.typeOf(arrays.getFloat(xs, i)) + " " + convert.toString(arrays.getFloat(xs, i))
+    } catch e {
+        return "raise " + convert.toString(e)
+    }
+}
+
+fn asText(xs: List, i: int) -> string {
+    try {
+        return "ok " + convert.typeOf(arrays.getText(xs, i)) + " " + convert.toString(arrays.getText(xs, i))
+    } catch e {
+        return "raise " + convert.toString(e)
+    }
+}
+
+fn asList(xs: List, i: int) -> string {
+    try {
+        return "ok " + convert.typeOf(arrays.getList(xs, i)) + " " + convert.toString(arrays.getList(xs, i))
+    } catch e {
+        return "raise " + convert.toString(e)
+    }
+}
+
+fn asMap(xs: List, i: int) -> string {
+    try {
+        return "ok " + convert.typeOf(arrays.getMap(xs, i)) + " " + convert.toString(arrays.getMap(xs, i))
+    } catch e {
+        return "raise " + convert.toString(e)
+    }
+}
+
+fn asBool(xs: List, i: int) -> string {
+    try {
+        return "ok " + convert.typeOf(arrays.getBool(xs, i)) + " " + convert.toString(arrays.getBool(xs, i))
+    } catch e {
+        return "raise " + convert.toString(e)
+    }
+}
+
+fn main() -> void {
+    let xs = [1, 2.5, "text", [1, 2], { k: 1 }, true]
+
+    // A - the right element reads, and the type is the one the registry declares
+    io.println("A1 getInt   " + asInt(xs, 0))
+    io.println("A2 getFloat " + asFloat(xs, 1))
+    io.println("A3 getText  " + asText(xs, 2))
+    io.println("A4 getList  " + asList(xs, 3))
+    io.println("A5 getMap   " + asMap(xs, 4))
+    io.println("A6 getBool  " + asBool(xs, 5))
+
+    // B - getFloat takes an int element too, exactly below 2^53
+    io.println("B1 int->float " + asFloat(xs, 0))
+
+    // C - wrong element type raises, it never answers a wrong value
+    io.println("C1 int<-float " + asInt(xs, 1))
+    io.println("C2 text<-int  " + asText(xs, 0))
+    io.println("C3 list<-map  " + asList(xs, 4))
+    io.println("C4 map<-int   " + asMap(xs, 0))
+    io.println("C5 bool<-int  " + asBool(xs, 0))
+    io.println("C6 float<-text " + asFloat(xs, 2))
+
+    // D - index and argument checks
+    io.println("D1 past-end " + asInt(xs, 6))
+    io.println("D2 negative " + asInt(xs, -1))
+    io.println("D3 empty    " + asInt([], 0))
+
+    try {
+        io.println("D4 not-array " + convert.toString(arrays.getInt("abc", 0)))
+    } catch e {
+        io.println("D4 not-array raise " + convert.toString(e))
+    }
+
+    try {
+        io.println("D5 bad-index " + convert.toString(arrays.getInt(xs, "0")))
+    } catch e {
+        io.println("D5 bad-index raise " + convert.toString(e))
+    }
+
+    // E - a raise leaves nothing behind: the catch binding carries the message
+    //     and the caller's own locals are untouched. During this slice the raise
+    //     did write into the destination register, so the binding read back empty
+    //     ("e == \"\"" was true and the message printed as nothing).
+    let probe = "before"
+    try {
+        let bad = arrays.getInt(xs, 1)
+        io.println("E1 no-throw " + convert.toString(bad))
+    } catch e {
+        io.println("E1 caught=[" + convert.toString(e) + "] probe=" + probe)
+    }
+
+    // F - the six names are ordinary builtins: they cost no new opcode
+    io.println("F1 length  " + convert.toString(arrays.length(xs)))
+}

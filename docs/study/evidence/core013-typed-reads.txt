@@ -1,0 +1,179 @@
+CORE-013 second half - six reads whose answer type is not a guess
+==================================================================
+Repository  : F:\TLLOS-AI-study
+Branch      : fix/host-single-exit-channel
+Date        : 2027-01-02
+Evidence    : E1 for what is written here (every claim re-runnable with the
+              commands in section 8). CORE-013 as a ledger line stays E0: see
+              section 9 for why a half does not close a line.
+
+1. The hole this half closes
+----------------------------
+`arrays.get` answers `any`. The type checker records an unproven site at every
+call, and this repository's own compiler and host code hold 195 of them
+(docs/quality/typecheck-budget.txt, reason `builtin-return:arrays.get`). The
+budget gate added in the first half (commit 6424ccf) keeps the number from
+growing, but it cannot make it smaller, because TLL 1.1 has no generics
+(CORE-016): `arrays.get(xs, 0) + 1` cannot be proven from `xs`'s type.
+
+Reading the result as the wrong type was not even an error at run time. It was
+worse: the raw union value came back and the consumer read the wrong member. A
+float read as int answered the double's bit pattern through `as.integer`; a map
+read as int answered a pointer. Nothing raised, nothing printed a diagnostic.
+
+Six new builtins answer one fixed type each, so the call itself is provable:
+
+    idx  name              params        return
+    237  arrays.getInt     (array, int)  int
+    238  arrays.getFloat   (array, int)  float
+    239  arrays.getText    (array, int)  string
+    240  arrays.getList    (array, int)  array
+    241  arrays.getMap     (array, int)  map
+    242  arrays.getBool    (array, int)  bool
+
+A wrong element type, a bad index, or a non-array argument raises a catchable
+error instead of answering a value. Returning null was rejected on purpose: the
+declared return type would then be a lie, and the lie would travel - null read
+as int is 0, which is the original defect wearing a different coat.
+
+2. There is no getBytes, and that is a finding, not an omission
+---------------------------------------------------------------
+compiler/builtin_symbols.tll has no `bytes` type name: the bytes module's own
+entries (fromString / fromHex / slice / concat / fromFile) all answer "" there,
+i.e. unprovable. A `getBytes` could therefore only declare "", which would
+re-introduce the very unproven site it was supposed to remove. Six is the count
+the checker can actually prove today; the seventh waits for CORE-016.
+
+3. A builtin had no way to raise
+--------------------------------
+Before this half, `tll_call_builtin` could only return a value. That is the root
+of "read the wrong type and get silence". The raise channel added here is the
+same one "modulo by zero" already used, so the position, the TLL stack and the
+catchability all come for free:
+
+    host/c/tllvm.h   TLLVM.builtinRaised          new field
+    host/c/vm.c      tll_vm_throw()               sets builtinRaised, then
+                                                  goes through throw_exception
+    host/c/vm.c      do_call() guard              if builtinRaised, do not write
+                                                  resultReg
+
+The guard is the subtle part. A raise has already handed the message to the
+register the catch clause reads; an unconditional `frame->registers[resultReg] =
+result` afterwards can land on that same register and the caught value reads
+empty. Which call shapes collide depends on register allocation, not on the
+source - measured in section 6.
+
+4. What the program pins (tests/acceptance/28_typed_reads.tll)
+-------------------------------------------------------------
+    A1 getInt   ok int 1
+    A2 getFloat ok float 2.5
+    A3 getText  ok string text
+    A4 getList  ok array [1, 2]
+    A5 getMap   ok map {"k":1}
+    A6 getBool  ok bool true
+    B1 int->float ok float 1.0
+    C1 int<-float raise arrays.getInt expects int at index 1, got float
+    C2 text<-int  raise arrays.getText expects string at index 0, got int
+    C3 list<-map  raise arrays.getList expects array at index 4, got map
+    C4 map<-int   raise arrays.getMap expects map at index 0, got int
+    C5 bool<-int  raise arrays.getBool expects bool at index 0, got int
+    C6 float<-text raise arrays.getFloat expects float at index 2, got string
+    D1 past-end raise arrays.getInt index 6 out of range (length 6)
+    D2 negative raise arrays.getInt index -1 out of range (length 6)
+    D3 empty    raise arrays.getInt index 0 out of range (length 0)
+    D4 not-array raise arrays.getInt expects an array as argument 1, got string
+    D5 bad-index raise arrays.getInt expects an int index as argument 2, got string
+    E1 caught=[arrays.getInt expects int at index 1, got float] probe=before
+    F1 length  6
+
+B1 is the widening rule: getFloat takes an int element and answers it exactly
+below 2^53. E1 is the no-leftovers rule: the catch binding carries the message
+and the caller's own local still holds what it held.
+
+5. Mutation A - the type check is load-bearing
+----------------------------------------------
+Applied: host/c/builtin.c, `case 237: ok = (v.type == TLL_INT); break;` ->
+`case 237: ok = 1; break;` (i.e. back to "answer whatever is in the slot").
+Rebuilt with scripts\build.bat (exit 0), same .tllbc, re-run of program 28:
+
+    C1 int<-float ok float 2.5        <- red: a float answered where int is declared
+    E1 no-throw 2.5                   <- red: no raise, no diagnostic
+
+and `fc` against 28_typed_reads.expected.txt fails. Restored, rebuilt, identical
+again.
+
+6. Mutation B - the guard is load-bearing, but only for some shapes
+-------------------------------------------------------------------
+Applied: host/c/vm.c, the `if (vm->builtinRaised)` block inside do_call()
+deleted. Rebuilt (exit 0). The same bytecode, run under both hosts:
+
+    shape                                             guard   no guard
+    s1  let bad = arrays.getInt(xs,1)                 msg     e=[]        <-- red
+    s2  n = n + arrays.getInt(xs,1)                   msg     msg
+    s3  return "..." + arrays.getInt(xs,1)            msg     msg
+    s4  arrays.getInt(xs,1) as a statement            msg     msg
+    s5  let s = convert.toString(getInt(...))         msg     msg
+    s6  if arrays.getInt(xs,1) == 1                   msg     e=[]        <-- red
+    s7  let m = { a: arrays.getInt(xs,1) }            msg     msg
+    s8  let ys = [arrays.getInt(xs,1), 2]             msg     msg
+
+Two of eight shapes lose the message. That ratio is the reason the guard is
+unconditional rather than "only where it is needed", and the reason
+tests/acceptance/29_catch_register.tll pins all eight shapes: a test that pinned
+s3 alone would have called the guard-less build green.
+
+Honest note on 28 line E1: it sits in main(), where the register the call
+writes does not collide, so mutation B does NOT turn 28 red. 29 is the program
+that does.
+
+7. Registry and documentation were made to agree
+------------------------------------------------
+spec/BUILTINS.json      arrays 23 -> 29 entries; total_defined 202 -> 208;
+                        total_range tail 221-236 -> 221-242
+spec/LANGUAGE.md        arrays 23/49-71 -> 29/49-71, 237-242; total 208;
+                        208 defined / 186 implemented / 22 deferred;
+                        §7 baseline 5801 constants / 31446 instructions
+                        (re-measured after the bootstrap);
+                        acceptance 28 -> 29
+spec/BUILTINS.md        arrays header 49-71, 237-242; six signatures; the
+                        no-getBytes reason written next to the table
+compiler/codegen.tll    cg_getBuiltinIndex: six name -> index entries
+compiler/builtin_symbols.tll  six return type names; comment says why bytes is
+                        absent
+scripts/verify-builtin-signatures.ps1  six argument overrides, because the
+                        generic dummy `[]` would only ever exercise the raise
+                        path; the override supplies exactly the element each
+                        accessor documents, so the gate still checks the one
+                        thing it checks for all 208 - the value that comes back
+                        carries the declared type
+
+8. Gates, all run on this working tree
+--------------------------------------
+    scripts\verify-builtin-signatures.ps1      PASS  0/0/0, 142 called, 66
+                                                    excluded, 208 entries
+    scripts\verify-builtin-spec-conformance.ps1 PASS  spec 208, compiler 208,
+                                                    host 230 (82 uncovered)
+    scripts\verify-language-claims.ps1         PASS  every checkable claim
+    scripts\verify-type-budget.ps1             PASS  exactly 224, unchanged -
+                                                    the six accessors add no
+                                                    unproven site of their own
+    scripts\verify-typecheck-gate.ps1          PASS  7 assertions
+    scripts\verify-ledger.ps1                  PASS  50 rows (E1 38 / E0 12)
+    scripts\verify-gaps.ps1                    PASS  94/12, 3 after aliasing
+    scripts\verify-workflow-yaml.ps1           PASS  3 files, 0 violations
+    scripts\compile-tests.bat                  PASS  acceptance 29, 0 failures
+    scripts\run-tests.bat                      PASS  Failed: 0, scope 95/95
+
+9. What this half does NOT do
+-----------------------------
+- It does not retire one single `arrays.get` site. The 195 remain, the budget
+  stays at 224, and CORE-013 therefore stays E0. The next slice is the one that
+  earns the tick: migrate the call sites in compiler/*.tll to the typed reads and
+  lower docs/quality/typecheck-budget.txt in the same commit that lowers the
+  count (the gate reds on a decrease that is not accompanied by a new baseline).
+- It covers six of the nine value kinds. `bytes`, `function` and `builtin`
+  elements still have no provable read, because the checker has no type name for
+  them; that is CORE-016 territory.
+- The raise path is not covered for every builtin: only these six raise today.
+- Mutation detection for the do_call guard depends on register allocation
+  (section 6); the guard itself does not.

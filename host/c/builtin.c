@@ -184,6 +184,24 @@ static int tll_utf8_encode(long cp, char *buf) {
 
 /* === Builtin dispatch === */
 
+/* CORE-013: the same vocabulary convert.typeOf answers with, so an error message
+   and a typeOf() probe never disagree about what a value is called. */
+static const char *convertTypeName(int t) {
+    switch (t) {
+        case TLL_NULL: return "null";
+        case TLL_BOOL: return "bool";
+        case TLL_INT: return "int";
+        case TLL_FLOAT: return "float";
+        case TLL_STRING: return "string";
+        case TLL_ARRAY: return "array";
+        case TLL_MAP: return "map";
+        case TLL_BYTES: return "bytes";
+        case TLL_FUNCTION: return "function";
+        case TLL_BUILTIN: return "builtin";
+        default: return "unknown";
+    }
+}
+
 
 TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
     (void)vm;
@@ -758,6 +776,76 @@ TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount) {
                 return result;
             }
         }
+    }
+
+    /* arrays typed reads (237-242) - CORE-013
+     * ---------------------------------------
+     * `arrays.get` answers `any`, so the checker cannot prove anything about what
+     * comes out and records an unproven site at every read (195 of them in the
+     * compiler alone). These six answer one fixed type each, so the read is
+     * provable without generics - which TLL 1.1 does not have (CORE-016).
+     * Two things are not negotiable here:
+     *   1. a wrong element type raises a catchable error naming expected and
+     *      actual type, instead of handing back the raw union value. That is the
+     *      failure class behind math.floor returning a float into an index and
+     *      OP_MOD reading a float operand as as.integer: wrong answer, no error.
+     *   2. out of range raises too. Returning null would make the declared return
+     *      type a lie, and the lie would travel: null read as int is 0.
+     * There is no getBytes: the checker has no `bytes` type name
+     * (builtin_symbols.tll), so its return type would be "" = unprovable, i.e. it
+     * would reintroduce the very site this block exists to remove. */
+    if (idx >= 237 && idx <= 242) {
+        static const char *fnNames[6]  = {"arrays.getInt", "arrays.getFloat", "arrays.getText",
+                                          "arrays.getList", "arrays.getMap", "arrays.getBool"};
+        static const char *wantNames[6] = {"int", "float", "string", "array", "map", "bool"};
+        int k = idx - 237;
+        char message[256];
+        if (argCount < 1 || args[0].type != TLL_ARRAY) {
+            snprintf(message, sizeof message, "%s expects an array as argument 1, got %s",
+                     fnNames[k], argCount < 1 ? "nothing" : convertTypeName(args[0].type));
+            tll_vm_throw(vm, message);
+            return tll_null();
+        }
+        int i = 0;
+        if (argCount > 1) {
+            if (args[1].type == TLL_INT) i = (int)args[1].as.integer;
+            else if (args[1].type == TLL_FLOAT) i = (int)args[1].as.floating;
+            else {
+                snprintf(message, sizeof message, "%s expects an int index as argument 2, got %s",
+                         fnNames[k], convertTypeName(args[1].type));
+                tll_vm_throw(vm, message);
+                return tll_null();
+            }
+        }
+        TLLArray *a = args[0].as.array;
+        if (i < 0 || i >= a->length) {
+            snprintf(message, sizeof message, "%s index %d out of range (length %d)",
+                     fnNames[k], i, a->length);
+            tll_vm_throw(vm, message);
+            return tll_null();
+        }
+        TLLValue v = a->items[i];
+        int ok = 0;
+        switch (idx) {
+            case 237: ok = (v.type == TLL_INT); break;
+            case 238: ok = (v.type == TLL_INT || v.type == TLL_FLOAT); break;
+            case 239: ok = (v.type == TLL_STRING); break;
+            case 240: ok = (v.type == TLL_ARRAY); break;
+            case 241: ok = (v.type == TLL_MAP); break;
+            case 242: ok = (v.type == TLL_BOOL); break;
+        }
+        if (!ok) {
+            snprintf(message, sizeof message, "%s expects %s at index %d, got %s",
+                     fnNames[k], wantNames[k], i, convertTypeName(v.type));
+            tll_vm_throw(vm, message);
+            return tll_null();
+        }
+        if (idx == 238) {
+            double d = (v.type == TLL_INT) ? (double)v.as.integer : v.as.floating;
+            return tll_float(d);   /* widening an int is exact below 2^53 */
+        }
+        tll_value_incref(v);
+        return v;
     }
 
     /* convert (72-78) */

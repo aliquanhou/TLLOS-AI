@@ -131,6 +131,16 @@ export fn builtinReturnTypeName(mod: string, name: string) -> string {
         if name == "flat" { return "List" }
         if name == "fill" { return "List" }
         if name == "range" { return "List" }
+        // CORE-013: the six provable reads. Each answers one fixed type here, and
+        // that single line is what turns "unproven site" into "proven". bytes is
+        // deliberately absent: the checker has no bytes type name yet, so a
+        // getBytes would answer "" and reintroduce the very site it should close.
+        if name == "getInt" { return "int" }
+        if name == "getFloat" { return "float" }
+        if name == "getText" { return "str" }
+        if name == "getList" { return "List" }
+        if name == "getMap" { return "map" }
+        if name == "getBool" { return "bool" }
     }
     if mod == "convert" {
         if name == "toInt" { return "int" }

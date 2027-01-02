@@ -1117,6 +1117,21 @@ static void set_pending_exception(TLLFrame *frame, TLLValue error) {
     frame->exception_pending = 1;
 }
 
+/* CORE-013: the channel a builtin uses to raise. Same path as "modulo by zero",
+   so the debugger's position and TLL stack come for free and the program may
+   still catch it. Setting builtinRaised tells do_call() not to write the
+   return value into resultReg afterwards. */
+static void throw_exception(TLLVM *vm, TLLFrame *frame, TLLValue error);
+
+int tll_vm_throw(TLLVM *vm, const char *message) {
+    if (!vm || vm->callStackSize <= 0) return 0;
+    TLLFrame *frame = vm->callStack[vm->callStackSize - 1];
+    if (!frame) return 0;
+    vm->builtinRaised = 1;
+    throw_exception(vm, frame, tll_string(message ? message : "error"));
+    return 1;
+}
+
 static void throw_exception(TLLVM *vm, TLLFrame *frame, TLLValue error) {
     capture_structured_error_stack(vm, frame, error);
     tll_debug_record_throw(vm); /* 出栈之前先留一份，未捕获时才有栈可打 */
@@ -1237,6 +1252,15 @@ static void do_call(TLLVM *vm, TLLFrame *frame, int resultReg, int fnIdx, int ar
                 return;
             }
             TLLValue result = tll_call_builtin(vm, builtinIdx, args, argCount);
+            /* CORE-013: a builtin that raised (tll_vm_throw) already handed the
+               error to registers[0] and jumped to the catch pc; writing resultReg
+               afterwards can land on the register the catch binding is about to
+               read, and the caught value then looks like null. */
+            if (vm->builtinRaised) {
+                vm->builtinRaised = 0;
+                tll_value_free(result);
+                return;
+            }
             frame->registers[resultReg] = result;
             return;
         }

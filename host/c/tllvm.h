@@ -124,6 +124,11 @@ typedef struct {
     TLLValue *globals;
     int globalCount;
     int invokeTargetStackSize; /* -1 = run until empty, N = stop when callStackSize <= N */
+    /* CORE-013: set by tll_vm_throw() when a builtin raised. do_call() consumes
+     * it and skips writing the builtin's return value into resultReg - writing it
+     * would clobber the register the catch binding reads (same hazard the
+     * deferred-builtin path documents). */
+    int builtinRaised;
     /* === Coroutine Scheduler (per-VM, P0-15.15) === */
     TLLCoroutine **coroutines;
     int coroutineCount;
@@ -239,6 +244,17 @@ TLLVM *tll_vm_create_isolated(TLLProgram *prog);
 void tll_vm_run(TLLVM *vm);
 void tll_vm_free(TLLVM *vm);
 TLLValue tll_vm_invoke(TLLVM *vm, TLLValue fnValue, TLLValue *args, int argCount);
+
+/* CORE-013: a builtin had no way to raise a catchable error. It could only
+ * return a value - which is why every "wrong shape" in a builtin (a float read
+ * as an integer, a null where a list was promised) escaped as a wrong answer
+ * instead of an error. tll_vm_throw() raises on the same channel as
+ * "modulo by zero": do_call() then skips writing the builtin's return value,
+ * because writing it would land in the register the catch binding is about to
+ * read.
+ * Returns 1 if the throw was delivered, 0 if there was no frame to throw from
+ * (single-value helpers such as tll_vm_invoke-from-outside may call it). */
+int tll_vm_throw(TLLVM *vm, const char *message);
 
 /* Builtin */
 TLLValue tll_call_builtin(TLLVM *vm, int idx, TLLValue *args, int argCount);

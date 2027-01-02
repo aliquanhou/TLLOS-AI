@@ -2504,6 +2504,17 @@ fn cg_getBuiltinIndex(modName: string, fnName: string) -> int {
         if fnName == "flat" { return 69 }
         if fnName == "fill" { return 70 }
         if fnName == "range" { return 71 }
+        // CORE-013: six typed reads. `get` answers `any`, so the checker records
+        // an unproven site at every call (195 in this repository alone). These
+        // answer one fixed type each, which is provable without generics - and
+        // TLL 1.1 has none (CORE-016). A wrong element type or a bad index raises
+        // a catchable error instead of returning the raw union value.
+        if fnName == "getInt" { return 237 }
+        if fnName == "getFloat" { return 238 }
+        if fnName == "getText" { return 239 }
+        if fnName == "getList" { return 240 }
+        if fnName == "getMap" { return 241 }
+        if fnName == "getBool" { return 242 }
     }
     if modName == "map" {
         // Key enumeration. Until this existed the call had no implementation, so

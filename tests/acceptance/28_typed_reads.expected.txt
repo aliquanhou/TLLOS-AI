@@ -1,0 +1,20 @@
+A1 getInt   ok int 1
+A2 getFloat ok float 2.5
+A3 getText  ok string text
+A4 getList  ok array [1, 2]
+A5 getMap   ok map {"k":1}
+A6 getBool  ok bool true
+B1 int->float ok float 1.0
+C1 int<-float raise arrays.getInt expects int at index 1, got float
+C2 text<-int  raise arrays.getText expects string at index 0, got int
+C3 list<-map  raise arrays.getList expects array at index 4, got map
+C4 map<-int   raise arrays.getMap expects map at index 0, got int
+C5 bool<-int  raise arrays.getBool expects bool at index 0, got int
+C6 float<-text raise arrays.getFloat expects float at index 2, got string
+D1 past-end raise arrays.getInt index 6 out of range (length 6)
+D2 negative raise arrays.getInt index -1 out of range (length 6)
+D3 empty    raise arrays.getInt index 0 out of range (length 0)
+D4 not-array raise arrays.getInt expects an array as argument 1, got string
+D5 bad-index raise arrays.getInt expects an int index as argument 2, got string
+E1 caught=[arrays.getInt expects int at index 1, got float] probe=before
+F1 length  6

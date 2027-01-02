@@ -1,0 +1,84 @@
+// CORE-013 (second half): a raise must not land on the catch binding's register
+//
+// A builtin had no way to raise. It got one (tll_vm_throw, same channel as
+// "modulo by zero"), and do_call() must then NOT write the return value into the
+// call's destination register: the raise has already handed the message to the
+// register the catch clause reads, so an unconditional write can collide with
+// it. Which call shapes collide depends on register allocation, not on the
+// source - s1 and s6 collide, s2/s3/s5/s7/s8 do not - which is why the guard is
+// written unconditionally and why this program pins all eight shapes.
+//
+// Measured, not argued: with the guard removed, s1 and s6 print "e=[]" - the
+// message is lost and the caught value reads empty. Every other line stays
+// identical, so a test that pinned one shape would have called that build green.
+// The two runs are recorded in docs/study/evidence/core013-typed-reads.txt
+// (mutation B).
+
+fn s1(xs: List) -> string {
+    try {
+        let bad = arrays.getInt(xs, 1)
+        return "s1 no-throw " + convert.toString(bad)
+    } catch e { return "s1 e=[" + convert.toString(e) + "]" }
+}
+
+fn s2(xs: List) -> string {
+    try {
+        let n = 0
+        n = n + arrays.getInt(xs, 1)
+        return "s2 no-throw " + convert.toString(n)
+    } catch e { return "s2 e=[" + convert.toString(e) + "]" }
+}
+
+fn s3(xs: List) -> string {
+    try {
+        return "s3 no-throw " + arrays.getInt(xs, 1)
+    } catch e { return "s3 e=[" + convert.toString(e) + "]" }
+}
+
+fn s4(xs: List) -> string {
+    try {
+        io.println("s4 no-throw")
+        arrays.getInt(xs, 1)
+    } catch e { return "s4 e=[" + convert.toString(e) + "]" }
+    return "s4 fell-through"
+}
+
+fn s5(xs: List) -> string {
+    try {
+        let s = convert.toString(arrays.getInt(xs, 1))
+        return "s5 no-throw " + s
+    } catch e { return "s5 e=[" + convert.toString(e) + "]" }
+}
+
+fn s6(xs: List) -> string {
+    try {
+        if arrays.getInt(xs, 1) == 1 { return "s6 no-throw" }
+        return "s6 no-match"
+    } catch e { return "s6 e=[" + convert.toString(e) + "]" }
+}
+
+fn s7(xs: List) -> string {
+    try {
+        let m = { a: arrays.getInt(xs, 1) }
+        return "s7 no-throw"
+    } catch e { return "s7 e=[" + convert.toString(e) + "]" }
+}
+
+fn s8(xs: List) -> string {
+    try {
+        let ys = [arrays.getInt(xs, 1), 2]
+        return "s8 no-throw " + convert.toString(ys)
+    } catch e { return "s8 e=[" + convert.toString(e) + "]" }
+}
+
+fn main() -> void {
+    let xs = [1, 2.5, "text"]
+    io.println(s1(xs))
+    io.println(s2(xs))
+    io.println(s3(xs))
+    io.println(s4(xs))
+    io.println(s5(xs))
+    io.println(s6(xs))
+    io.println(s7(xs))
+    io.println(s8(xs))
+}

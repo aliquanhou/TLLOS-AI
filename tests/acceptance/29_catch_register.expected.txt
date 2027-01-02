@@ -1,0 +1,9 @@
+s1 e=[arrays.getInt expects int at index 1, got float]
+s2 e=[arrays.getInt expects int at index 1, got float]
+s3 e=[arrays.getInt expects int at index 1, got float]
+s4 no-throw
+s4 e=[arrays.getInt expects int at index 1, got float]
+s5 e=[arrays.getInt expects int at index 1, got float]
+s6 e=[arrays.getInt expects int at index 1, got float]
+s7 e=[arrays.getInt expects int at index 1, got float]
+s8 e=[arrays.getInt expects int at index 1, got float]
