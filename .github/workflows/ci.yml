@@ -176,6 +176,18 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-semantics-freeze.ps1
 
+      # CORE-014 first slice. Concurrency was the last thing that ran but was in no
+      # specification: coroutine.spawn/yield/sleep/wait* were compiled to opcodes,
+      # used by integration suites, and documented nowhere; vm-per-worker's
+      # one-global-per-worker was a host detail. docs/language/memory-model.md now
+      # states 15 rules, and this step makes each one either measured by
+      # tests/acceptance/31_memory_model.tll (markers must match the rule table both
+      # ways, and the program is re-run byte for byte here) or anchored to the line of
+      # C that makes it true. It also cross-checks the coroutine surface four ways.
+      - name: Memory model (coroutines, happens-before, cross-worker)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-memory-model.ps1
+
       # CORE-013 first half. The checker never guesses: what it cannot prove it
       # records and keeps compiling. Until now nothing stopped that set from
       # growing (219 -> 222 -> 224), because the allowlist exempts whole files.

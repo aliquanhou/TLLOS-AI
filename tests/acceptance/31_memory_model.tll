@@ -1,0 +1,157 @@
+// CORE-014 (first slice): the concurrency and memory model, measured
+//
+// Every block below is an assertion with a rule id from docs/language/memory-model.md.
+// scripts/verify-memory-model.ps1 requires this file's `// MM-n` markers to equal the
+// rule table's "measured" set exactly, and re-runs this program byte for byte.
+//
+// The program is deliberately deterministic: no wall-clock assertion, no racing.
+// What it pins is the scheduler's contract - when a coroutine runs, what it sees,
+// and what it can never observe.
+//
+// Written after measuring: the first draft of this program asserted "two waiters on
+// one channel means one wakes" and it printed wake=2 instead. The rule was wrong,
+// not the engine: a channel here is a broadcast on an object identity. That draft
+// also proved MM-10 needs its own channel object - waking a shared one wakes the
+// "never woken" coroutine too.
+
+let mm_g = 0                  // shared global: one VM, one heap, many coroutines
+let mm_wakes = 0
+let mm_neverReturned = 0
+let mm_manyRan = 0
+let mm_slept = 0
+let mm_ch = json.parseMap("{}")    // channel A: broadcast to whoever waits on it
+let mm_chQuiet = json.parseMap("{}")  // channel B: nobody will ever wake this one
+
+// MM-5: three increments with no yield in between are not interleaved with anybody,
+// so nothing is lost. There is no lock here and none is needed - the guarantee comes
+// from "only one coroutine runs at a time", not from atomicity of the operation.
+fn mm_counter() -> void {
+    let i = 0
+    while i < 3 {
+        mm_g = mm_g + 1
+        i = i + 1
+    }
+    io.println("counter-done g=" + convert.toString(mm_g))
+}
+
+// MM-2: a coroutine that never yields owns the VM until it halts. 20000 iterations
+// with no yield: the other coroutine cannot preempt it, only follow it.
+fn mm_greedy() -> void {
+    let i = 0
+    while i < 20000 {
+        i = i + 1
+    }
+    io.println("greedy-end g=" + convert.toString(mm_g))
+}
+
+// MM-2 / MM-3: round-robin. Two tracers with the same round count interleave one
+// print each, in spawn order, and the main coroutine sees exactly one round of both.
+fn mm_tracer(name: string, rounds: int) -> void {
+    let i = 0
+    while i < rounds {
+        io.println(name + "-" + convert.toString(i))
+        i = i + 1
+        coroutine.yield()
+    }
+}
+
+// MM-10: nobody will ever wake this one (it waits on its own object). It must never
+// resume, and its flag must stay 0 at the end of the program - "the program
+// finished" is not "the coroutine finished".
+fn mm_neverWoken() -> void {
+    coroutine.waitChannel(mm_chQuiet)
+    mm_neverReturned = 1
+    io.println("never-woken returned (this line must not appear)")
+}
+
+// MM-9: woken by an explicit wakeChannel on the same map object. Two of these wait
+// on the SAME object, so one wake must wake both - a broadcast, not a queue.
+fn mm_woken(tag: string) -> void {
+    coroutine.waitChannel(mm_ch)
+    mm_wakes = mm_wakes + 1
+    io.println(tag + " wakes=" + convert.toString(mm_wakes))
+}
+
+// MM-8: coroutine.sleep is wall clock and yields; the sleepers must start before the
+// main coroutine gets control back, and both must be asleep at the same time (main
+// sleeps 200 ms while they sleep 20 ms, so they finish first, in spawn order).
+fn mm_sleeper(name: string) -> void {
+    io.println(name + "-sleep-start")
+    coroutine.sleep(20)
+    mm_slept = mm_slept + 1
+    io.println(name + "-sleep-end slept=" + convert.toString(mm_slept))
+}
+
+// MM-15: more than 16 arguments to spawn. The VM clamps the count to 16 and pops the
+// LAST 16 pushed values of the reversed stack, so the argument that disappears is the
+// FIRST one, and the last declared parameter arrives as null. No error, no warning.
+// (Measured, not guessed: the first draft of this rule said "the extra arguments are
+// dropped", which would have put the loss at the wrong end.)
+fn mm_many(a1: int, a2: int, a3: int, a4: int, a5: int, a6: int, a7: int, a8: int,
+           a9: int, a10: int, a11: int, a12: int, a13: int, a14: int, a15: int, a16: int,
+           a17: int) -> void {
+    io.println("many a1=" + convert.toString(a1) + " a16=" + convert.toString(a16) +
+               " a17=" + convert.typeOf(a17))
+    mm_manyRan = mm_manyRan + 1
+}
+
+fn main() -> void {
+    let idCounter = coroutine.spawn(mm_counter)
+    let idGreedy = coroutine.spawn(mm_greedy)
+
+    // MM-6: spawn answers an int sequence number; main itself is 0.
+    io.println("spawn ids=" + convert.toString(idCounter) + "," + convert.toString(idGreedy) +
+               " type=" + convert.typeOf(idCounter))
+
+    // MM-2: spawning does not run the coroutine. Nothing has touched the global yet.
+    io.println("g-before-first-yield=" + convert.toString(mm_g))
+
+    coroutine.yield()
+
+    // MM-4: both spawned coroutines ran, and their writes to the shared global are
+    // visible here with no synchronisation of any kind.
+    io.println("g-after-first-yield=" + convert.toString(mm_g))
+
+    // MM-2/MM-3: one yield lets both tracers print exactly one round, in order.
+    coroutine.spawn(mm_tracer, "A", 3)
+    coroutine.spawn(mm_tracer, "B", 3)
+    coroutine.yield()
+    io.println("after-tracer-round-0")
+
+    // MM-9: waking a channel nobody waits on wakes nobody.
+    io.println("wake-empty=" + convert.toString(coroutine.wakeChannel(mm_ch)))
+
+    let idW1 = coroutine.spawn(mm_woken, "W1")
+    let idW2 = coroutine.spawn(mm_woken, "W2")
+    let idNever = coroutine.spawn(mm_neverWoken)
+    io.println("spawn woken/never=" + convert.toString(idW1) + "," + convert.toString(idW2) +
+               "," + convert.toString(idNever))
+    coroutine.yield()
+
+    // MM-10: the never-woken coroutine did not resume, so its flag is still 0.
+    io.println("never-returned-before-wake=" + convert.toString(mm_neverReturned))
+
+    // MM-9: one wake reaches every waiter that shares this object identity.
+    io.println("wake-broadcast=" + convert.toString(coroutine.wakeChannel(mm_ch)))
+    coroutine.yield()
+    io.println("wakes-after-yield=" + convert.toString(mm_wakes))
+
+    coroutine.spawn(mm_sleeper, "S1")
+    coroutine.spawn(mm_sleeper, "S2")
+    coroutine.yield()
+
+    // MM-8: main sleeps longer than both sleepers, so they must be done when it wakes
+    // - and they must have run concurrently, not one after the other.
+    coroutine.sleep(200)
+    io.println("after-long-sleep slept=" + convert.toString(mm_slept))
+
+    // MM-15: seventeen arguments - the first is lost, the last parameter is null.
+    coroutine.spawn(mm_many, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17)
+    coroutine.yield()
+    io.println("many-ran=" + convert.toString(mm_manyRan))
+
+    // MM-10: end of program. The never-woken coroutine is still pending and will be
+    // destroyed without running again; its flag is 0 forever.
+    io.println("final g=" + convert.toString(mm_g) + " wakes=" + convert.toString(mm_wakes) +
+               " never-returned=" + convert.toString(mm_neverReturned))
+}

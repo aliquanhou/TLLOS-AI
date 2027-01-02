@@ -3,6 +3,10 @@
 **Version**: 1.1
 **Status**: FROZEN
 
+> Concurrency is specified separately: `../docs/language/memory-model.md`
+> (MEMORY-MODEL-1 v0). This document defines value representation only — a value has
+> no identity across VMs, and nothing here implies thread safety.
+
 ---
 
 ## 1. Value Types

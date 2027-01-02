@@ -186,6 +186,19 @@ export fn builtinReturnTypeName(mod: string, name: string) -> string {
         if name == "sleep" { return "void" }
     }
     if mod == "coroutine" {
+        // CORE-014 first slice: the coroutine surface is compiled to opcodes, not to
+        // builtin indices, so the checker used to answer "unknown" for every one of
+        // these calls and each call site was recorded as unproven. Their return types
+        // are fixed by the VM (vm.c OP_SPAWN / OP_WAIT_READ / OP_WAIT_WRITE and
+        // coroutine_wake_channel), so they belong here with the rest.
+        if name == "spawn" { return "int" }
+        if name == "yield" { return "void" }
+        if name == "sleep" { return "void" }
+        if name == "waitRead" { return "int" }
+        if name == "waitReadWithTimeout" { return "int" }
+        if name == "waitWrite" { return "int" }
+        if name == "waitWriteWithTimeout" { return "int" }
+        if name == "waitChannel" { return "void" }
         if name == "wakeChannel" { return "int" }
     }
     if mod == "crypto" {

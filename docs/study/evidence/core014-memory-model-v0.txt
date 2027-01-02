@@ -1,0 +1,96 @@
+CORE-014 first slice - MEMORY-MODEL-1 v0
+========================================
+2027-01-02
+
+WHY THIS SLICE
+--------------
+Concurrency was the last thing in this repository that ran but was in no
+specification. `spec/LANGUAGE.md` said one line about it ("Async/Await NOT IN v1.1");
+`docs/spec/HTTP-SERVICE-SPEC.md` section 6 specified the SERVICE layer (worker pool,
+vm-per-worker, locks, reference counting). Meanwhile the language surface
+`coroutine.spawn / yield / sleep / waitRead / waitWrite / waitChannel` was compiled to
+opcodes, used by integration suites, and documented nowhere. That is CORE-012's third
+state: it runs, but the spec does not say it.
+
+docs/language/memory-model.md now carries 15 rules (MM-1 .. MM-15). Every rule must be
+either measured or anchored; nothing is allowed to be prose.
+
+WHAT WAS MEASURED FIRST, AND WHAT IT BROKE
+------------------------------------------
+Probe 1 (spawn/yield/wake), probe 2 (shared globals, non-preemption, sleep order),
+probe 3 (17 arguments). Three findings changed the document, not the engine:
+
+1. A channel here is a BROADCAST, not a queue.
+   First draft of the rule said "one waiter, one wake". The acceptance program printed
+   `wakeChannel` = 2 because two coroutines waited on the SAME map object and both were
+   woken. Corrected to MM-9 (broadcast on object identity, returns the number woken).
+   The same draft nearly hid it: it had the "never woken" coroutine wait on that same
+   channel, so the broadcast woke it too and `never-returned` flipped to 1. Fixed by
+   giving MM-10 its own object (mm_chQuiet).
+
+2. spawn with more than 16 arguments loses the FIRST one.
+   First draft: "the extra arguments are dropped". Measured with a 17-parameter
+   function: `a1=2, a16=17, a17=null`. The VM clamps the count to 16 and pops the last
+   16 pushed values of the reversed stack, so the argument that disappears is the first
+   one and the last parameter is null - not the tail. MM-15 now says exactly that, and
+   the case is pinned in the acceptance program instead of the prose.
+
+3. No preemption, no deadlock detection.
+   20000 iterations with no yield run to completion before anybody else: a coroutine
+   owns the VM until it yields (MM-2). And when nothing is runnable but channel waiters,
+   the scheduler restores the YIELDER (vm.c "Nothing to wait on (only channel-waiters)
+   -> restore self"), so `waitChannel` may never return while the yielder keeps going
+   (MM-10). A coroutine still pending when the program ends is destroyed, never resumed.
+
+THE ARTIFACTS
+-------------
+docs/language/memory-model.md     15 rules; types 测 (measured) / 码 (anchored) / 服
+                                  (service-level); 4 of them are both.
+tests/acceptance/31_memory_model.tll  27 lines of expected output, byte-compared.
+                                  Each measured rule carries a `// MM-n` marker.
+scripts/verify-memory-model.ps1   5 sections:
+                                    1 rule table MM-1..MM-15 contiguous, types legal
+                                    2 markers and the "measured" set equal BOTH ways
+                                    3 compile + run + byte-compare against .expected.txt
+                                    4 every code/service rule's anchor regex still hits
+                                    5 the 9 coroutine surface forms agree across the doc,
+                                      codegen.tll, OPCODES.json and builtin_symbols.tll
+
+SENSITIVITY (all four had to go red)
+------------------------------------
+  -InjectMissingMarker   LOUD: "[inject] dropped MM-2 ..." -> FAILED, orphan marker MM-2, exit 1
+  -InjectBrokenAnchor    MM-12 pointed at "HS_FORK_MAX_DEPTH 99_DOES_NOT_EXIST" -> exit 1
+  -InjectUndeclaredForm  surface table missing waitWriteWithTimeout -> exit 1
+  real mutation          changed one output word in the .tll ->
+                         "stdout is not byte-equal to 31_memory_model.expected.txt", exit 1;
+                         restored -> PASS. (The gate reads the program's stdout, so a stale
+                         expected file cannot pass by being stale.)
+
+ALSO CLOSED IN PASSING
+----------------------
+`coroutine.*` was `unknown` to the type checker, so every call site was recorded as an
+unproven site (5 of them in the new program alone) - the same third state as CORE-012.
+compiler/builtin_symbols.tll now declares all nine surface forms (spawn->int,
+yield/sleep/waitChannel->void, waitRead*/waitWrite*->int, wakeChannel->int), and the
+acceptance program compiles with **0 sites** (5 -> 0). Self-compilation stayed at 0.
+
+NUMBERS
+-------
+bootstrap stage 2   statements=457, errors=0, tllc.tllbc 1,183,576 bytes
+tllc info           Functions 219 / Constants 5833 / Instructions 31538 / Globals 448
+                    (spec/LANGUAGE.md section 7 updated to these measurements)
+compile-tests       31 files, 0 failures (30 -> 31)
+run-tests           63 passed, 0 failed (62 -> 63); scope assertions 95/95
+local gates         13/13 green, including the new memory-model gate
+ci.yml              new step 18 "Memory model (coroutines, happens-before, cross-worker)"
+
+WHAT IS STILL NOT TRUE (and is written into the rule's known_limit)
+-------------------------------------------------------------------
+- The 7 anchored rules prove the sentence points at that line of C, not that the
+  behaviour is exercised. Only MM-13/14 have service-level integration evidence.
+- The LANGUAGE-LEVEL two-mode race gate does not exist yet: "the same program under
+  serialized and vm-per-worker, both results explained by the model" is the next slice,
+  and it is what would promote MM-13/14 from 服 to 测.
+- Coroutine lifecycle recycling (do dead coroutines accumulate frames?) has no test.
+- time.sleep (MM-11) has no stable wall-clock assertion; anchor only.
+- The spec still lives in docs/language/, not in spec/ - not in the conformance floor.

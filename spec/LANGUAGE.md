@@ -257,8 +257,8 @@ promise — it is a measurement, and every row is re-measured by
 | Metric | Value |
 |--------|-------|
 | Functions | 219 |
-| Constants | 5817 |
-| Instructions | 31490 |
+| Constants | 5833 |
+| Instructions | 31538 |
 | Globals | 448 |
 | A==B==C | 9 dimensions, 0 diffs (checked by `scripts/verify-build-parity.ps1`) |
 
@@ -279,6 +279,7 @@ This is the master index. Detailed specifications:
 | `PACKAGE.md` | Package manifest and dependency resolution |
 | `HOST_ABI.md` | Host interface specification (io/fs/http/etc.) |
 | `BUILTINS.md` | 210 builtin slots across 24 modules |
+| `../docs/language/memory-model.md` | Concurrency and memory model (MEMORY-MODEL-1 v0): coroutine scheduling, happens-before, cross-worker data |
 
 ---
 
@@ -290,7 +291,7 @@ A VM implementation is **TLL v1.1 Conformant** if it passes:
    still change operand layout, so they are not part of the conformance floor.
 2. The behaviour of all 188 implemented builtins — 210 registered slots minus the 22
    deferred agent/workflow slots, which must throw a catchable error instead.
-3. All 30 acceptance programs under `tests/acceptance/*.tll`.
+3. All 31 acceptance programs under `tests/acceptance/*.tll`.
 4. Closure tests (A-H, 8 categories)
 5. Exception tests (6 categories)
 6. Module system tests
