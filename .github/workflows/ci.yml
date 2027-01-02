@@ -30,6 +30,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # The workflows are code too. On 2027-01-02 an unquoted ": " inside a step
+      # name made ci.yml invalid YAML: GitHub refused the run before a single step
+      # started, reported it under the file path instead of the workflow name, and
+      # workflow_dispatch answered 422. A gate inside this file cannot catch that,
+      # so the lint is also runnable locally before the push.
+      - name: Workflow lint (valid YAML, every step does something)
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/verify-workflow-yaml.ps1
+
       - name: Install mingw gcc
         shell: pwsh
         run: |
@@ -163,7 +172,7 @@ jobs:
       # came from the C library ("-nan(ind)" on msvcrt), and x/0 had three different
       # answers. The gate also fails if a frozen rule loses its case - deleting the
       # case to go green is the failure mode it exists to prevent.
-      - name: Semantics freeze (24 rules: numbers, text, bytes, map keys)
+      - name: Semantics freeze (numbers, text, bytes, map keys - 24 rules)
         shell: pwsh
         run: pwsh -NoProfile -File scripts/verify-semantics-freeze.ps1
 
