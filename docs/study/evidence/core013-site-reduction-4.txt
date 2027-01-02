@@ -117,3 +117,11 @@ scripts/verify-builtin-signatures.ps1: argOverride {"{}"} / {"[]"} for the two t
 
 STATUS: CORE-013 stays E0. 9 sites remain (arrays.pop 3, arrays.get 5 in the linker's error
 reporting, op-add 1), and the ledger rule is 0 sites before E1.
+
+CI ATTESTATION
+--------------
+commit 1e3fed6 (this slice) pushed to fix/host-single-exit-channel.
+workflow_dispatch on workflow id 472915007 -> run 53293089363, head 1e3fed6.
+Result: conclusion=success, 34/34 steps success, 0 failed.
+Recorded here rather than only in the local ledger so the claim "it passed CI" can be
+rechecked from the repository: the run is on the branch history, not in anyone's notes.
