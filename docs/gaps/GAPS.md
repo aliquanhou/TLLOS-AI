@@ -1,7 +1,7 @@
 # 缺口登记表（GAPS）
 
 > 生成物，勿手改。由 `scripts/build-gaps.ps1` 从各子台账汇总；`scripts/verify-gaps.ps1` 校验一致性。
-> 源提交 `a6017b6`。
+> 源提交 `d1bfa04`。
 
 ## 总览
 

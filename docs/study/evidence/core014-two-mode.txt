@@ -137,3 +137,20 @@ RESIDUAL
      are the only semantics available.
   4. Worker-side /bump asserts only "not one shared sequence". Which worker takes a
      connection is a dispatcher detail, not a contract, and is deliberately not asserted.
+
+CI ATTESTATION
+--------------
+  commit      d1bfa04 (the code commit is 0826f90; d1bfa04 is its ledger-hygiene follow-up)
+  workflow    .github/workflows/ci.yml, workflow id 472915007, workflow_dispatch on fix/host-single-exit-channel
+  run         53314792400  -  success  -  35 steps, 35 success, 0 skipped
+  earlier run 53313422824 (0826f90) failed at step 25, "Web production ledger consistency":
+              the new WEB-036 row had no row in the md mirror and named CORE-014 as a
+              dependency, but that column only resolves ids of the web ledger. The same
+              gate is what exposed the mangled csv: an earlier attempt had round-tripped
+              the whole file through Import-Csv, and nine rows whose evidence text carries
+              \-escaped quotes came back rewritten. That file was reverted from HEAD and the
+              new row appended verbatim, so its diff is one added line.
+  local       14 ledger/gate scripts green (verify-web-production-ledger added to the set);
+              compile-tests 31 files 0 failed; run-tests 63/63 + scope 95/95;
+              run-integration.ps1 21/21 suites, this one reporting
+              "memory-model two-mode: 40 assertions passed".
