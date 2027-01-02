@@ -80,7 +80,7 @@ fn tc_pushScope() -> void {
 fn tc_popScope() -> void {
     // Remove all symbols/types at current scope level
     while arrays.length(tc_symbols) > 0 {
-        let last = arrays.get(tc_symbols, arrays.length(tc_symbols) - 1)
+        let last = arrays.getMap(tc_symbols, arrays.length(tc_symbols) - 1)
         if last["scope"] == tc_scopeLevel {
             arrays.pop(tc_symbols)
         } else {
@@ -88,7 +88,7 @@ fn tc_popScope() -> void {
         }
     }
     while arrays.length(tc_types) > 0 {
-        let last = arrays.get(tc_types, arrays.length(tc_types) - 1)
+        let last = arrays.getMap(tc_types, arrays.length(tc_types) - 1)
         if last["scope"] == tc_scopeLevel {
             arrays.pop(tc_types)
         } else {
@@ -107,7 +107,7 @@ fn tc_lookup(name: string) -> map {
     // Search from most recent to oldest (innermost scope first)
     let i = arrays.length(tc_symbols) - 1
     while i >= 0 {
-        let sym = arrays.get(tc_symbols, i)
+        let sym = arrays.getMap(tc_symbols, i)
         if sym["name"] == name {
             return sym
         }
@@ -124,7 +124,7 @@ fn tc_defineType(name: string, t: map) -> void {
 fn tc_lookupType(name: string) -> map {
     let i = arrays.length(tc_types) - 1
     while i >= 0 {
-        let entry = arrays.get(tc_types, i)
+        let entry = arrays.getMap(tc_types, i)
         if entry["name"] == name {
             return entry["type"]
         }
@@ -167,7 +167,7 @@ fn tc_registerBuiltins() -> void {
     let modules = builtinModules()
     let i = 0
     while i < arrays.length(modules) {
-        let modName = arrays.get(modules, i)
+        let modName = arrays.getText(modules, i)
         let sym = { name: modName, type: typeAuto(), mutable: false, kind: "module" }
         tc_define(modName, sym)
         i = i + 1
@@ -191,7 +191,7 @@ export fn check(program: map) -> list {
     let stmts = program["statements"]
     let i = 0
     while i < arrays.length(stmts) {
-        let stmt = arrays.get(stmts, i)
+        let stmt = arrays.getMap(stmts, i)
         if stmt["kind"] == "Fn" {
             let fnType = makeType("fn", "function")
             // Resolve return type from declaration
@@ -205,7 +205,7 @@ export fn check(program: map) -> list {
             let params = stmt["params"]
             let pi = 0
             while pi < arrays.length(params) {
-                let param = arrays.get(params, pi)
+                let param = arrays.getMap(params, pi)
                 if param["type"] != null {
                     arrays.push(paramTypes, tc_resolveType(param["type"]))
                 } else {
@@ -223,7 +223,7 @@ export fn check(program: map) -> list {
     // Check all statements
     i = 0
     while i < arrays.length(stmts) {
-        let stmt = arrays.get(stmts, i)
+        let stmt = arrays.getMap(stmts, i)
         // Statements carry the normalized source file the linker attached; nested
         // functions inherit it, so a site inside a function body is attributed to
         // the file that function was defined in.
@@ -356,7 +356,7 @@ fn tc_checkFn(stmt: map) -> void {
     let params = stmt["params"]
     let i = 0
     while i < arrays.length(params) {
-        let param = arrays.get(params, i)
+        let param = arrays.getMap(params, i)
         let paramType = typeAuto()
         if param["type"] != null {
             paramType = tc_resolveType(param["type"])
@@ -426,7 +426,7 @@ fn tc_checkBlock(stmt: map) -> void {
     let stmts = stmt["statements"]
     let i = 0
     while i < arrays.length(stmts) {
-        tc_checkStatement(arrays.get(stmts, i))
+        tc_checkStatement(arrays.getMap(stmts, i))
         i = i + 1
     }
     tc_popScope()
@@ -541,7 +541,7 @@ fn tc_checkExpression(expr: map) -> map {
                     let args0 = expr["args"]
                     let ai0 = 0
                     while ai0 < arrays.length(args0) {
-                        tc_checkExpression(arrays.get(args0, ai0))
+                        tc_checkExpression(arrays.getMap(args0, ai0))
                         ai0 = ai0 + 1
                     }
                     let rtName = builtinReturnTypeName(obj["name"], tc_propName(callee))
@@ -559,7 +559,7 @@ fn tc_checkExpression(expr: map) -> map {
         let argTypes = []
         let i = 0
         while i < arrays.length(args) {
-            arrays.push(argTypes, tc_checkExpression(arrays.get(args, i)))
+            arrays.push(argTypes, tc_checkExpression(arrays.getMap(args, i)))
             i = i + 1
         }
         // Check argument types against function parameter types
@@ -572,8 +572,8 @@ fn tc_checkExpression(expr: map) -> map {
             }
             let ai = 0
             while ai < actualCount && ai < expectedCount {
-                let expected = arrays.get(paramTypes, ai)
-                let actual = arrays.get(argTypes, ai)
+                let expected = arrays.getMap(paramTypes, ai)
+                let actual = arrays.getMap(argTypes, ai)
                 // Only check if both types are known (not auto/unknown)
                 if expected["name"] != "auto" && expected["name"] != "unknown" && actual["name"] != "auto" && actual["name"] != "unknown" {
                     if expected["name"] != actual["name"] && actual["name"] != "Null" {
@@ -621,7 +621,7 @@ fn tc_checkExpression(expr: map) -> map {
         let elements = expr["elements"]
         let i = 0
         while i < arrays.length(elements) {
-            tc_checkExpression(arrays.get(elements, i))
+            tc_checkExpression(arrays.getMap(elements, i))
             i = i + 1
         }
         return typeList()
@@ -631,7 +631,7 @@ fn tc_checkExpression(expr: map) -> map {
         let entries = expr["entries"]
         let i = 0
         while i < arrays.length(entries) {
-            let entry = arrays.get(entries, i)
+            let entry = arrays.getMap(entries, i)
             tc_checkExpression(entry["key"])
             tc_checkExpression(entry["value"])
             i = i + 1

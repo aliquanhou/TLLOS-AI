@@ -1,0 +1,62 @@
+CORE-013 fifth slice - the last 30 provable reads outside codegen
+=================================================================
+Date: 2027-01-02
+Baseline before: 64 unproven sites
+Baseline after : 34 unproven sites
+
+1. What was done
+----------------
+Every `arrays.get(...)` site the checker reported outside codegen was replaced
+with the typed reader its consumer requires: 30 sites.
+
+    compiler/typechecker.tll    16   (getMap 15, getText 1)
+    tools/TLLC/cli.tll           6   getText - argv entries are strings
+    compiler/parser.tll          4   getMap  - parse_tokens holds token maps
+    tools/TLLC/formatter.tll     2   getMap  - fns holds function maps
+    tools/TLLC/main.tll          2   getText - argv entries
+    ---------------------------------
+    total                       30   (getMap 21 / getText 9)
+
+In the typechecker the interesting ones are the two type tables: tc_symbols and
+tc_types hold symbol/type-entry maps pushed by tc_define / tc_defineType, so
+`last` and `sym`/`entry` are maps, while `builtinModules()` returns module name
+strings (getText). paramTypes and argTypes both hold type objects (maps), not
+type names - the compiler's own type vocabulary is maps all the way down.
+
+2. Two budget lines retired
+---------------------------
+parser.tll, formatter.tll and main.tll now measure 0 sites, so their `file` lines
+were removed from docs/quality/typecheck-budget.txt. Keeping them would fail the
+gate as a stale entry - which is the point: a file line is a claim that the file
+has blind spots, and a claim with no evidence behind it is drift in the other
+direction.
+
+3. Verification
+---------------
+    bootstrap (two stages)        stage2 statements=455, tllc 1,179,465 bytes, errors=0
+    typechecker sites             64 -> 34 (exactly the 30 replaced)
+    compile-tests                 acceptance 29, 0 compile failures
+    run-tests                     61 passed, 0 failed, scope 95/95
+    verify-type-budget            PASS, frozen at 34 (5 per-file, 4 per-reason)
+    verify-typecheck-gate         PASS 7 assertions
+    verify-builtin-signatures / spec-conformance / language-claims /
+    ledger / gaps / workflow-yaml PASS
+
+4. What the remaining 34 actually are
+-------------------------------------
+    json.parse      25   parse returns an `any` tree by design; there is no
+                         parse-with-declared-result entry point, and renaming a
+                         builtin cannot prove it. This is a language decision:
+                         either add a typed parse (map/list) or give the checker
+                         a proof rule for json.parse.
+    arrays.get       5   the linker's error-reporting paths (typeErrors,
+                         unresolved, bvs) - element type is decided by the
+                         typechecker, unprovable from the linker file.
+    arrays.pop       3   tc_popScope x2 and linker 1067; the six typed readers
+                         have no pop counterpart (popInt/popMap/...), so the
+                         popped value stays `any`.
+    op-add           1   numeric/add typing, CORE-005 territory.
+
+So the mechanical part of CORE-013 is finished. The rest needs three small
+language-level answers (typed parse, typed pop, add typing), and CORE-013 stays
+E0 until the number is 0.

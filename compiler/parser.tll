@@ -9,11 +9,11 @@ let parse_pos = 0
 // ============ Token helpers ============
 
 fn parse_peek() -> map {
-    return arrays.get(parse_tokens, parse_pos)
+    return arrays.getMap(parse_tokens, parse_pos)
 }
 
 fn parse_previous() -> map {
-    return arrays.get(parse_tokens, parse_pos - 1)
+    return arrays.getMap(parse_tokens, parse_pos - 1)
 }
 
 fn parse_advance() -> map {
@@ -30,9 +30,9 @@ fn parse_isAtEnd() -> bool {
 
 fn parse_peekNext() -> map {
     if parse_pos + 1 < arrays.length(parse_tokens) {
-        return arrays.get(parse_tokens, parse_pos + 1)
+        return arrays.getMap(parse_tokens, parse_pos + 1)
     }
-    return arrays.get(parse_tokens, parse_pos)
+    return arrays.getMap(parse_tokens, parse_pos)
 }
 
 fn parse_check(tkType: string) -> bool {

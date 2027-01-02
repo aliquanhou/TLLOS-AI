@@ -12,20 +12,19 @@
 # CORE-013 tracks the real fix: give dynamic container reads a provable return type.
 # Lowering these numbers without that fix is not progress, it is hiding.
 
-total 64
+total 34
 
 # per file: where the blind spots live
+# (parser.tll, formatter.tll and main.tll reached zero in the fifth slice and were
+#  removed - a file line with no measured site is a stale entry and fails the gate)
 file compiler/codegen.tll 17
 file compiler/linker.tll 10
-file compiler/parser.tll 4
-file compiler/typechecker.tll 18
-file tools/TLLC/cli.tll 7
+file compiler/typechecker.tll 2
+file tools/TLLC/cli.tll 1
 file tools/TLLC/compiler_driver.tll 4
-file tools/TLLC/formatter.tll 2
-file tools/TLLC/main.tll 2
 
 # per reason: what could not be proven
-reason builtin-return:arrays.get 35
+reason builtin-return:arrays.get 5
 reason builtin-return:arrays.pop 3
 reason builtin-return:json.parse 25
 reason op-add 1
@@ -55,3 +54,13 @@ reason op-add 1
 # Note on evidence: docs/study/evidence/core013-sites-171.txt and -64.txt are the raw
 # type-checker site reports for the two baselines, so each number can be re-derived
 # line by line instead of trusted.
+# 2027-01-02 (CORE-013 fifth slice): baseline lowered 64 -> 34 by replacing all 30
+# remaining provable arrays.get sites outside codegen - typechecker 16, cli 6,
+# parser 4, formatter 2, main 2 (getMap 21 / getText 9). parser.tll, formatter.tll
+# and main.tll reached zero and their budget lines were deleted (the gate treats a
+# file line with no measured site as a stale entry, so leaving them would fail).
+# What is left is no longer "array reads we haven't got to": 25 json.parse returns,
+# 3 arrays.pop, 5 arrays.get in linker error paths, 1 op-add. json.parse is the next
+# design question, not the next mechanical edit - the typed readers have no pop or
+# parse-with-declared-result counterpart yet.
+# Site reports for every baseline are in docs/study/evidence/ (sites-171/64/34.txt).

@@ -15,7 +15,7 @@ fn main() -> void {
     // Determine starting index: skip tllvm and .tllbc if present
     let startIdx = 1
     if argc > 1 {
-        let arg1 = convert.toString(arrays.get(argv, 1))
+        let arg1 = convert.toString(arrays.getText(argv, 1))
         if strings.endsWith(arg1, ".tllbc") {
             startIdx = 2
         }
@@ -25,7 +25,7 @@ fn main() -> void {
     let args: list = []
     let i = startIdx
     while i < argc {
-        arrays.push(args, arrays.get(argv, i))
+        arrays.push(args, arrays.getText(argv, i))
         i = i + 1
     }
 

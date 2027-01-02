@@ -68,23 +68,25 @@ CORE-015 的 `OP_MOD` 对 float 操作数按 `as.integer` 读出垃圾，同一�
 - 涨 → 红（新增盲点必须显式提交预算改动，不许 +1 混过去）；
 - 降 → 也红，直到同一次提交把预算文件一起降（一个永不下降的天花板，等于给未来的回归预留额度）。
 
-冻结值（2027-01-02 第四片后）：**total 64**；`compiler/codegen.tll` 17、`compiler/typechecker.tll` 18、
-`compiler/linker.tll` 10、`tools/TLLC/cli.tll` 7、`compiler/parser.tll` 4、`tools/TLLC/compiler_driver.tll` 4、
-`tools/TLLC/formatter.tll` 2、`tools/TLLC/main.tll` 2。原因分布：`arrays.get` 35、`json.parse` 25、
-`arrays.pop` 3、`op-add` 1。（起点是 224 / codegen 124 / linker 63 / arrays.get 195。）
+冻结值（2027-01-02 第五片后）：**total 34**；`compiler/codegen.tll` 17、
+`tools/TLLC/compiler_driver.tll` 4、`compiler/linker.tll` 10、`compiler/typechecker.tll` 2、
+`tools/TLLC/cli.tll` 1（parser / formatter / main 已归零，其 file 行已删——留着就是「没有证据的声明」，门禁按陈旧条目判红）。
+原因分布：`json.parse` 25、`arrays.get` 5、`arrays.pop` 3、`op-add` 1。
+（起点是 224 / codegen 124 / linker 63 / arrays.get 195。）
 
 门禁灵敏度（实测，非声明）：四个注入开关全红；另做一次**真实变异**——往 `compiler/parser.tll` 加一个真调用
 `arrays.get(xs, 0)` 的函数，门禁三处同红（total 225 / parser 5 / arrays.get 196），还原后 PASS。
 
 ## 6. 消减顺序（每步都要把预算一起降）
 
-**进度（2027-01-02）**：`compiler/codegen.tll` 107 处 → **全部换完**（getMap 64 / getText 23 / getInt 18 / getList 2），
-`compiler/linker.tll` 58 处 → **剩 5 处**（53 处已换成 getText 25 / getMap 24 / getList 4），
-预算 **224 → 171 → 64**（codegen 124 → 17、linker 63 → 10、arrays.get 195 → 142 → 35）。
-codegen 剩的 17 处是 16 个 `json.parse` 返回值 + 1 个 `op-add`，已不是数组读取；linker 剩的 5 处是错误上报路径
-（`typeErrors`/`unresolved`/`bvs`），元素类型由 typechecker 决定、在 linker 里证不出来，故不动也不算隐瞒。
-取证：`docs/study/evidence/core013-site-reduction-1.txt`、`-2.txt`，以及两版原始站点报告
-`core013-sites-171.txt` / `core013-sites-64.txt`（可逐行复核，不必信数字）。
+**进度（2027-01-02）**：`compiler/codegen.tll` 107 处 → **全部换完**（getMap 64 / getText 23 / getInt 18 / getList 2）；
+codegen 之外的 30 处 → **全部换完**（typechecker 16、cli 6、parser 4、formatter 2、main 2；getMap 21 / getText 9）；
+`compiler/linker.tll` 58 处 → **剩 5 处**。预算 **224 → 171 → 64 → 34**
+（codegen 124 → 17、linker 63 → 10、typechecker 18 → 2、cli 7 → 1；parser / formatter / main 归零后 file 行删除）。
+剩下的 34 已经不是「还没来得及改的数组读取」：json.parse 25、arrays.pop 3、linker 错误路径 arrays.get 5、op-add 1。
+linker 剩的 5 处元素类型由 typechecker 决定、在 linker 里证不出来，故不动也不算隐瞒。
+取证：`docs/study/evidence/core013-site-reduction-1/2/3.txt`，以及三版原始站点报告
+`core013-sites-171.txt` / `-64.txt` / `-34.txt`（可逐行复核，不必信数字）。
 
 **分类规矩（第四片总结）**：要按「消费这个值的那段代码」判定，不能按字段名判定。同名字段两种形状是真实存在的：
 `stmt.names` 在 linker 里是 `{name, alias}` map 列表，在 codegen 里是字符串列表（解构变量名）；
@@ -98,12 +100,13 @@ codegen 剩的 17 处是 16 个 `json.parse` 返回值 + 1 个 `op-add`，已不
 （`tllc compile compiler/compiler.tll -o compiler/compiler.tllbc`）再自举。
 **规矩：加 builtin 要同时刷种子，不只是 tllc.tllbc。**
 
-1. ~~`compiler/codegen.tll` 124 处~~（已清零可证部分，剩 17 处非数组成分）；
-2. `compiler/typechecker.tll` 18 处、`tools/TLLC/cli.tll` 7 处、`compiler/parser.tll` 4 处、
-   `compiler_driver.tll` 4 处、`formatter.tll` 2 处、`main.tll` 2 处：普通类型化读取工作，逐个按消费方判定；
+1. ~~`compiler/codegen.tll` 124 处~~（可证部分已清零，剩 17 处非数组成分）；
+2. ~~typechecker 18 / cli 7 / parser 4 / driver 4 / formatter 2 / main 2~~（第五片扫完 30 处；driver 剩 4 处全是 `json.parse`，
+   并入第 3 项）；
 3. `json.parse` 25 处：JSON 解析结果是 `any` 树，属真异构，**先不动**——要么给出「返回 map/list」的解析入口，
-   要么在类型检查器里给这个 builtin 一条证明规则，这是设计问题不是改名问题；
-4. `arrays.pop` 3 处、`op-add` 1 处：逐个看，`op-add` 大概率是「加法两侧类型不同」，属 CORE-005 范畴。
+   要么在类型检查器里给这个 builtin 一条证明规则，这是设计问题不是改名问题；这是现在最大的一块（25/34）；
+4. `arrays.pop` 3 处：六个 typed reader 里没有 pop 对应物（popInt/popMap…），弹出的值仍是 `any`，
+   同样属语言级决定；`op-add` 1 处大概率是「加法两侧类型不同」，属 CORE-005 范畴。
 
 **不许做的事**：把 `arrays.get` 换成 `arrays.getMap` 然后不加类型检查（等于换个名字继续读垃圾）；
 把预算文件调高而不写理由。
